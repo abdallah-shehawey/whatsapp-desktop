@@ -87,6 +87,7 @@ const spanish = {
   "That did not work": "No se pudo cambiar el código.",
   "Passcode must be at least 4 characters long": "El código debe tener al menos cuatro caracteres.",
   "Incorrect passcode": "Código incorrecto.",
+  "Too many failed attempts. Try again in {{seconds}}s.": "Demasiados intentos fallidos. Inténtalo de nuevo en {{seconds}} s.",
   "Fonts": "Fuentes",
   "Latin & English": "Alfabeto latino",
   "Use the System Font": "Usar la fuente del sistema",
@@ -154,4 +155,8 @@ const createTranslator = locale => {
   };
 };
 
-module.exports = { createTranslator, supportedLanguage };
+/* The table itself, for tools/test-i18n.js: every string a window or the tray
+   asks for has to be in it, with the same {{placeholders}} as the English. */
+const translations = Object.freeze({ es: spanish });
+
+module.exports = { createTranslator, supportedLanguage, translations };

@@ -227,6 +227,7 @@ test:
 	@node tools/test-themes.js
 	@node tools/test-fonts.js
 	@node tools/test-settings.js
+	@node tools/test-i18n.js
 	@node tools/test-links.js
 	@node tools/test-tray.js
 	@node tools/test-window.js

@@ -732,7 +732,13 @@
           await refreshLock();
           say(hasPasscode ? old : old);
         } else {
-          say(t((answer && answer.why) || 'That did not work'));
+          /* The lockout carries its wait in the middle of the sentence (see
+             verify in src/lock.js), so it is matched rather than looked up. */
+          const why = (answer && answer.why) || 'That did not work';
+          const lockedOut = /^Too many failed attempts\. Try again in (\d+)s\.$/.exec(why);
+          say(lockedOut
+            ? t('Too many failed attempts. Try again in {{seconds}}s.', { seconds: lockedOut[1] })
+            : t(why));
           setTimeout(() => say(old), 2500);
         }
       };
