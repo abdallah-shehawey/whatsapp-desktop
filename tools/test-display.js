@@ -22,6 +22,7 @@ const run = ({ platform = 'wayland', forceX11 = false, args = [], env = {}, wait
   const appended = [];
   const relaunched = [];
   const logs = [];
+  const released = [];
   const context = {
     process: { argv: ['/electron', '/app', ...args], env },
     config: { get: key => key === 'system.force-x11' && forceX11 },
@@ -33,12 +34,16 @@ const run = ({ platform = 'wayland', forceX11 = false, args = [], env = {}, wait
         appendSwitch(key, value) { appended.push([key, value]); switches.set(key, value); },
       },
       relaunch(options) { relaunched.push(Array.from(options.args)); },
+      /* The lock is taken before this block, so a copy that leaves to be
+         replaced must let it go for the replacement to take it. Recorded
+         against the relaunch so the order can be checked. */
+      releaseSingleInstanceLock() { released.push(relaunched.length); },
       exit(code) { assert.strictEqual(code, 0); },
     },
   };
   context.relaunch = options => context.app.relaunch(options);
   const result = vm.runInNewContext(`(() => { ${startup}\nreturn { onWayland, forceX11 }; })()`, context);
-  return { result, switches, appended, relaunched, logs };
+  return { result, switches, appended, relaunched, logs, released };
 };
 
 const originalArgs = ['--hidden', '--user-data-dir=/isolated/profile'];
@@ -46,6 +51,8 @@ const requested = run({ forceX11: true, args: originalArgs });
 assert.deepStrictEqual(requested.relaunched,
   [['/app', ...originalArgs, '--ozone-platform=x11']],
   'a saved X11 preference reaches Electron at process launch and preserves other arguments');
+assert.deepStrictEqual(requested.released, [0],
+  'the copy that relaunches for X11 lets the single-instance lock go, before the relaunch');
 assert.strictEqual(requested.result, undefined, 'the process with the wrong backend exits');
 assert.deepStrictEqual(requested.appended, [], 'no switches are changed in the old Wayland process');
 

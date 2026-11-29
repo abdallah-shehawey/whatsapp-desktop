@@ -108,6 +108,31 @@ app.setPath('userData', path.join(dataHome, 'whatsapp-desktop'));
 app.setName(TITLE);
 process.title = TITLE;
 
+/* ------------------------------------------------------------ single copy */
+
+/*
+ * Asked for as soon as there is a profile to ask about -- the lock lives in it
+ * -- and before anything below that can relaunch.
+ *
+ * A link followed from a browser arrives as a second copy of this program,
+ * started by xdg-open with the URL on its command line, and the only thing
+ * that copy has to do is reach this lock and hand its argv to the copy already
+ * running. It used to reach it last. On a Wayland session with
+ * system.force-x11 on, a second copy started under Wayland, read the config,
+ * relaunched itself under X11 -- a whole second Electron start -- and only
+ * that one found the lock. Two cold starts before the running window even
+ * heard there was a link, with nothing on screen for any of it, which is half
+ * of "the chat took a while with no indication". Now the first copy finds the
+ * lock and leaves.
+ *
+ * A copy that does hold it and is about to relaunch -- for the fonts or for
+ * X11 below -- lets it go first, so that the copy it starts can take it.
+ */
+if (!app.requestSingleInstanceLock()) {
+  app.exit(0);
+  return;
+}
+
 /* Notifications carry the application's desktop file: without it GNOME files
    every banner under "Electron" and draws Electron's icon on it. */
 if (process.platform === 'linux') app.setDesktopName(APP_ID + '.desktop');
@@ -194,6 +219,7 @@ if (fontConfigFile) {
   process.env.FONTCONFIG_FILE = fontConfigFile;
   if (INHERITED_FONTCONFIG !== fontConfigFile && !process.argv.includes('--font-retry')) {
     console.log('restarting once so Chromium reads %s', fontConfigFile);
+    app.releaseSingleInstanceLock();
     relaunch({ args: process.argv.slice(1).concat('--font-retry') });
     app.exit(0);
   }
@@ -214,6 +240,11 @@ const forceX11 = explicitOzonePlatform ? ozonePlatform === 'x11' :
                  config.get('system.force-x11') === true;
 const onWayland = ozonePlatform === 'wayland';
 if (forceX11 && ozonePlatform !== 'x11') {
+  /* Let go of at once rather than at the relaunch: the wait for XSettings
+     below can take seconds at login, and a link followed in those seconds
+     must find the lock free and start the client itself, rather than be
+     handed to a copy that is on its way out and has nowhere to put it. */
+  app.releaseSingleInstanceLock();
   /* Appending a switch here is too late: the browser would keep Wayland while
      its child processes were told X11. Pass it to a fresh process instead. The
      new process sees the explicit flag and cannot enter this branch again. */
@@ -289,12 +320,6 @@ if (config.get('system.hardware-acceleration') === false) {
    Keep both disabled features in one switch: a later append replaces it. */
 app.commandLine.appendSwitch('disable-features', 'WebGPU,HardwareMediaKeyHandling');
 app.commandLine.appendSwitch('disable-webgpu');
-
-/* ------------------------------------------------------------ single copy */
-
-if (!app.requestSingleInstanceLock()) {
-  app.exit(0);
-}
 
 /* ----------------------------------------------------------------- state */
 
