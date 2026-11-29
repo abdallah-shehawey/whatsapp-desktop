@@ -931,11 +931,9 @@ const TOOLTIP = `
  * glance. An inset box-shadow follows WhatsApp's 12px rounding and takes no
  * room, so the rows still do not move.
  *
- * The open row is found by aria-selected, which WhatsApp sets on exactly one
- * element inside the open row (src/page/inject.js reads the same mark to know
- * which chat is on screen). It is matched from the row down, with :has(),
- * rather than assuming which element of the row carries it: the classes are
- * generated, the roles are not.
+ * WhatsApp can keep aria-selected on the row after closing the chat. Require
+ * #main as well, just like openRow() in src/page/inject.js. The selection mark
+ * can be on the row itself or on one of its descendants.
  *
  * Only the gridcell directly under the row holds the card. A nested gridcell
  * can hold the chat name, and styling it too draws a second ring around the
@@ -954,7 +952,7 @@ const CHAT_CARDS = `
 :root[${CARDS_MARK}] ${ROW}:hover ${CARD} {
   background-image: linear-gradient(var(--WDS-surface-highlight), var(--WDS-surface-highlight)) !important;
 }
-:root[${CARDS_MARK}] ${OPEN_ROW} ${CARD} {
+:root[${CARDS_MARK}]:has(#main) ${OPEN_ROW} ${CARD} {
   background-image: linear-gradient(var(--WDS-components-active-list-row), var(--WDS-components-active-list-row)) !important;
   box-shadow: inset 0 0 0 2px var(--WDS-accent) !important;
 }`;

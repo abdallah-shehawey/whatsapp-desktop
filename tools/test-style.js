@@ -326,9 +326,9 @@ assert.doesNotMatch(cardRule.slice(0, cardRule.indexOf('}')), /margin|border-rad
 const cardsPart = cards.slice(cards.indexOf(':root[data-wa-cards]'));
 /* Target the row's direct gridcell so the nested name cannot pick up a highlight or ring. */
 assert.match(cardsPart, /#pane-side \[role="row"\]:hover > \[role="gridcell"\] > div > div \{\n  background-image: linear-gradient\(var\(--WDS-surface-highlight\), var\(--WDS-surface-highlight\)\) !important;/);
-/* The open row by its ARIA mark, from the row down, so it holds whichever of
-   the row's elements WhatsApp puts aria-selected on. */
-assert.match(cardsPart, /#pane-side \[role="row"\]:is\(\[aria-selected="true"\], :has\(\[aria-selected="true"\]\)\) > \[role="gridcell"\] > div > div \{/);
+/* A selected row only gets the active style while the conversation exists.
+   WhatsApp can keep aria-selected on the row after Escape removes #main. */
+assert.match(cardsPart, /:root\[data-wa-cards\]:has\(#main\) #pane-side \[role="row"\]:is\(\[aria-selected="true"\], :has\(\[aria-selected="true"\]\)\) > \[role="gridcell"\] > div > div \{/);
 assert.match(cardsPart, /background-image: linear-gradient\(var\(--WDS-components-active-list-row\), var\(--WDS-components-active-list-row\)\) !important;/);
 /* A ring in the accent, inset so it takes no room and follows the rounding. */
 assert.match(cardsPart, /box-shadow: inset 0 0 0 2px var\(--WDS-accent\) !important;/);
