@@ -144,19 +144,36 @@ const spanish = {
   "{{title}} Fonts": "Fuentes de {{title}}",
 };
 
+/* Every language with a table, by its code. English is not one: it is what the
+   client is written in. tools/test-i18n.js checks that every string a window
+   or the tray asks for is in each table, with the same {{placeholders}} as the
+   English. */
+const translations = Object.freeze({ es: spanish });
+
+/* The language of a locale, however it is spelt: es, es-MX, es_ES.UTF-8, es@euro. */
+const languageOf = (locale = '') => String(locale).toLowerCase().split(/[-_.@]/)[0];
+
 const supportedLanguage = (locale = '') =>
-  /^es(?:[-_]|$)/i.test(locale) ? 'es' : 'en';
+  Object.hasOwn(translations, languageOf(locale)) ? languageOf(locale) : 'en';
+
+/*
+ * Which of the desktop's languages to speak, from the list it gives in order of
+ * preference: app.getPreferredSystemLanguages(), which already reads LANGUAGE,
+ * LC_ALL, LC_MESSAGES and LANG the way gettext does. The first entry that is
+ * English or has a table here wins, not the first entry: LANGUAGE=ar:es means
+ * Arabic, or Spanish if there is no Arabic, and there is none here. English
+ * counts because the client is written in it, and someone who puts it ahead of
+ * Spanish means it.
+ */
+const pickLocale = (preferred = []) =>
+  preferred.find(locale => languageOf(locale) === 'en' || Object.hasOwn(translations, languageOf(locale))) || 'en';
 
 const createTranslator = locale => {
-  const language = supportedLanguage(locale);
+  const table = translations[supportedLanguage(locale)] || {};
   return (message, values = {}) => {
-    const template = language === 'es' && Object.hasOwn(spanish, message) ? spanish[message] : message;
+    const template = Object.hasOwn(table, message) ? table[message] : message;
     return template.replace(/\{\{(\w+)\}\}/g, (token, key) => values[key] ?? token);
   };
 };
 
-/* The table itself, for tools/test-i18n.js: every string a window or the tray
-   asks for has to be in it, with the same {{placeholders}} as the English. */
-const translations = Object.freeze({ es: spanish });
-
-module.exports = { createTranslator, supportedLanguage, translations };
+module.exports = { createTranslator, pickLocale, supportedLanguage, translations };

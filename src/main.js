@@ -18,7 +18,7 @@ const { Config, CUSTOM_CSS_PATH } = require('./config.js');
 const desktop = require('./desktop.js');
 const style = require('./style.js');
 const { TrayIcon } = require('./tray.js');
-const { createTranslator, supportedLanguage } = require('./i18n');
+const { createTranslator, pickLocale, supportedLanguage } = require('./i18n');
 const { Banners, sweepAvatars } = require('./notify.js');
 const bidi = require('./bidi.js');
 const { kindOf, pushName, readBody, mediaFromWords } = require('./wording.js');
@@ -1355,7 +1355,9 @@ const panelWindow = () => onWayland
       roundedCorners: false }
   : { frame: false, backgroundColor: nativeTheme.shouldUseDarkColors ? '#111b21' : '#f0f2f5',
       show: false, roundedCorners: false };
-const desktopLocale = () => app.getPreferredSystemLanguages()[0] || app.getLocale();
+/* The first of the desktop's languages that the client has, not just the first
+   -- see pickLocale in src/i18n.js. */
+const desktopLocale = () => pickLocale([...app.getPreferredSystemLanguages(), app.getLocale()]);
 const panelArguments = () => [
   `--panel-locale=${supportedLanguage(desktopLocale())}`,
   ...(onWayland ? ['--rounded-panel'] : []),

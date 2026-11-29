@@ -144,3 +144,13 @@ You need to restart the client after changing these.
 | Key | Default | Description |
 |---|---|---|
 | `check` | `true` | Check GitHub once a day for a new release. The *Check* button in About works either way. |
+
+## Language
+
+The tray menu and the Settings, Fonts and About windows come in English or
+Spanish. There's no key for this: the client follows the language your desktop
+session asks for, from `LANGUAGE`, `LC_ALL`, `LC_MESSAGES` or `LANG`, the same
+way other Linux programs do. With a list in `LANGUAGE`, such as `ar:es`, it uses
+the first language on the list that it has, so Spanish in that example. Any
+other language gets English. WhatsApp Web inside the window picks its own
+language in its own settings.

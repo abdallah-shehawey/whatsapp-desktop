@@ -17,7 +17,7 @@
  */
 const fs = require('fs');
 const path = require('path');
-const { createTranslator, supportedLanguage, translations } = require('../src/i18n.js');
+const { createTranslator, pickLocale, supportedLanguage, translations } = require('../src/i18n.js');
 
 const read = name => fs.readFileSync(path.join(__dirname, '..', 'src', name), 'utf8');
 const spanish = translations.es;
@@ -159,6 +159,27 @@ check('Estonian is not Spanish for starting with es', supportedLanguage('et'), '
 check('nor is a word that only begins with it', supportedLanguage('estonian'), 'en');
 check('and nothing at all is English', supportedLanguage(undefined), 'en');
 check('a language with no table falls back to English', supportedLanguage('ar-EG'), 'en');
+check('a locale with only a charset is still Spanish', supportedLanguage('es.UTF-8'), 'es');
+check('and so is one with a modifier', supportedLanguage('es_ES@euro'), 'es');
+
+/* ------------------------------------------------- what the desktop asked */
+
+/* The lists are what Electron 44's app.getPreferredSystemLanguages() gave for
+   each environment, followed by app.getLocale(), as desktopLocale in
+   src/main.js passes them. */
+const picked = list => supportedLanguage(pickLocale(list));
+check('LANG=es_ES: Spanish', picked(['es-ES', 'es-ES', 'es', 'es', 'es']), 'es');
+check('LANG=en_US: English', picked(['en-US', 'en-US', 'en', 'en', 'en-US']), 'en');
+check('LANG=en_US LANGUAGE=es_MX:en: Spanish', picked(['es-MX', 'es', 'en', 'es-419']), 'es');
+check('LANG=en_US LC_MESSAGES=es_ES: Spanish', picked(['es-ES', 'es-ES', 'es', 'es', 'es']), 'es');
+/* The case taking the first entry got wrong: Arabic first, which there is no
+   table for, and Spanish after it. */
+check('LANG=ar_AE LANGUAGE=ar:es: Spanish, the first one here', picked(['ar', 'es', 'ar']), 'es');
+check('LANG=es_ES LANGUAGE=en_US:es: English first means English', picked(['en-US', 'en', 'es', 'en-US']), 'en');
+check('LANG=es_ES LANGUAGE=ar:de: nothing here, so English', picked(['ar', 'de', 'ar']), 'en');
+check('LANG=ar_AE: English', picked(['ar-AE', 'ar-AE', 'ar', 'ar', 'ar']), 'en');
+check('LANG=C.UTF-8: English', picked(['c', 'en-US']), 'en');
+check('an empty list is English', pickLocale([]), 'en');
 
 const es = createTranslator('es-ES');
 const en = createTranslator('en-US');
