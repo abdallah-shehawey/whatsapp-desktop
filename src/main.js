@@ -18,6 +18,7 @@ const { Config, CUSTOM_CSS_PATH } = require('./config.js');
 const desktop = require('./desktop.js');
 const style = require('./style.js');
 const { TrayIcon } = require('./tray.js');
+const { createTranslator, supportedLanguage } = require('./i18n');
 const { Banners, sweepAvatars } = require('./notify.js');
 const bidi = require('./bidi.js');
 const { kindOf, pushName, readBody, mediaFromWords } = require('./wording.js');
@@ -1354,7 +1355,11 @@ const panelWindow = () => onWayland
       roundedCorners: false }
   : { frame: false, backgroundColor: nativeTheme.shouldUseDarkColors ? '#111b21' : '#f0f2f5',
       show: false, roundedCorners: false };
-const PANEL_ARGUMENTS = onWayland ? ['--rounded-panel'] : [];
+const desktopLocale = () => app.getPreferredSystemLanguages()[0] || app.getLocale();
+const panelArguments = () => [
+  `--panel-locale=${supportedLanguage(desktopLocale())}`,
+  ...(onWayland ? ['--rounded-panel'] : []),
+];
 
 const panelPlacement = (section, width, height) => {
   if (onWayland) return { ...clampToScreen(width, height), center: true };
@@ -1400,12 +1405,12 @@ const openSettings = () => {
     ...panelPlacement('settings-window', 560, 660),
     resizable: false,
     ...panelWindow(),
-    title: `${TITLE} Settings`,
+    title: createTranslator(desktopLocale())('{{title}} Settings', { title: TITLE }),
     icon: appIcon,
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'settings-preload.js'),
-      additionalArguments: PANEL_ARGUMENTS,
+      additionalArguments: panelArguments(),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
@@ -1461,12 +1466,12 @@ const openFonts = () => {
     ...panelPlacement('fonts-window', 560, 720),
     resizable: false,
     ...panelWindow(),
-    title: `${TITLE} Fonts`,
+    title: createTranslator(desktopLocale())('{{title}} Fonts', { title: TITLE }),
     icon: appIcon,
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'settings-preload.js'),
-      additionalArguments: PANEL_ARGUMENTS,
+      additionalArguments: panelArguments(),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
@@ -1582,12 +1587,12 @@ const openAbout = ({ checkNow = false } = {}) => {
     ...panelPlacement('about-window', 430, 610),
     resizable: false,
     ...panelWindow(),
-    title: `About ${TITLE}`,
+    title: createTranslator(desktopLocale())('About {{title}}', { title: TITLE }),
     icon: appIcon,
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'about-preload.js'),
-      additionalArguments: PANEL_ARGUMENTS,
+      additionalArguments: panelArguments(),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
@@ -4020,6 +4025,7 @@ app.whenReady().then(() => {
   if (launchedFor) openLink(launchedFor, 'the link this client was started for');
 
   tray = new TrayIcon({
+    locale: desktopLocale(),
     normal: iconFile(24, `status/${APP_ID}-tray.png`),
     attention: iconFile(24, `status/${APP_ID}-tray-attention.png`),
     onToggle: toggleWindow,

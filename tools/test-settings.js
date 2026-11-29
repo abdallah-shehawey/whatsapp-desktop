@@ -21,6 +21,7 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
+const { createTranslator } = require('../src/i18n');
 
 const read = name => fs.readFileSync(path.join(__dirname, '..', 'src', name), 'utf8');
 
@@ -140,6 +141,7 @@ const open = async (file, answer) => {
     documentElement: { setAttribute() {}, style: { setProperty() {} } },
   };
   global.window = {
+    panelLocale: { language: 'en', translate: createTranslator('en') },
     api: {
       getSettings: async () => answer,
       setSetting: async (key, value) => { saved.push([key, value]); return { ok: true, restart: false }; },
@@ -151,7 +153,7 @@ const open = async (file, answer) => {
     },
   };
 
-  new Function(html.match(/<script>([\s\S]*?)<\/script>/)[1])();
+  new Function(read('panel-i18n.js') + '\n' + html.match(/<script>([\s\S]*?)<\/script>/)[1])();
   /* The window's own load is async and nothing here can await it: one turn of
      the loop is what it gets before a hand reaches a control. */
   await new Promise(resolve => setTimeout(resolve, 20));
