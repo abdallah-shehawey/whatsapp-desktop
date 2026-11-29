@@ -26,7 +26,7 @@
 %global upstream whatsapp-desktop
 %global app_id io.github.abdallah_shehawey.dardasha
 Name:           dardasha
-Version:        1.10.11
+Version:        1.10.12
 Release:        1%{?dist}
 Summary:        Independent desktop client for WhatsApp Web
 # The Dardasha artwork is GPL-3.0-or-later and the AppStream metadata CC0-1.0.
@@ -101,6 +101,9 @@ grep -q '"id": "%{app_id}"' %{buildroot}%{_datadir}/%{name}/data/brand.json
 %{_mandir}/man1/%{name}.1*
 
 %changelog
+* Sun Nov 29 2026 Abdallah Shehawey <shehawey9@gmail.com> - 1.10.12-1
+- Remove the extra outline around the chat name in Chats as Cards
+
 * Sun Nov 29 2026 Abdallah Shehawey <shehawey9@gmail.com> - 1.10.11-1
 - Highlight the open chat and the hovered chat when Chats as Cards is enabled
 
