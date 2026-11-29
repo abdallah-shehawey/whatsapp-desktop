@@ -936,17 +936,22 @@ const TOOLTIP = `
  * which chat is on screen). It is matched from the row down, with :has(),
  * rather than assuming which element of the row carries it: the classes are
  * generated, the roles are not.
+ *
+ * Only the gridcell directly under the row holds the card. A nested gridcell
+ * can hold the chat name, and styling it too draws a second ring around the
+ * name.
  */
 const CARDS_MARK = 'data-wa-cards';
 
-const CARD = '[role="gridcell"] > div > div';
-const OPEN_ROW = `#pane-side [role="row"]:is([aria-selected="true"], :has([aria-selected="true"]))`;
+const ROW = '#pane-side [role="row"]';
+const CARD = '> [role="gridcell"] > div > div';
+const OPEN_ROW = `${ROW}:is([aria-selected="true"], :has([aria-selected="true"]))`;
 
 const CHAT_CARDS = `
-:root[${CARDS_MARK}] #pane-side ${CARD} {
+:root[${CARDS_MARK}] ${ROW} ${CARD} {
   background-color: var(--WDS-surface-elevated-default) !important;
 }
-:root[${CARDS_MARK}] #pane-side [role="row"]:hover ${CARD} {
+:root[${CARDS_MARK}] ${ROW}:hover ${CARD} {
   background-image: linear-gradient(var(--WDS-surface-highlight), var(--WDS-surface-highlight)) !important;
 }
 :root[${CARDS_MARK}] ${OPEN_ROW} ${CARD} {

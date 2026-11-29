@@ -296,7 +296,7 @@ assert.doesNotMatch(shipped.slice(shipped.indexOf('whatsapp-desktop-tooltip')), 
  * all this does is raise it by one surface.
  */
 const cards = style.build({ fontSize: 16, chatCards: true });
-assert.match(cards, /:root\[data-wa-cards\] #pane-side \[role="gridcell"\] > div > div \{/);
+assert.match(cards, /:root\[data-wa-cards\] #pane-side \[role="row"\] > \[role="gridcell"\] > div > div \{/);
 /*
  * And it is hung off a mark as well as left out of the sheet, which is belt as
  * well as braces and is not redundant. Leaving it out keeps it off a page that
@@ -311,9 +311,9 @@ assert.ok(cards.includes('[' + style.CARDS_MARK + ']'));
 assert.match(cards, /background-color: var\(--WDS-surface-elevated-default\) !important/);
 /* A token and not a colour, so the one switch is right on every palette and on
    WhatsApp's own two without anything being kept in step. */
-assert.doesNotMatch(cards.slice(cards.indexOf('#pane-side [role="gridcell"]')), /#[0-9a-f]{6}/i);
+const cardRule = cards.slice(cards.indexOf('#pane-side [role="row"] > [role="gridcell"]'));
+assert.doesNotMatch(cardRule, /#[0-9a-f]{6}/i);
 /* Nothing is moved: the rounding, the width and the gap are WhatsApp's. */
-const cardRule = cards.slice(cards.indexOf('#pane-side [role="gridcell"]'));
 assert.doesNotMatch(cardRule.slice(0, cardRule.indexOf('}')), /margin|border-radius|height|padding/);
 
 /*
@@ -324,10 +324,11 @@ assert.doesNotMatch(cardRule.slice(0, cardRule.indexOf('}')), /margin|border-rad
  * card as a background-image, so the card's own colour stays put.
  */
 const cardsPart = cards.slice(cards.indexOf(':root[data-wa-cards]'));
-assert.match(cardsPart, /#pane-side \[role="row"\]:hover \[role="gridcell"\] > div > div \{\n  background-image: linear-gradient\(var\(--WDS-surface-highlight\), var\(--WDS-surface-highlight\)\) !important;/);
+/* Target the row's direct gridcell so the nested name cannot pick up a highlight or ring. */
+assert.match(cardsPart, /#pane-side \[role="row"\]:hover > \[role="gridcell"\] > div > div \{\n  background-image: linear-gradient\(var\(--WDS-surface-highlight\), var\(--WDS-surface-highlight\)\) !important;/);
 /* The open row by its ARIA mark, from the row down, so it holds whichever of
    the row's elements WhatsApp puts aria-selected on. */
-assert.match(cardsPart, /#pane-side \[role="row"\]:is\(\[aria-selected="true"\], :has\(\[aria-selected="true"\]\)\) \[role="gridcell"\] > div > div \{/);
+assert.match(cardsPart, /#pane-side \[role="row"\]:is\(\[aria-selected="true"\], :has\(\[aria-selected="true"\]\)\) > \[role="gridcell"\] > div > div \{/);
 assert.match(cardsPart, /background-image: linear-gradient\(var\(--WDS-components-active-list-row\), var\(--WDS-components-active-list-row\)\) !important;/);
 /* A ring in the accent, inset so it takes no room and follows the rounding. */
 assert.match(cardsPart, /box-shadow: inset 0 0 0 2px var\(--WDS-accent\) !important;/);
@@ -344,7 +345,7 @@ assert.doesNotMatch(shipped, /aria-selected/);
    out on the next step -- cheap, but paid on the one list in this client that
    redraws constantly, and not worth paying for a feature that is switched off.
    The privacy sheet is the same lesson learnt the expensive way. */
-assert.doesNotMatch(shipped, /#pane-side \[role="gridcell"\]/);
+assert.doesNotMatch(shipped, /#pane-side \[role="row"\]/);
 assert.doesNotMatch(shipped, /data-wa-cards/);
 assert.strictEqual(style.build({ fontSize: 16, chatCards: false }), shipped);
 assert.strictEqual(cards.length > shipped.length, true);
