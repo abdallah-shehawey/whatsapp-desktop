@@ -925,19 +925,22 @@ const TOOLTIP = `
  * So the state is laid ON TOP of the card rather than in place of it: a
  * gradient of one colour in background-image, the way WhatsApp itself lays
  * --WDS-surface-highlight over a surface (`.x7qietp:hover`). The card keeps its
- * colour, the highlight is translucent on every palette, and the open chat
- * also gets a ring in the accent -- the one colour in the list that is not a
- * grey -- because a lift of one surface on OLED black is too quiet to find at a
- * glance. An inset box-shadow follows WhatsApp's 12px rounding and takes no
- * room, so the rows still do not move.
+ * colour and the open chat wears the same active-row colour it wears with the
+ * cards off, so turning them on changes the shape of the list and nothing
+ * about how the open chat is shown.
+ *
+ * There was a ring in the accent around the open card as well, for one
+ * release, on the reasoning that one surface of lift is too quiet on OLED
+ * black. The owner found the green rectangle louder than it was useful and
+ * asked for the open chat to look as it does without the cards, so it is gone.
  *
  * WhatsApp can keep aria-selected on the row after closing the chat. Require
  * #main as well, just like openRow() in src/page/inject.js. The selection mark
  * can be on the row itself or on one of its descendants.
  *
  * Only the gridcell directly under the row holds the card. A nested gridcell
- * can hold the chat name, and styling it too draws a second ring around the
- * name.
+ * can hold the chat name, and styling it too draws a second highlight around
+ * the name.
  */
 const CARDS_MARK = 'data-wa-cards';
 
@@ -954,7 +957,6 @@ const CHAT_CARDS = `
 }
 :root[${CARDS_MARK}]:has(#main) ${OPEN_ROW} ${CARD} {
   background-image: linear-gradient(var(--WDS-components-active-list-row), var(--WDS-components-active-list-row)) !important;
-  box-shadow: inset 0 0 0 2px var(--WDS-accent) !important;
 }`;
 
 /*

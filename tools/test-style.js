@@ -324,14 +324,16 @@ assert.doesNotMatch(cardRule.slice(0, cardRule.indexOf('}')), /margin|border-rad
  * card as a background-image, so the card's own colour stays put.
  */
 const cardsPart = cards.slice(cards.indexOf(':root[data-wa-cards]'));
-/* Target the row's direct gridcell so the nested name cannot pick up a highlight or ring. */
+/* Target the row's direct gridcell so the nested name cannot pick up a highlight. */
 assert.match(cardsPart, /#pane-side \[role="row"\]:hover > \[role="gridcell"\] > div > div \{\n  background-image: linear-gradient\(var\(--WDS-surface-highlight\), var\(--WDS-surface-highlight\)\) !important;/);
 /* A selected row only gets the active style while the conversation exists.
    WhatsApp can keep aria-selected on the row after Escape removes #main. */
 assert.match(cardsPart, /:root\[data-wa-cards\]:has\(#main\) #pane-side \[role="row"\]:is\(\[aria-selected="true"\], :has\(\[aria-selected="true"\]\)\) > \[role="gridcell"\] > div > div \{/);
 assert.match(cardsPart, /background-image: linear-gradient\(var\(--WDS-components-active-list-row\), var\(--WDS-components-active-list-row\)\) !important;/);
-/* A ring in the accent, inset so it takes no room and follows the rounding. */
-assert.match(cardsPart, /box-shadow: inset 0 0 0 2px var\(--WDS-accent\) !important;/);
+/* And nothing more than that: the open card looks as the open row does with
+   the cards off. The accent ring that was here read as a green rectangle
+   around the chat, and the owner asked for it gone. */
+assert.doesNotMatch(cardsPart, /box-shadow|--WDS-accent/);
 /* The open chat comes after the hover, so hovering the open chat keeps the
    open chat's look rather than dropping to the hover's. */
 assert.ok(cardsPart.indexOf(':hover') < cardsPart.indexOf('aria-selected'));
