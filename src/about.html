@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title data-brand>About WhatsApp</title>
+  <title data-brand data-i18n>About WhatsApp</title>
   <style>
     /* The same palette the settings window is drawn from, so the two windows of
        this client look like they belong to one another. */
@@ -307,9 +307,9 @@
       <svg viewBox="0 0 24 24">
         <path d="M12.004 2c-5.523 0-10 4.477-10 10 0 1.766.458 3.424 1.259 4.871L2 22l5.304-1.233A9.957 9.957 0 0 0 12.004 22c5.523 0 10-4.477 10-10s-4.477-10-10-10zm0 18.2a8.163 8.163 0 0 1-4.168-1.139l-.299-.178-3.093.719.734-2.996-.195-.312A8.156 8.156 0 0 1 3.804 12c0-4.521 3.682-8.2 8.2-8.2 4.522 0 8.2 3.679 8.2 8.2 0 4.521-3.678 8.2-8.2 8.2z"/>
       </svg>
-      <span>About</span>
+      <span data-i18n>About</span>
     </div>
-    <button class="close-btn" id="closeBtn" title="Close">
+    <button class="close-btn" id="closeBtn" data-i18n-title title="Close">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
         <line x1="18" y1="6" x2="6" y2="18"></line>
         <line x1="6" y1="6" x2="18" y2="18"></line>
@@ -321,17 +321,17 @@
 
     <img class="app-icon" id="appIcon" alt="">
     <div class="app-name" id="appName">WhatsApp</div>
-    <div class="version" id="version">Version …</div>
-    <div class="app-line" id="tagline" data-brand>WhatsApp for Linux — the web client in a desktop window of its own.</div>
+    <div class="version" id="version" data-i18n>Version …</div>
+    <div class="app-line" id="tagline" data-brand data-i18n>WhatsApp for Linux — the web client in a desktop window of its own.</div>
 
     <!-- Updates -->
     <div class="card">
       <div class="update">
         <div class="update-text">
-          <div class="update-title" id="updateTitle">Updates</div>
-          <div class="update-desc" id="updateDesc">Check whether a newer version has been released.</div>
+          <div class="update-title" id="updateTitle" data-i18n>Updates</div>
+          <div class="update-desc" id="updateDesc" data-i18n>Check whether a newer version has been released.</div>
         </div>
-        <button class="btn" id="updateBtn">Check</button>
+        <button class="btn" id="updateBtn" data-i18n>Check</button>
       </div>
     </div>
 
@@ -339,15 +339,15 @@
     <div class="card">
       <button class="row" data-open="site">
         <div class="row-info">
-          <div class="row-title">Website</div>
-          <div class="row-desc">Downloads and install instructions</div>
+          <div class="row-title" data-i18n>Website</div>
+          <div class="row-desc" data-i18n>Downloads and install instructions</div>
         </div>
         <svg viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
       </button>
       <button class="row" data-open="source">
         <div class="row-info">
-          <div class="row-title">Source code</div>
-          <div class="row-desc">GPL-3.0 on GitHub</div>
+          <div class="row-title" data-i18n>Source code</div>
+          <div class="row-desc" data-i18n>GPL-3.0 on GitHub</div>
         </div>
         <svg viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
       </button>
@@ -357,6 +357,7 @@
 
   </div>
 
+  <script src="panel-i18n.js"></script>
   <script>
     const el = id => document.getElementById(id);
     const versionText = el('version');
@@ -382,28 +383,35 @@
     const render = result => {
       if (!result) return;
       if (result.checking) {
-        say('Updates', 'Checking…');
+        say(t('Updates'), t('Checking…'));
         updateBtn.disabled = true;
-        updateBtn.textContent = 'Check';
+        updateBtn.textContent = t('Check');
         return;
       }
       updateBtn.disabled = false;
       if (result.error) {
         goesToSite = false;
-        say('Updates', result.error, true);
-        updateBtn.textContent = 'Retry';
+        const httpError = /^GitHub answered (\d+)$/.exec(result.error);
+        const translatedError = httpError
+          ? t('GitHub answered {{status}}', { status: httpError[1] })
+          : t(result.error);
+        const message = panelLanguage === 'es' && translatedError === result.error
+          ? t('Could not check for updates.')
+          : translatedError;
+        say(t('Updates'), message, true);
+        updateBtn.textContent = t('Retry');
         return;
       }
       if (result.newer) {
         goesToSite = true;
-        say('Version ' + result.latest + ' is available',
-            'The site has the install command for your distribution.');
-        updateBtn.textContent = 'Get it';
+        say(t('Version {{version}} is available', { version: result.latest }),
+            t('The site has the install command for your distribution.'));
+        updateBtn.textContent = t('Get it');
         return;
       }
       goesToSite = false;
-      say('Up to date', 'Version ' + (result.current || '') + ' is the latest release.');
-      updateBtn.textContent = 'Check';
+      say(t('Up to date'), t('Version {{version}} is the latest release.', { version: result.current || '' }));
+      updateBtn.textContent = t('Check');
     };
 
     const check = async () => {
@@ -438,7 +446,7 @@
       }
       el('appIcon').src = about.icon;
       el('appName').textContent = about.name;
-      versionText.textContent = 'Version ' + about.version;
+      versionText.textContent = t('Version {{version}}', { version: about.version });
       el('footer').textContent =
         about.license + ' · ' + about.author + '\nElectron ' + about.electron +
         ' · Chromium ' + about.chromium + ' · Node ' + about.node;

@@ -4,6 +4,13 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 require('./brand.js').brandDocument(document);
 
+const { createTranslator, supportedLanguage } = require('./i18n');
+const locale = process.argv.find(arg => arg.startsWith('--panel-locale='))?.split('=')[1];
+contextBridge.exposeInMainWorld('panelLocale', {
+  language: supportedLanguage(locale),
+  translate: createTranslator(locale),
+});
+
 /* The window is transparent and the page draws its corners -- only when the
    client says so, because it is only transparent on Wayland (see panelWindow
    in main.js). Marked as the <html> element arrives, before anything paints,

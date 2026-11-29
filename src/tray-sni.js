@@ -28,6 +28,8 @@
  */
 'use strict';
 
+const { createTranslator } = require('./i18n');
+
 const { nativeImage } = require('electron');
 const { Bus } = require('./dbus');
 const debug = require('./debug.js');
@@ -100,7 +102,7 @@ const pixmap = image => {
 class SniTray {
   constructor({ normal, attention, onToggle, onShow, onHide, onQuit, onSettings,
                 onFonts, getInFront, onAbout, getUpdate,
-                title = 'WhatsApp', appId = 'whatsapp-desktop' }) {
+                locale, title = 'WhatsApp', appId = 'whatsapp-desktop' }) {
     this.icons = {
       normal: nativeImage.createFromPath(normal),
       attention: nativeImage.createFromPath(attention || normal),
@@ -112,6 +114,7 @@ class SniTray {
     this.handlers = { onToggle, onShow, onHide, onQuit, onSettings, onFonts,
                       onAbout, getUpdate };
     this.title = title;
+    this.t = createTranslator(locale);
     this.appId = appId;
     this.unread = false;
     /* Whether the window is up and in front of the owner. Null until something
@@ -173,7 +176,7 @@ class SniTray {
       ['AttentionIconName', vs('')],
       ['AttentionIconPixmap', ['a(iiay)', this.pixmaps.attention]],
       ['AttentionMovieName', vs('')],
-      ['ToolTip', ['(sa(iiay)ss)', ['', [], marks ? `${this.title} — unread messages` : this.title, '']]],
+      ['ToolTip', ['(sa(iiay)ss)', ['', [], marks ? this.t('{{title}} — unread messages', { title: this.title }) : this.title, '']]],
       /* False, so that a host which delivers clicks calls Activate below. GNOME
          opens the menu instead and never asks. */
       ['ItemIsMenu', vb(false)],
@@ -219,7 +222,9 @@ class SniTray {
    * a question nobody asked, and it is what this item used to do.
    */
   toggleLabel() {
-    return this.inFront ? 'Minimize to Tray' : `Open ${this.title}`;
+    return this.inFront
+      ? this.t('Minimize to Tray')
+      : this.t('Open {{title}}', { title: this.title });
   }
 
   /*
@@ -233,7 +238,9 @@ class SniTray {
    */
   aboutLabel() {
     const found = this.handlers.getUpdate && this.handlers.getUpdate();
-    return found && found.newer ? `About ${this.title} — ${found.latest} is out` : `About ${this.title}`;
+    return found && found.newer
+      ? this.t('About {{title}} — {{version}} is out', { title: this.title, version: found.latest })
+      : this.t('About {{title}}', { title: this.title });
   }
 
   /* An item's properties, filtered to what the host asked for -- an empty
@@ -243,14 +250,14 @@ class SniTray {
     const all = {
       [ID.TOGGLE]: [['label', vs(this.toggleLabel())], ['enabled', vb(true)], ['visible', vb(true)]],
       [ID.SEP_1]: [['type', vs('separator')], ['visible', vb(true)]],
-      [ID.SETTINGS]: [['label', vs('Settings…')], ['enabled', vb(true)], ['visible', vb(true)]],
+      [ID.SETTINGS]: [['label', vs(this.t('Settings…'))], ['enabled', vb(true)], ['visible', vb(true)]],
       /* The way in that the owner asked for: a window of their own, opened on
          the fonts rather than on a window that has them somewhere in it. */
-      [ID.FONTS]: [['label', vs('Fonts…')], ['enabled', vb(true)], ['visible', vb(true)]],
+      [ID.FONTS]: [['label', vs(this.t('Fonts…'))], ['enabled', vb(true)], ['visible', vb(true)]],
       [ID.SEP_3]: [['type', vs('separator')], ['visible', vb(true)]],
       [ID.ABOUT]: [['label', vs(this.aboutLabel())], ['enabled', vb(true)], ['visible', vb(true)]],
       [ID.SEP_2]: [['type', vs('separator')], ['visible', vb(true)]],
-      [ID.QUIT]: [['label', vs('Quit')], ['enabled', vb(true)], ['visible', vb(true)]],
+      [ID.QUIT]: [['label', vs(this.t('Quit'))], ['enabled', vb(true)], ['visible', vb(true)]],
       [ID.ROOT]: [['children-display', vs('submenu')]],
     }[id] || [];
     if (!wanted || !wanted.length) return all;

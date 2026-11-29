@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title data-brand>WhatsApp Settings</title>
+  <title data-brand data-i18n>WhatsApp Settings</title>
   <!-- Shared with the Fonts window, which is the same window's furniture in a
        different frame -- see src/window.css. -->
   <link rel="stylesheet" href="window.css">
@@ -15,9 +15,9 @@
       <svg viewBox="0 0 24 24">
         <path d="M12.004 2c-5.523 0-10 4.477-10 10 0 1.766.458 3.424 1.259 4.871L2 22l5.304-1.233A9.957 9.957 0 0 0 12.004 22c5.523 0 10-4.477 10-10s-4.477-10-10-10zm0 18.2a8.163 8.163 0 0 1-4.168-1.139l-.299-.178-3.093.719.734-2.996-.195-.312A8.156 8.156 0 0 1 3.804 12c0-4.521 3.682-8.2 8.2-8.2 4.522 0 8.2 3.679 8.2 8.2 0 4.521-3.678 8.2-8.2 8.2z"/>
       </svg>
-      <span data-brand>WhatsApp Settings</span>
+      <span data-brand data-i18n>WhatsApp Settings</span>
     </div>
-    <button class="close-btn" id="closeBtn" title="Close">
+    <button class="close-btn" id="closeBtn" data-i18n-title title="Close">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
         <line x1="18" y1="6" x2="6" y2="18"></line>
         <line x1="6" y1="6" x2="18" y2="18"></line>
@@ -31,26 +31,26 @@
          does: it was in the tray menu as well, two ways to the same three
          buttons, and the one in the menu came back out. -->
     <div class="section">
-      <div class="section-title">Theme</div>
+      <div class="section-title" data-i18n>Theme</div>
       <div class="card">
         <div class="theme-grid">
           <button class="theme-option" data-theme="system" id="themeSystem">
             <svg viewBox="0 0 24 24">
               <path d="M20 3H4c-1.1 0-2 .9-2 2v11c0 1.1.9 2 2 2h3l-1 2v1h12v-1l-1-2h3c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 13H4V5h16v11z"/>
             </svg>
-            <span>System</span>
+            <span data-i18n>System</span>
           </button>
           <button class="theme-option active" data-theme="dark" id="themeDark">
             <svg viewBox="0 0 24 24">
               <path d="M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.389 5.389 0 0 1-4.4 2.26 5.403 5.403 0 0 1-5.4-5.4c0-1.81.89-3.42 2.26-4.4-.44-.06-.9-.1-1.36-.1z"/>
             </svg>
-            <span>Dark</span>
+            <span data-i18n>Dark</span>
           </button>
           <button class="theme-option" data-theme="light" id="themeLight">
             <svg viewBox="0 0 24 24">
               <path d="M12 7c-2.76 0-5 2.24-5 5s2.24 5 5 5 5-2.24 5-5-2.24-5-5-5zM2 13h2c.55 0 1-.45 1-1s-.45-1-1-1H2c-.55 0-1 .45-1 1s.45 1 1 1zm18 0h2c.55 0 1-.45 1-1s-.45-1-1-1h-2c-.55 0-1 .45-1 1s.45 1 1 1zM11 2v2c0 .55.45 1 1 1s1-.45 1-1V2c0-.55-.45-1-1-1s-1 .45-1 1zm0 18v2c0 .55.45 1 1 1s1-.45 1-1v-2c0-.55-.45-1-1-1s-1 .45-1 1zM5.99 4.58a.996.996 0 0 0-1.41 0 .996.996 0 0 0 0 1.41l1.06 1.06c.39.39 1.03.39 1.41 0s.39-1.03 0-1.41L5.99 4.58zm12.37 12.37a.996.996 0 0 0-1.41 0 .996.996 0 0 0 0 1.41l1.06 1.06c.39.39 1.03.39 1.41 0s.39-1.03 0-1.41l-1.06-1.06zm1.06-10.96a.996.996 0 0 0 0-1.41.996.996 0 0 0-1.41 0l-1.06 1.06c-.39.39-.39 1.03 0 1.41s1.03.39 1.41 0l1.06-1.06zM7.05 18.36a.996.996 0 0 0 0-1.41.996.996 0 0 0-1.41 0l-1.06 1.06c-.39.39-.39 1.03 0 1.41s1.03.39 1.41 0l1.06-1.06z"/>
             </svg>
-            <span>Light</span>
+            <span data-i18n>Light</span>
           </button>
         </div>
         <!-- The palettes, under the three modes above rather than beside them:
@@ -60,8 +60,8 @@
         <div class="palette-row" id="paletteRow"></div>
         <div class="row" style="border:0;padding-top:4px">
           <div class="row-info">
-            <div class="row-title">Follow the Desktop Accent</div>
-            <div class="row-desc">Take the accent from pywal or Hyprland, if either has written one</div>
+            <div class="row-title" data-i18n>Follow the Desktop Accent</div>
+            <div class="row-desc" data-i18n>Take the accent from pywal or Hyprland, if either has written one</div>
           </div>
           <label class="switch">
             <input type="checkbox" id="accentToggle">
@@ -76,12 +76,12 @@
          already leaves a gap between them, and paints that box in the very
          colour of the panel behind it. This lifts it off. -->
     <div class="section">
-      <div class="section-title">Chat List</div>
+      <div class="section-title" data-i18n>Chat List</div>
       <div class="card">
         <div class="row">
           <div class="row-info">
-            <div class="row-title">Chats as Cards</div>
-            <div class="row-desc">Raise each chat off the panel instead of running it the full width</div>
+            <div class="row-title" data-i18n>Chats as Cards</div>
+            <div class="row-desc" data-i18n>Raise each chat off the panel instead of running it the full width</div>
           </div>
           <label class="switch">
             <input type="checkbox" id="chatCardsToggle">
@@ -93,12 +93,12 @@
 
     <!-- Startup & System -->
     <div class="section">
-      <div class="section-title">Startup & Tray</div>
+      <div class="section-title" data-i18n>Startup & Tray</div>
       <div class="card">
         <div class="row">
           <div class="row-info">
-            <div class="row-title">Start at Login</div>
-            <div class="row-desc" data-brand>Launch WhatsApp automatically in the background at startup</div>
+            <div class="row-title" data-i18n>Start at Login</div>
+            <div class="row-desc" data-brand data-i18n>Launch WhatsApp automatically in the background at startup</div>
           </div>
           <label class="switch">
             <input type="checkbox" id="autostartToggle" checked>
@@ -108,8 +108,8 @@
 
         <div class="row">
           <div class="row-info">
-            <div class="row-title">Close to Tray</div>
-            <div class="row-desc" data-brand>Closing the window leaves WhatsApp running in the tray</div>
+            <div class="row-title" data-i18n>Close to Tray</div>
+            <div class="row-desc" data-brand data-i18n>Closing the window leaves WhatsApp running in the tray</div>
           </div>
           <label class="switch">
             <input type="checkbox" id="closeToTrayToggle" checked>
@@ -119,8 +119,8 @@
 
         <div class="row">
           <div class="row-info">
-            <div class="row-title">Minimize to Tray</div>
-            <div class="row-desc">Minimizing the window hides it to the tray</div>
+            <div class="row-title" data-i18n>Minimize to Tray</div>
+            <div class="row-desc" data-i18n>Minimizing the window hides it to the tray</div>
           </div>
           <label class="switch">
             <input type="checkbox" id="minimizeToTrayToggle">
@@ -130,8 +130,8 @@
 
         <div class="row">
           <div class="row-info">
-            <div class="row-title">Remember Window Size</div>
-            <div class="row-desc">Open the way it was left, maximized or at its size, even after a shutdown. Off for a tiling window manager, or a config kept in git</div>
+            <div class="row-title" data-i18n>Remember Window Size</div>
+            <div class="row-desc" data-i18n>Open the way it was left, maximized or at its size, even after a shutdown. Off for a tiling window manager, or a config kept in git</div>
           </div>
           <label class="switch">
             <input type="checkbox" id="rememberSizeToggle" checked>
@@ -143,12 +143,12 @@
 
     <!-- Privacy & Lock -->
     <div class="section">
-      <div class="section-title">Privacy &amp; Lock</div>
+      <div class="section-title" data-i18n>Privacy &amp; Lock</div>
       <div class="card">
         <div class="row">
           <div class="row-info">
-            <div class="row-title">Blur the Conversation</div>
-            <div class="row-desc">Ctrl+Alt+P covers messages and media against a glance over your shoulder</div>
+            <div class="row-title" data-i18n>Blur the Conversation</div>
+            <div class="row-desc" data-i18n>Ctrl+Alt+P covers messages and media against a glance over your shoulder</div>
           </div>
           <label class="switch">
             <input type="checkbox" id="stealthToggle">
@@ -158,8 +158,8 @@
 
         <div class="row">
           <div class="row-info">
-            <div class="row-title">Blur When Unfocused</div>
-            <div class="row-desc">Cover it automatically whenever the window is not the one in front</div>
+            <div class="row-title" data-i18n>Blur When Unfocused</div>
+            <div class="row-desc" data-i18n>Cover it automatically whenever the window is not the one in front</div>
           </div>
           <label class="switch">
             <input type="checkbox" id="autoBlurToggle">
@@ -169,8 +169,8 @@
 
         <div class="row">
           <div class="row-info">
-            <div class="row-title">Reveal on Hover</div>
-            <div class="row-desc">While it is covered, the line under the pointer stays readable</div>
+            <div class="row-title" data-i18n>Reveal on Hover</div>
+            <div class="row-desc" data-i18n>While it is covered, the line under the pointer stays readable</div>
           </div>
           <label class="switch">
             <input type="checkbox" id="hoverRevealToggle">
@@ -180,8 +180,8 @@
 
         <div class="row">
           <div class="row-info">
-            <div class="row-title">Blur Names and Pictures</div>
-            <div class="row-desc">Take the chat list and the header with it, not just the messages</div>
+            <div class="row-title" data-i18n>Blur Names and Pictures</div>
+            <div class="row-desc" data-i18n>Take the chat list and the header with it, not just the messages</div>
           </div>
           <label class="switch">
             <input type="checkbox" id="blurContactsToggle">
@@ -191,12 +191,12 @@
 
         <div class="row">
           <div class="row-info">
-            <div class="row-title">Passcode</div>
-            <div class="row-desc" id="lockDesc">Cover the window until a passcode is typed. Banners stop carrying the message too. The session on disk is not encrypted.</div>
+            <div class="row-title" data-i18n>Passcode</div>
+            <div class="row-desc" id="lockDesc" data-i18n>Cover the window until a passcode is typed. Banners stop carrying the message too. The session on disk is not encrypted.</div>
           </div>
           <div class="stepper" style="gap:8px">
-            <button class="stepper-btn" id="lockNowBtn" style="width:auto;padding:0 12px" hidden>Lock Now</button>
-            <button class="stepper-btn" id="lockBtn" style="width:auto;padding:0 14px">Set</button>
+            <button class="stepper-btn" id="lockNowBtn" style="width:auto;padding:0 12px" hidden data-i18n>Lock Now</button>
+            <button class="stepper-btn" id="lockBtn" style="width:auto;padding:0 14px" data-i18n>Set</button>
           </div>
         </div>
       </div>
@@ -204,15 +204,15 @@
 
     <!-- Advanced -->
     <div class="section">
-      <div class="section-title">Advanced</div>
+      <div class="section-title" data-i18n>Advanced</div>
       <div class="card">
         <div class="row">
           <div class="row-info">
-            <div class="row-title">Custom Stylesheet</div>
-            <div class="row-desc">Read custom.css into the page, over everything else. Saving it redraws.</div>
+            <div class="row-title" data-i18n>Custom Stylesheet</div>
+            <div class="row-desc" data-i18n>Read custom.css into the page, over everything else. Saving it redraws.</div>
           </div>
           <div class="stepper" style="gap:8px">
-            <button class="stepper-btn" id="editCssBtn" style="width:auto;padding:0 12px">Edit</button>
+            <button class="stepper-btn" id="editCssBtn" style="width:auto;padding:0 12px" data-i18n>Edit</button>
             <label class="switch">
               <input type="checkbox" id="customCssToggle">
               <span class="slider"></span>
@@ -222,16 +222,16 @@
 
         <div class="row">
           <div class="row-info">
-            <div class="row-title">Cached Pictures</div>
-            <div class="row-desc" id="cacheDesc">Pictures and stickers WhatsApp has drawn. Clearing keeps you logged in.</div>
+            <div class="row-title" data-i18n>Cached Pictures</div>
+            <div class="row-desc" id="cacheDesc" data-i18n>Pictures and stickers WhatsApp has drawn. Clearing keeps you logged in.</div>
           </div>
-          <div class="stepper"><button class="stepper-btn" id="clearCacheBtn" style="width:auto;padding:0 14px">Clear</button></div>
+          <div class="stepper"><button class="stepper-btn" id="clearCacheBtn" style="width:auto;padding:0 14px" data-i18n>Clear</button></div>
         </div>
 
         <div class="row">
           <div class="row-info">
-            <div class="row-title">Draw Through XWayland</div>
-            <div class="row-desc">For a compositor where a screen share comes out black. Needs a restart.</div>
+            <div class="row-title" data-i18n>Draw Through XWayland</div>
+            <div class="row-desc" data-i18n>For a compositor where a screen share comes out black. Needs a restart.</div>
           </div>
           <label class="switch">
             <input type="checkbox" id="forceX11Toggle">
@@ -241,8 +241,8 @@
 
         <div class="row">
           <div class="row-info">
-            <div class="row-title">Hardware Acceleration</div>
-            <div class="row-desc">Off draws in software, for a driver the GPU override hangs. Needs a restart.</div>
+            <div class="row-title" data-i18n>Hardware Acceleration</div>
+            <div class="row-desc" data-i18n>Off draws in software, for a driver the GPU override hangs. Needs a restart.</div>
           </div>
           <label class="switch">
             <input type="checkbox" id="hwAccelToggle" checked>
@@ -252,8 +252,8 @@
 
         <div class="row">
           <div class="row-info">
-            <div class="row-title">Media Keys</div>
-            <div class="row-desc">Put a card on the desktop while a voice note plays, so the headset button reaches it</div>
+            <div class="row-title" data-i18n>Media Keys</div>
+            <div class="row-desc" data-i18n>Put a card on the desktop while a voice note plays, so the headset button reaches it</div>
           </div>
           <label class="switch">
             <input type="checkbox" id="mprisToggle">
@@ -270,12 +270,12 @@
          written out here -- a name it does not know is not one language
          missing, it is the whole call failing and nothing checked at all. -->
     <div class="section">
-      <div class="section-title">Spelling</div>
+      <div class="section-title" data-i18n>Spelling</div>
       <div class="card">
         <div class="row">
           <div class="row-info">
-            <div class="row-title">Check Spelling</div>
-            <div class="row-desc">Underline misspelt words in the message box. Right-click one for suggestions.</div>
+            <div class="row-title" data-i18n>Check Spelling</div>
+            <div class="row-desc" data-i18n>Underline misspelt words in the message box. Right-click one for suggestions.</div>
           </div>
           <label class="switch">
             <input type="checkbox" id="spellcheckToggle" checked>
@@ -285,8 +285,8 @@
 
         <div class="row" id="spellLangRow" style="display:block">
           <div class="row-info" style="margin-bottom:8px">
-            <div class="row-title">Languages</div>
-            <div class="row-desc" id="spellLangDesc">Ctrl-click to check in more than one</div>
+            <div class="row-title" data-i18n>Languages</div>
+            <div class="row-desc" id="spellLangDesc" data-i18n>Ctrl-click to check in more than one</div>
           </div>
           <select class="picker" id="spellLangs" multiple size="6" style="width:100%"></select>
         </div>
@@ -295,12 +295,12 @@
 
     <!-- Notifications & Sounds -->
     <div class="section">
-      <div class="section-title">Notifications & Sounds</div>
+      <div class="section-title" data-i18n>Notifications & Sounds</div>
       <div class="card">
         <div class="row">
           <div class="row-info">
-            <div class="row-title">Desktop Notifications</div>
-            <div class="row-desc">Show notification banners with sender picture and message</div>
+            <div class="row-title" data-i18n>Desktop Notifications</div>
+            <div class="row-desc" data-i18n>Show notification banners with sender picture and message</div>
           </div>
           <label class="switch">
             <input type="checkbox" id="notifyToggle" checked>
@@ -310,8 +310,8 @@
 
         <div class="row">
           <div class="row-info">
-            <div class="row-title">Notification Sound</div>
-            <div class="row-desc">Play tone when a new message arrives</div>
+            <div class="row-title" data-i18n>Notification Sound</div>
+            <div class="row-desc" data-i18n>Play tone when a new message arrives</div>
           </div>
           <label class="switch">
             <input type="checkbox" id="notifySoundToggle" checked>
@@ -321,8 +321,8 @@
 
         <div class="row">
           <div class="row-info">
-            <div class="row-title">Outgoing Message Tone</div>
-            <div class="row-desc">Play sound when you send a message</div>
+            <div class="row-title" data-i18n>Outgoing Message Tone</div>
+            <div class="row-desc" data-i18n>Play sound when you send a message</div>
           </div>
           <label class="switch">
             <input type="checkbox" id="outgoingSoundToggle">
@@ -339,12 +339,12 @@
          stray percentage that belonged to neither script was a knob nobody
          could place beside the other two. -->
     <div class="section">
-      <div class="section-title">Display</div>
+      <div class="section-title" data-i18n>Display</div>
       <div class="card">
         <div class="row">
           <div class="row-info">
-            <div class="row-title">Zoom Level</div>
-            <div class="row-desc">Interface scaling (Ctrl + / - / 0)</div>
+            <div class="row-title" data-i18n>Zoom Level</div>
+            <div class="row-desc" data-i18n>Interface scaling (Ctrl + / - / 0)</div>
           </div>
           <div class="stepper">
             <button class="stepper-btn" id="zoomOut">-</button>
@@ -355,12 +355,13 @@
       </div>
     </div>
 
-    <div class="footer-note">
+    <div class="footer-note" data-i18n>
       Changes apply immediately and save to ~/.config/whatsapp-desktop/
     </div>
 
   </div>
 
+  <script src="panel-i18n.js"></script>
   <script>
     const themeButtons = {
       system: document.getElementById('themeSystem'),
@@ -525,7 +526,7 @@
      * what is in effect, and pressing it does nothing rather than quietly
      * moving an owner who had asked for Dark onto System.
      */
-    const DEFAULT_SWATCH = { name: 'Default', bg: '#0b141a', text: '#e9edef', accent: '#00a884' };
+    const DEFAULT_SWATCH = { name: t('Default'), bg: '#0b141a', text: '#e9edef', accent: '#00a884' };
 
     function drawPalettes(palettes, current) {
       paletteRow.textContent = '';
@@ -550,7 +551,7 @@
         if (!Object.prototype.hasOwnProperty.call(palettes, currentTheme)) return;
         applyThemeToUI('system');
         if (window.api) await window.api.setTheme('system');
-      }).title = 'WhatsApp’s own colours, and the three above back in force';
+      }).title = t('WhatsApp’s own colours, and the three above back in force');
 
       Object.keys(palettes).forEach(key => {
         swatch(key, palettes[key], current === key, async () => {
@@ -567,7 +568,7 @@
        language anybody recognises at a glance; Intl does that for nothing. */
     let languageName = code => code;
     try {
-      const names = new Intl.DisplayNames(['en'], { type: 'language' });
+      const names = new Intl.DisplayNames([panelLanguage], { type: 'language' });
       languageName = code => { try { return names.of(code) || code; } catch (e) { return code; } };
     } catch (e) { /* no Intl.DisplayNames: the codes stand on their own */ }
 
@@ -602,7 +603,7 @@
          instead, where the choice was made. */
       const missing = [...wanted].filter(code => !available.includes(code));
       spellLangDesc.textContent = missing.length
-        ? 'No dictionary here for ' + missing.join(', ') + ', so it is not checked'
+        ? t('No dictionary here for {{languages}}, so it is not checked', { languages: missing.join(', ') })
         : SPELL_LINE;
     }
 
@@ -633,16 +634,16 @@
         const bytes = await window.api.cacheSize();
         const mb = bytes / 1048576;
         const size = mb >= 1024 ? (mb / 1024).toFixed(1) + ' GB' : Math.round(mb) + ' MB';
-        cacheDesc.textContent = size + ' of pictures and stickers. Clearing keeps you logged in.';
+        cacheDesc.textContent = t('{{size}} of pictures and stickers. Clearing keeps you logged in.', { size });
       } catch (e) { /* leave the line as written */ }
     }
 
     clearCacheBtn.addEventListener('click', async () => {
       if (!window.api || !window.api.clearCache) return;
       clearCacheBtn.disabled = true;
-      cacheDesc.textContent = 'Clearing\u2026';
+      cacheDesc.textContent = t('Clearing…');
       const answer = await window.api.clearCache();
-      cacheDesc.textContent = (answer && answer.ok) ? 'Cleared.' : 'Could not clear it.';
+      cacheDesc.textContent = (answer && answer.ok) ? t('Cleared.') : t('Could not clear it.');
       clearCacheBtn.disabled = false;
       setTimeout(showCacheSize, 1200);
     });
@@ -697,7 +698,7 @@
       try {
         const status = await window.api.lockStatus();
         hasPasscode = !!(status && status.hasPasscode);
-        lockBtn.textContent = hasPasscode ? 'Remove' : 'Set';
+        lockBtn.textContent = hasPasscode ? t('Remove') : t('Set');
         /* Only offered once there is a passcode -- a button that locks a client
            with nothing to unlock it would be a way to lock yourself out of
            nothing, and a disabled button is just a question nobody answered. */
@@ -711,7 +712,7 @@
          description line itself -- one row, and nothing to lay out. */
       const field = document.createElement('input');
       field.type = 'password';
-      field.placeholder = hasPasscode ? 'Current passcode' : 'New passcode, four or more';
+      field.placeholder = hasPasscode ? t('Current passcode') : t('New passcode, four or more');
       field.style.cssText = 'width:100%;margin-top:8px;padding:6px 8px;border-radius:6px;' +
                             'border:1px solid var(--border,#3b4a54);background:transparent;' +
                             'color:inherit;font:inherit';
@@ -731,7 +732,7 @@
           await refreshLock();
           say(hasPasscode ? old : old);
         } else {
-          say((answer && answer.why) || 'That did not work');
+          say(t((answer && answer.why) || 'That did not work'));
           setTimeout(() => say(old), 2500);
         }
       };

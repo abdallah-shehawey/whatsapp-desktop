@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title data-brand>WhatsApp Fonts</title>
+  <title data-brand data-i18n>WhatsApp Fonts</title>
   <link rel="stylesheet" href="window.css">
 </head>
 <body>
@@ -23,9 +23,9 @@
       <svg viewBox="0 0 24 24">
         <path d="M2.5 4v3h5v12h3V7h5V4h-13zm19 5h-9v3h3v7h3v-7h3V9z"/>
       </svg>
-      <span data-brand>WhatsApp Fonts</span>
+      <span data-brand data-i18n>WhatsApp Fonts</span>
     </div>
-    <button class="close-btn" id="closeBtn" title="Close">
+    <button class="close-btn" id="closeBtn" data-i18n-title title="Close">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
         <line x1="18" y1="6" x2="6" y2="18"></line>
         <line x1="6" y1="6" x2="18" y2="18"></line>
@@ -37,14 +37,14 @@
 
     <!-- Fonts, one script at a time -->
     <div class="section" id="fontsSection">
-      <div class="section-title">Fonts</div>
+      <div class="section-title" data-i18n>Fonts</div>
       <div class="card">
 
-        <div class="group-title">Latin &amp; English</div>
+        <div class="group-title" data-i18n>Latin &amp; English</div>
         <div class="row">
           <div class="row-info">
-            <div class="row-title">Use the System Font</div>
-            <div class="row-desc">Draw Latin in the desktop's own font. Turn it off to choose one</div>
+            <div class="row-title" data-i18n>Use the System Font</div>
+            <div class="row-desc" data-i18n>Draw Latin in the desktop's own font. Turn it off to choose one</div>
           </div>
           <label class="switch">
             <input type="checkbox" id="latinInherit" checked>
@@ -54,15 +54,15 @@
         <div class="lockable locked" id="latinControls">
           <div class="row">
             <div class="row-info">
-              <div class="row-title">Font</div>
-              <div class="row-desc">The family for Latin letters, digits and punctuation</div>
+              <div class="row-title" data-i18n>Font</div>
+              <div class="row-desc" data-i18n>The family for Latin letters, digits and punctuation</div>
             </div>
             <select class="picker" id="latinFamily"></select>
           </div>
           <div class="row">
             <div class="row-info">
-              <div class="row-title">Size</div>
-              <div class="row-desc">As a percentage of the size this font is drawn at</div>
+              <div class="row-title" data-i18n>Size</div>
+              <div class="row-desc" data-i18n>As a percentage of the size this font is drawn at</div>
             </div>
             <div class="stepper">
               <button class="stepper-btn" id="latinSizeOut">-</button>
@@ -72,28 +72,28 @@
           </div>
           <div class="row">
             <div class="row-info">
-              <div class="row-title">Style</div>
-              <div class="row-desc" id="latinFaceDesc">Draw Latin words in this font's bold or italic face</div>
+              <div class="row-title" data-i18n>Style</div>
+              <div class="row-desc" id="latinFaceDesc" data-i18n>Draw Latin words in this font's bold or italic face</div>
             </div>
             <div class="face-btns">
-              <button class="face-btn" id="latinBold" title="Bold">B</button>
-              <button class="face-btn italic" id="latinItalic" title="Italic">I</button>
+              <button class="face-btn" id="latinBold" data-i18n-title title="Bold">B</button>
+              <button class="face-btn italic" id="latinItalic" data-i18n-title title="Italic">I</button>
             </div>
           </div>
           <!-- Inside the lockable block, so the preview goes dim with the rest
                of the group the moment that script is handed back to the
                desktop font: what is greyed is what is not in play. -->
           <div class="preview">
-            <div class="preview-label">Preview</div>
-            <div class="preview-line" id="previewLatin">This is the font your WhatsApp will be drawn in</div>
+            <div class="preview-label" data-i18n>Preview</div>
+            <div class="preview-line" id="previewLatin" data-i18n>This is the font your WhatsApp will be drawn in</div>
           </div>
         </div>
 
-        <div class="group-title">Arabic</div>
+        <div class="group-title" data-i18n>Arabic</div>
         <div class="row">
           <div class="row-info">
-            <div class="row-title">Use the System Font</div>
-            <div class="row-desc">Draw Arabic in whatever the system draws it in. Turn it off to choose one</div>
+            <div class="row-title" data-i18n>Use the System Font</div>
+            <div class="row-desc" data-i18n>Draw Arabic in whatever the system draws it in. Turn it off to choose one</div>
           </div>
           <label class="switch">
             <input type="checkbox" id="arabicInherit" checked>
@@ -103,15 +103,15 @@
         <div class="lockable locked" id="arabicControls">
           <div class="row">
             <div class="row-info">
-              <div class="row-title">Font</div>
-              <div class="row-desc">The family for Arabic letters, even in the middle of an English line</div>
+              <div class="row-title" data-i18n>Font</div>
+              <div class="row-desc" data-i18n>The family for Arabic letters, even in the middle of an English line</div>
             </div>
             <select class="picker" id="arabicFamily"></select>
           </div>
           <div class="row">
             <div class="row-info">
-              <div class="row-title">Size</div>
-              <div class="row-desc">Arabic on its own — bigger or smaller than the Latin beside it</div>
+              <div class="row-title" data-i18n>Size</div>
+              <div class="row-desc" data-i18n>Arabic on its own — bigger or smaller than the Latin beside it</div>
             </div>
             <div class="stepper">
               <button class="stepper-btn" id="arabicSizeOut">-</button>
@@ -121,24 +121,24 @@
           </div>
           <div class="row">
             <div class="row-info">
-              <div class="row-title">Style</div>
-              <div class="row-desc" id="arabicFaceDesc">Draw Arabic words in this font's bold or italic face</div>
+              <div class="row-title" data-i18n>Style</div>
+              <div class="row-desc" id="arabicFaceDesc" data-i18n>Draw Arabic words in this font's bold or italic face</div>
             </div>
             <div class="face-btns">
-              <button class="face-btn" id="arabicBold" title="Bold">B</button>
-              <button class="face-btn italic" id="arabicItalic" title="Italic">I</button>
+              <button class="face-btn" id="arabicBold" data-i18n-title title="Bold">B</button>
+              <button class="face-btn italic" id="arabicItalic" data-i18n-title title="Italic">I</button>
             </div>
           </div>
           <div class="preview">
-            <div class="preview-label">Preview</div>
+            <div class="preview-label" data-i18n>Preview</div>
             <div class="preview-line rtl" id="previewArabic">ده مثال للخط اللي هيظهر بيه الواتس عندك</div>
           </div>
         </div>
       </div>
 
       <div class="restart-bar" id="restartBar" hidden>
-        <span>The page has changed already. A restart applies it to the rest of the client.</span>
-        <button id="restartBtn">Restart now</button>
+        <span data-i18n>The page has changed already. A restart applies it to the rest of the client.</span>
+        <button id="restartBtn" data-i18n>Restart now</button>
       </div>
     </div>
 
@@ -146,16 +146,17 @@
          answers without a font catalogue is one older than this window, which
          is what a reloaded window in a client that has not been restarted
          is. -->
-    <div class="footer-note" id="noCatalogue" data-brand hidden>
+    <div class="footer-note" id="noCatalogue" data-brand hidden data-i18n>
       This client cannot list the fonts installed. Restart WhatsApp and open this window again.
     </div>
 
-    <div class="footer-note">
+    <div class="footer-note" data-i18n>
       Changes apply immediately and save to ~/.config/whatsapp-desktop/
     </div>
 
   </div>
 
+  <script src="panel-i18n.js"></script>
   <script>
     /* A font per script, and a switch per script to say whether the desktop's
        own is being followed. Nothing in here decides anything: it is all drawn
@@ -205,8 +206,8 @@
     };
 
     const FACE_DESC = {
-      latin: "Draw Latin words in this font's bold or italic face",
-      arabic: "Draw Arabic words in this font's bold or italic face",
+      latin: t("Draw Latin words in this font's bold or italic face"),
+      arabic: t("Draw Arabic words in this font's bold or italic face"),
     };
 
     /* What the client last said, whole. Every redraw of this window is drawn
@@ -238,7 +239,7 @@
       const fallback = document.createElement('option');
       fallback.value = '';
       fallback.textContent = familyFallback(script)
-        ? 'System (' + familyFallback(script) + ')' : 'System default';
+        ? t('System ({{family}})', { family: familyFallback(script) }) : t('System default');
       el.appendChild(fallback);
 
       let listed = false;
@@ -255,7 +256,7 @@
       if (chosen && !listed) {
         const option = document.createElement('option');
         option.value = chosen;
-        option.textContent = chosen + ' (not installed)';
+        option.textContent = t('{{family}} (not installed)', { family: chosen });
         el.appendChild(option);
       }
       el.value = chosen;
@@ -314,7 +315,7 @@
         const missing = locked ? []
           : [!canBold && 'bold', !canItalic && 'italic'].filter(Boolean);
         els.desc.textContent = missing.length
-          ? familyOf(script) + ' has no ' + missing.join(' and no ') + ' face'
+          ? t('{{family}} has no ' + missing.join(' and no ') + ' face', { family: familyOf(script) })
           : FACE_DESC[script];
       }
 

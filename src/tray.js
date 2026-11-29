@@ -29,6 +29,8 @@
  */
 'use strict';
 
+const { createTranslator } = require('./i18n');
+
 const { Tray, Menu, nativeImage } = require('electron');
 const { SniTray, ID } = require('./tray-sni');
 const { execFile, spawn } = require('child_process');
@@ -107,7 +109,7 @@ const waitForHost = onHost => {
 
 class ElectronTray {
   constructor({ normal, attention, onToggle, onShow, onHide, onQuit, onSettings,
-                onFonts, onAbout, getUpdate, title = 'WhatsApp' }) {
+                onFonts, onAbout, getUpdate, locale, title = 'WhatsApp' }) {
     this.icons = {
       normal: nativeImage.createFromPath(normal),
       attention: nativeImage.createFromPath(attention || normal),
@@ -115,6 +117,7 @@ class ElectronTray {
     this.handlers = { onToggle, onShow, onHide, onQuit, onSettings, onFonts,
                       onAbout, getUpdate };
     this.title = title;
+    this.t = createTranslator(locale);
     this.unread = false;
     /* Where the window was when this was last told. The word above it cannot
        move -- see renderMenu -- but what the click does still should, and the
@@ -188,12 +191,12 @@ class ElectronTray {
       {
         /* Telegram's words for the half that needed better ones: the window is
            not being closed, it is going where this icon is. */
-        label: 'Open / Minimize to Tray',
+        label: this.t('Open / Minimize to Tray'),
         click: () => this.act(),
       },
       { type: 'separator' },
       {
-        label: 'Settings…',
+        label: this.t('Settings…'),
         click: () => this.handlers.onSettings && this.handlers.onSettings(),
       },
       {
@@ -201,7 +204,7 @@ class ElectronTray {
            be the item under this one -- three radio buttons that are already in
            the settings window, and the owner had them taken back out: a menu
            earns its length, and this is not the only way to that switch. */
-        label: 'Fonts…',
+        label: this.t('Fonts…'),
         click: () => this.handlers.onFonts && this.handlers.onFonts(),
       },
       { type: 'separator' },
@@ -215,7 +218,7 @@ class ElectronTray {
         click: () => this.handlers.onAbout && this.handlers.onAbout(),
       },
       { type: 'separator' },
-      { label: 'Quit', accelerator: 'Ctrl+Q', click: () => this.handlers.onQuit && this.handlers.onQuit() },
+      { label: this.t('Quit'), accelerator: 'Ctrl+Q', click: () => this.handlers.onQuit && this.handlers.onQuit() },
     ]));
   }
 
@@ -224,7 +227,9 @@ class ElectronTray {
      something about it. */
   aboutLabel() {
     const found = this.handlers.getUpdate && this.handlers.getUpdate();
-    return found && found.newer ? `About ${this.title} — ${found.latest} is out` : `About ${this.title}`;
+    return found && found.newer
+      ? this.t('About {{title}} — {{version}} is out', { title: this.title, version: found.latest })
+      : this.t('About {{title}}', { title: this.title });
   }
 
   /* The icon and its tooltip, which are not the menu -- and are kept apart from
@@ -232,7 +237,7 @@ class ElectronTray {
      build another, for a change that never touched a single item of it. */
   renderIcon() {
     if (!this.tray) return;
-    this.tray.setToolTip(this.unread ? `${this.title} — unread messages` : this.title);
+    this.tray.setToolTip(this.unread ? this.t('{{title}} — unread messages', { title: this.title }) : this.title);
     this.tray.setImage(this.unread ? this.icons.attention : this.icons.normal);
   }
 
