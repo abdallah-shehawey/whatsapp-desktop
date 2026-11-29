@@ -107,10 +107,77 @@ check('a number written the way a person writes one', () => {
   assert.strictEqual(links.from('https://wa.me/+20 150 189 9476').phone, '201501899476');
 });
 
+/* ---------------------------------------------------------- catalogue links */
+
+check('what "Open app" on a catalogue page hands to the desktop', () => {
+  /* Read off the live page wa.me/c/<number> redirects to: its "Open app"
+     button navigates to exactly this. It used to fall through as a verb this
+     client did not know, and the window came up with nothing opened. */
+  assert.deepStrictEqual(links.from('whatsapp://catalog/201225009593'), { catalog: '201225009593' });
+  assert.deepStrictEqual(links.from('whatsapp:catalog/201225009593'), { catalog: '201225009593' });
+});
+
+check('the catalogue link a business shares, and where it sends a browser', () => {
+  assert.deepStrictEqual(links.from('https://wa.me/c/201225009593'), { catalog: '201225009593' });
+  assert.deepStrictEqual(links.from('https://wa.me/c/201225009593?utm_source=site'),
+                         { catalog: '201225009593' });
+  assert.deepStrictEqual(links.from('https://web.whatsapp.com/catalog/201225009593'),
+                         { catalog: '201225009593' });
+  assert.deepStrictEqual(links.from('https://www.whatsapp.com/catalog/201225009593/?app_absent=0'),
+                         { catalog: '201225009593' });
+});
+
+check('one product in a catalogue, in each of the same shapes', () => {
+  const product = { product: '7428310150546329', owner: '201225009593' };
+  assert.deepStrictEqual(links.from('whatsapp://product/7428310150546329/201225009593'), product);
+  assert.deepStrictEqual(links.from('https://wa.me/p/7428310150546329/201225009593'), product);
+  assert.deepStrictEqual(links.from('https://web.whatsapp.com/product/7428310150546329/201225009593'), product);
+  assert.deepStrictEqual(
+    links.from('https://www.whatsapp.com/product/7428310150546329/201225009593/?app_absent=0'), product);
+});
+
+check('a product link is not a chat with the id and the number run together', () => {
+  /* It was: the digits of the whole path, 7428310150546329201225009593, cut
+     down to nothing anybody could be reached on. */
+  assert.strictEqual(links.from('https://wa.me/p/7428310150546329/201225009593').phone, undefined);
+});
+
+check('a catalogue link with no business in it is not one', () => {
+  assert.strictEqual(links.from('whatsapp://catalog/'), null);
+  assert.strictEqual(links.from('https://wa.me/c/'), null);
+  assert.strictEqual(links.from('https://wa.me/c/jodytex'), null);
+  assert.strictEqual(links.from('whatsapp://product/abc/201225009593'), null);
+  assert.strictEqual(links.from('https://wa.me/p/7428310150546329'), null);
+});
+
+check('the rest of www.whatsapp.com is a page for a browser', () => {
+  assert.strictEqual(links.from('https://www.whatsapp.com/download'), null);
+  assert.strictEqual(links.from('https://www.whatsapp.com/'), null);
+});
+
+check('a catalogue link is found on a command line too', () => {
+  assert.deepStrictEqual(links.inArgv(['/usr/lib/whatsapp-desktop/whatsapp-desktop',
+                                       'whatsapp://catalog/201225009593']),
+                         { catalog: '201225009593' });
+});
+
+check('a product id is digits and nothing else', () => {
+  assert.strictEqual(links.productOf('7428310150546329'), '7428310150546329');
+  assert.strictEqual(links.productOf('74283x'), '');
+  assert.strictEqual(links.productOf('../1'), '');
+  assert.strictEqual(links.productOf(undefined), '');
+});
+
 /* ------------------------------------------------------- and what is left alone */
 
 check('a wa.me short code, which only WhatsApp can resolve, goes to a browser', () => {
   assert.strictEqual(links.from('https://wa.me/message/ABCDEFGHIJKLM1'), null);
+});
+
+check('and one with digits in it is not mined for a phone number', () => {
+  /* Five digits in a short code used to be enough to open a chat with them. */
+  assert.strictEqual(links.from('https://wa.me/message/ABC12345DEF'), null);
+  assert.strictEqual(links.from('https://wa.me/qr/ABCD1234EFGH5678'), null);
 });
 
 check('the client itself is not a link to a chat', () => {

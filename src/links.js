@@ -32,6 +32,27 @@
  *   https://chat.whatsapp.com/<code>      the invite link people share
  *   https://web.whatsapp.com/accept?code= "Continue to WhatsApp Web" on that page
  *
+ *   whatsapp://catalog/20…                "Open app" on a business's catalogue page
+ *   https://wa.me/c/20…                   the catalogue link a business shares
+ *   https://web.whatsapp.com/catalog/20…  "Continue to WhatsApp Web" on that page
+ *   https://www.whatsapp.com/catalog/20…  the page wa.me/c/ redirects a browser to
+ *
+ *   whatsapp://product/<id>/20…           and one product in that catalogue,
+ *   https://wa.me/p/<id>/20…              in each of the same four shapes
+ *   https://web.whatsapp.com/product/<id>/20…
+ *   https://www.whatsapp.com/product/<id>/20…
+ *
+ * A catalogue link used to be read as a chat link, or not read at all. "Open
+ * app" on wa.me/c/ hands the desktop `whatsapp://catalog/<number>`, a verb this
+ * file did not know, so the window came up and nothing opened -- while the same
+ * link through "Continue to WhatsApp Web" opened the chat and the catalogue
+ * beside it. That is the report. And wa.me/c/<number> clicked inside a chat
+ * opened the chat without the catalogue, and wa.me/p/<id>/<number> opened a
+ * chat with a number made of the product id and the phone number run together.
+ * The shapes above are the ones WhatsApp's own parser accepts (parseAPICmd in
+ * WAWebApiParse, asked on the live page), plus www.whatsapp.com, which is where
+ * a browser lands and so what an owner copies out of its address bar.
+ *
  * A group invite used to be left to the browser on the reasoning that joining a
  * group is a decision and belongs on a page that spells out which group. That
  * reasoning was right and the conclusion stopped being: the moment this client
@@ -69,9 +90,58 @@ const inviteOf = value => {
   return /^[A-Za-z0-9_-]{6,64}$/.test(code) ? code : '';
 };
 
+/* A product's id in a business's catalogue: digits, sixteen of them on every
+   one seen. The range is wide for the same reason the invite's is. */
+const productOf = value => {
+  const id = String(value || '').trim();
+  return /^\d{1,32}$/.test(id) ? id : '';
+};
+
+/* The business a catalogue link names, which is a path segment of its own.
+   Stricter than digitsOf on purpose: a segment with letters in it is not a
+   number with punctuation, it is some other link, and picking the digits out
+   of it would open a chat with whoever those digits happen to reach. */
+const ownerOf = segment => (/^\+?\d+$/.test(segment || '') ? digitsOf(segment) : '');
+
+/* A path, as the segments between its slashes. */
+const segments = pathname => String(pathname || '').split('/').filter(Boolean);
+
 /*
- * A URL, read as one of two things: which chat and what was already typed into
- * it (`{ phone, text }`), or which group is being offered (`{ invite }`).
+ * A link into a business's catalogue: the whole of it (`{ catalog: number }`)
+ * or one product in it (`{ product: id, owner: number }`). The words differ by
+ * host -- wa.me says `c/` and `p/`, everything else spells them out -- and the
+ * caller says which pair it has. Null when the path is neither, which leaves
+ * the caller free to read it as something else.
+ */
+const shopOf = (parts, catalogWord, productWord) => {
+  if (parts.length === 2 && parts[0].toLowerCase() === catalogWord) {
+    const owner = ownerOf(parts[1]);
+    return owner ? { catalog: owner } : null;
+  }
+  if (parts.length === 3 && parts[0].toLowerCase() === productWord) {
+    const product = productOf(parts[1]);
+    const owner = ownerOf(parts[2]);
+    return product && owner ? { product, owner } : null;
+  }
+  return null;
+};
+
+/* The verb a whatsapp: URL carries and the path after it. The host is where
+   the verb lands: `whatsapp://send?phone=` parses with "send" as the hostname,
+   and `whatsapp:send?phone=` -- which some pages emit -- puts it at the head
+   of the path instead. */
+const verbOf = parsed => {
+  const host = parsed.hostname.toLowerCase();
+  const parts = segments(parsed.pathname);
+  if (host) return { verb: host, parts };
+  return { verb: (parts[0] || '').replace(/:/g, '').toLowerCase(), parts: parts.slice(1) };
+};
+
+/*
+ * A URL, read as one of four things: which chat and what was already typed
+ * into it (`{ phone, text }`), which group is being offered (`{ invite }`),
+ * which business's catalogue (`{ catalog }`), or which product in one
+ * (`{ product, owner }`).
  *
  * Returns null for everything else, and that null is the whole safety of this
  * file: an unrecognised link is not this client's to interpret, and the caller
@@ -88,12 +158,9 @@ const from = url => {
   const text = params.get('text') || '';
 
   if (scheme === SCHEME) {
-    /* The host is where the verb lands: `whatsapp://send?phone=` parses with
-       "send" as the hostname, and `whatsapp:send?phone=` -- which some pages
-       emit -- puts it in the path instead. Two verbs are answered; the scheme
-       also carries calls, settings and business flows that this client has no
-       way to perform. */
-    const verb = (host || parsed.pathname.replace(/[/:]/g, '')).toLowerCase();
+    /* Four verbs are answered; the scheme also carries calls, settings and
+       business flows that this client has no way to perform. */
+    const { verb, parts } = verbOf(parsed);
     /* "chat" is the invite, and it is the measured name rather than a guessed
        one: the group invite page emits `whatsapp://chat/?code=<code>`, read
        straight out of what chat.whatsapp.com serves. */
@@ -101,12 +168,36 @@ const from = url => {
       const invite = inviteOf(params.get('code'));
       return invite ? { invite } : null;
     }
+    /* Measured the same way: "Open app" on the page wa.me/c/<number> redirects
+       to calls `whatsapp://catalog/<number>`, and WhatsApp's own parser takes
+       `whatsapp://product/<id>/<number>` for one item in it. */
+    if (verb === 'catalog' || verb === 'product') return shopOf([verb, ...parts], 'catalog', 'product');
     if (verb && verb !== 'send') return null;
     const phone = digitsOf(params.get('phone'));
     return phone ? { phone, text } : null;
   }
 
   if (scheme !== 'http' && scheme !== 'https') return null;
+
+  /* Decoded before anything is picked out of it: a number written with spaces
+     arrives as %20, and stripping punctuation from THAT leaves a 20 in the
+     middle of the number for every space in it. */
+  let path = parsed.pathname;
+  try { path = decodeURIComponent(path); } catch (e) { /* leave it as it came */ }
+  const parts = segments(path);
+
+  if (host === 'wa.me') {
+    const shop = shopOf(parts, 'c', 'p');
+    if (shop) return shop;
+  }
+
+  if (host === 'web.whatsapp.com' || host === 'www.whatsapp.com' || host === 'whatsapp.com') {
+    const shop = shopOf(parts, 'catalog', 'product');
+    if (shop) return shop;
+    /* The rest of www.whatsapp.com is WhatsApp's site -- the FAQ, the blog,
+       the download page -- and none of it is this client's to open. */
+    if (host !== 'web.whatsapp.com') return null;
+  }
 
   if (host === 'chat.whatsapp.com') {
     /* `/<code>`, and the older `/invite/<code>` that links shared years ago
@@ -126,15 +217,15 @@ const from = url => {
   }
 
   if (host === 'wa.me' || host === 'api.whatsapp.com' || host === 'web.whatsapp.com') {
-    /* Decoded before the digits are picked out of it: a number written with
-       spaces arrives as %20, and stripping punctuation from THAT leaves a 20 in
-       the middle of the number for every space in it. */
-    let path = parsed.pathname;
-    try { path = decodeURIComponent(path); } catch (e) { /* leave it as it came */ }
-    const phone = digitsOf(params.get('phone')) || digitsOf(path);
-    /* wa.me/message/<code> is a short link that only WhatsApp can resolve, and
-       its path is letters -- digitsOf answers empty and it goes to a browser,
-       which is the only thing that can follow it. */
+    /* A number for a path is read only when the path is nothing BUT a number
+       the way a person writes one -- digits, spaces, a plus, dashes, brackets.
+       wa.me/message/<code> is a short link that only WhatsApp can resolve, and
+       wa.me/qr/<code> another; picking the digits out of either opened a chat
+       with whoever they happened to reach. Both go to a browser now, which is
+       the only thing that can follow them. */
+    const loose = parts.join('/');
+    const fromPath = /^[+\d\s().-]+$/.test(loose) ? digitsOf(loose) : '';
+    const phone = digitsOf(params.get('phone')) || fromPath;
     return phone ? { phone, text } : null;
   }
 
@@ -162,7 +253,7 @@ const unhandled = url => {
   let parsed;
   try { parsed = new URL(url); } catch (e) { return ''; }
   if (parsed.protocol.replace(':', '').toLowerCase() !== SCHEME) return '';
-  return (parsed.hostname || parsed.pathname.replace(/[/:]/g, '')).toLowerCase() || SCHEME;
+  return verbOf(parsed).verb || SCHEME;
 };
 
 /*
@@ -192,4 +283,4 @@ const claim = (app, appId, { enabled = true } = {}) => {
   }
 };
 
-module.exports = { SCHEME, from, inArgv, unhandled, claim, digitsOf, inviteOf };
+module.exports = { SCHEME, from, inArgv, unhandled, claim, digitsOf, inviteOf, productOf };

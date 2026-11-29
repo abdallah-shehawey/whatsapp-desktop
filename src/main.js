@@ -2041,6 +2041,10 @@ const createWindow = () => {
       win.webContents.send('wa:open-invite', { code: pendingInvite });
       pendingInvite = '';
     }
+    if (pendingShop) {
+      win.webContents.send('wa:open-shop', pendingShop);
+      pendingShop = null;
+    }
     await applyStyle();
     /* After the sheet, because the classes are what the sheet's rules hang off:
        put on first and they would sit on a page with nothing to apply. A reload
@@ -2091,6 +2095,11 @@ const createWindow = () => {
       openExternally(url);
       return { action: 'deny' };
     }
+    const link = links.from(url);
+    if (link?.catalog || link?.product) {
+      openLink(link, 'a link in the page');
+      return { action: 'deny' };
+    }
     return { action: 'allow', overrideBrowserWindowOptions: popupOptions(features) };
   });
 
@@ -2105,13 +2114,20 @@ const createWindow = () => {
        navigate to it would put a page with a "Download" button and no address
        bar where the chat list was, with no way back.
      *
-     * The client's own pages are asked about first and never answered for. Not
-     * because one would arrive here -- loadURL does not raise will-navigate --
-     * but because `/accept?code=` is a link this file recognises AND the URL
-     * openGroupInvite loads, and a route from one to the other is a loop waiting
-     * for the day some navigation does come through. */
-    const link = isOwnPage(url) ? null : links.from(url);
-    if (link) { event.preventDefault(); openLink(link, 'a link in the page'); return; }
+     * The client's own pages are asked about first and are not answered for,
+     * with one exception. Not because one would arrive here -- loadURL does not
+     * raise will-navigate -- but because `/accept?code=` is a link this file
+     * recognises AND the URL openGroupInvite loads, and a route from one to the
+     * other is a loop waiting for the day some navigation does come through.
+     * The exception is /catalog and /product: a navigation there would reload
+     * the whole client to show a drawer the page can open in place. The
+     * fallback that does load them goes through loadURL, so there is no loop. */
+    const link = links.from(url);
+    if (link && (!isOwnPage(url) || link.catalog || link.product)) {
+      event.preventDefault();
+      openLink(link, 'a link in the page');
+      return;
+    }
     if (isWhatsApp(url)) return;
     event.preventDefault();
     openExternally(url);
@@ -2167,6 +2183,14 @@ const openExternally = url => {
 let pendingChat = null;
 let pendingText = '';
 let pendingInvite = '';
+let pendingShop = null;
+
+const shopURL = shop => {
+  const product = links.productOf(shop?.product);
+  const owner = links.digitsOf(product ? shop.owner : shop?.catalog);
+  if (!owner) return '';
+  return WHATSAPP_URL + (product ? `product/${product}/${owner}` : `catalog/${owner}`);
+};
 
 /*
  * A chat, opened by phone number rather than by clicking a row in the list --
@@ -2217,12 +2241,38 @@ const openGroupInvite = (code, why) => {
   else pendingInvite = code;
 };
 
-/* Which of the two a link turned out to be. Everything that follows a link --
+/*
+ * A business's catalogue, or one product in it, opened the way WhatsApp opens
+ * one: the chat with the business, and the catalogue in the drawer beside it.
+ *
+ * This is the link the report was about. A catalogue link reached this client
+ * as `whatsapp://catalog/<number>`, which nothing here recognised, so the
+ * window came up and stayed on whatever it was showing. The page does the work
+ * through WhatsApp's own openChatAndCatalog -- see openShopInPlace in
+ * src/page/inject.js -- with the "Starting chat" dialog up while the number is
+ * looked up, exactly as WhatsApp Web shows it.
+ */
+const openShop = (shop, why) => {
+  if (!shop || !win || win.isDestroyed()) return;
+  const what = shop.product ? { product: shop.product, owner: shop.owner } : { catalog: shop.catalog };
+  if (what.product) console.log('opening a product in +%s\'s catalogue (%s)', what.owner, why);
+  else console.log('opening +%s\'s catalogue (%s)', what.catalog, why);
+  showWindow('a link to a catalogue');
+  /* This also runs while intercepting and cancelling a navigation. Dispatch
+     to the existing document once it has loaded WhatsApp. */
+  if (loadedAt && connection.isWhatsApp()) {
+    pendingShop = null;
+    win.webContents.send('wa:open-shop', what);
+  } else pendingShop = what;
+};
+
+/* Which of the four a link turned out to be. Everything that follows a link --
    the command line, a second copy's argv, macOS's event, a click in the page --
    comes through here so that the answer is decided in one place. */
 const openLink = (link, why) => {
   if (!link) return;
   if (link.invite) openGroupInvite(link.invite, why);
+  else if (link.catalog || link.product) openShop(link, why);
   else openLinkedChat(link, why);
 };
 
@@ -3424,6 +3474,19 @@ const wireIpc = () => {
     win.loadURL('https://web.whatsapp.com/accept?code=' + encodeURIComponent(code)).catch(() => {});
   });
 
+  /* The catalogue the page could not open in place, on the page WhatsApp
+     serves for it: /catalog/<number> is where "Continue to WhatsApp Web" points
+     and it is what opened the catalogue in a browser in the report. A reload,
+     and last for that reason. Everything in the request is checked again here:
+     it is a URL this process builds and loads. */
+  ipcMain.on('wa:shop-unresolved', (event, shop) => {
+    if (!win || win.isDestroyed() || event.sender !== win.webContents) return;
+    const url = shopURL(shop);
+    if (!url) return;
+    console.log('loading WhatsApp\'s own %s page', shop.product ? 'product' : 'catalogue');
+    win.loadURL(url).catch(() => {});
+  });
+
   /* The composer is up and empty, so the message the link carried can go in.
      Not with execCommand from the page: an evaluated script has no user gesture
      behind it and WhatsApp's editor takes the call and stays empty -- measured,
@@ -4048,6 +4111,12 @@ app.whenReady().then(() => {
      put the chat. */
   console.log('whatsapp: links -> %s',
               links.claim(app, APP_ID, { enabled: config.get('links.claim-scheme') !== false }));
+  /* A catalogue link that started the client goes the way every other link
+     does: held until WhatsApp has loaded, then opened in the page. It was
+     tried once as the window's first URL instead -- /catalog/<number>, which
+     WhatsApp opens on its own -- but the connection page reloads whatever URL
+     the window was created with, every time the network comes back, and that
+     put the catalogue up again hours later after any dropped connection. */
   const launchedFor = links.inArgv(process.argv);
   if (launchedFor) openLink(launchedFor, 'the link this client was started for');
 

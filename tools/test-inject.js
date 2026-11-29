@@ -219,6 +219,7 @@ const handlers = new Map();                 // channel -> what the page listens 
 
 let inviteFallbacks = [];                   // invites it gave up on and handed back
 let linkFallbacks = [];                     // chat links it gave back to WhatsApp
+let shopFallbacks = [];                     // catalogue links it gave back too
 let cardReports = [];                       // what it told the desktop's media card
 let openReports = [];                       // what the page said was on screen
 let unreadReports = [];                     // and which chats it said were unread
@@ -234,6 +235,7 @@ const send = (channel, payload) => {
   else if (channel === 'unread-count') countReports.push(payload);
   else if (channel === 'invite-unresolved') inviteFallbacks.push(payload);
   else if (channel === 'link-unresolved') linkFallbacks.push(payload);
+  else if (channel === 'shop-unresolved') shopFallbacks.push(payload);
   else if (channel === 'media') cardReports.push(payload);
 };
 const on = (channel, fn) => handlers.set(channel, fn);
@@ -1093,14 +1095,68 @@ const check = (label, got, want) => {
 
   twinA.remove(); twinB.remove();
 
-  /* A WhatsApp Web update changed this action from a WID argument to an
-     options object. Its own catch resolves even on failure, so onOpened is
-     the success signal and /send is the fallback. */
-  const linkRequests = [];
-  let linkOpens = true;
+  /*
+   * A chat link, opened through the flow WhatsApp Web runs for one: the
+   * "Starting chat" dialog while the number is looked up, which is what the
+   * report missed -- the window came up and sat there with nothing on it.
+   */
+  const OpenChatFlow = function OpenChatFlow() {};
+  const flowOpens = [];
+  let modalListeners = 2;
+  const stream = { mode: 'MAIN' };
+  waModules['react'] = { createElement: (type, props) => ({ type, props }) };
   waModules['WAWebWidFactory'] = {
     createUserWidOrThrow: phone => ({ user: phone }),
   };
+  waModules['WAWebStreamModel'] = { Stream: stream };
+  waModules['WAWebOpenChatFlow.react'] = { OpenChatFlow };
+  waModules['WAWebModalManager'] = {
+    ModalManager: {
+      open: (element, options) => flowOpens.push({ element, options }),
+      getListenersCount: name => (name === 'open_modal' ? modalListeners : 0),
+    },
+  };
+
+  push('open-link', { phone: '201234567890', wantsText: false });
+  await sleep(10);
+  check('a chat link opens WhatsApp\'s own open-chat flow', flowOpens.length ? flowOpens[0].element.type : null,
+        OpenChatFlow);
+  check('for the number the link carried',
+        flowOpens.length ? flowOpens[0].element.props.target.wid.user : null, '201234567890');
+  check('as a modal flow, the way WhatsApp opens it',
+        flowOpens.length ? flowOpens[0].options.transition : null, 'modal-flow');
+  check('with no text for the flow to paste over a draft',
+        flowOpens.length ? flowOpens[0].element.props.msgText : undefined, null);
+  logs.length = 0;
+  if (flowOpens.length) flowOpens[0].element.props.onSuccess({ chat: {} });
+  check('and says so once WhatsApp reports the chat open',
+        logs.some(line => line.includes('opened a chat with +201234567890')), true);
+  check('a chat handed to the flow needs no page reload', linkFallbacks.length, 0);
+
+  /* Not while the sign-in screen is up, and not while WhatsApp's modal layer
+     has nobody listening -- a dialog handed to it then is dropped. */
+  flowOpens.length = 0;
+  stream.mode = 'QR';
+  pane.remove();
+  push('open-link', { phone: '201234567892', wantsText: false });
+  await sleep(600);
+  check('a chat link waits while WhatsApp is on its sign-in screen', flowOpens.length, 0);
+  stream.mode = 'MAIN';
+  modalListeners = 0;
+  await sleep(600);
+  check('and while its modal layer has nobody listening', flowOpens.length, 0);
+  modalListeners = 2;
+  await sleep(600);
+  check('and goes ahead once both are up, chat list drawn or not', flowOpens.length, 1);
+  root.append(pane);
+
+  /* A WhatsApp Web update changed this action from a WID argument to an
+     options object. Its own catch resolves even on failure, so onOpened is
+     the success signal and /send is the fallback. It is reached now only when
+     the flow above is not there to ask. */
+  delete waModules['WAWebOpenChatFlow.react'];
+  const linkRequests = [];
+  let linkOpens = true;
   waModules['WAWebChatEntryPoint'] = { ChatEntryPoint: { Link: 'Link' } };
   waModules['WAWebOpenChatWithContactAction'] = {
     openChatWithContact: request => {
@@ -1111,14 +1167,53 @@ const check = (label, got, want) => {
   };
   push('open-link', { phone: '201234567890', wantsText: false });
   await sleep(10);
-  check('a chat link passes the contact in the current action object',
-        linkRequests[0].targetId.user, '201234567890');
+  check('without the flow, a chat link passes the contact in the current action object',
+        linkRequests.length ? linkRequests[0].targetId.user : null, '201234567890');
   check('a confirmed chat opening needs no page reload', linkFallbacks.length, 0);
   linkOpens = false;
   push('open-link', { phone: '201234567891', wantsText: false });
   await sleep(10);
   check('an action that silently fails uses WhatsApp\'s own send page',
         linkFallbacks[0]?.phone, '201234567891');
+  waModules['WAWebOpenChatFlow.react'] = { OpenChatFlow };
+
+  /* ------------------------------------------------------- catalogue links */
+
+  /* wa.me/c/ and wa.me/p/, opened with the helpers WhatsApp calls for its own
+     CATALOG and PRODUCT commands: the chat, then the drawer beside it. */
+  const shopCalls = [];
+  waModules['WAWebExecApiCmdHelpers'] = {
+    openChatAndCatalog: (...args) => shopCalls.push(['catalog', ...args]),
+    openChatAndProduct: (...args) => shopCalls.push(['product', ...args]),
+  };
+  push('open-shop', { catalog: '201225009593' });
+  await sleep(10);
+  check('a catalogue link opens WhatsApp\'s own chat-and-catalogue',
+        JSON.stringify(shopCalls[0]), JSON.stringify(['catalog', '201225009593@s.whatsapp.net']));
+  push('open-shop', { product: '7428310150546329', owner: '201225009593' });
+  await sleep(10);
+  check('and a product link its chat-and-product, owner first',
+        JSON.stringify(shopCalls[1]),
+        JSON.stringify(['product', '201225009593@s.whatsapp.net', '7428310150546329']));
+  check('neither costs a page reload', shopFallbacks.length, 0);
+
+  shopCalls.length = 0;
+  modalListeners = 0;
+  push('open-shop', { catalog: '201225009593' });
+  await sleep(600);
+  check('a catalogue waits for the modal layer as a chat does', shopCalls.length, 0);
+  modalListeners = 2;
+  await sleep(600);
+  check('and opens once it is there', shopCalls.length, 1);
+
+  delete waModules['WAWebExecApiCmdHelpers'];
+  push('open-shop', { product: '7428310150546329', owner: '201225009593' });
+  await sleep(10);
+  check('without the helpers it asks the app for WhatsApp\'s own page',
+        JSON.stringify(shopFallbacks[0]), JSON.stringify({ product: '7428310150546329', owner: '201225009593' }));
+  push('open-shop', {});
+  await sleep(10);
+  check('a catalogue link with no number in it asks for nothing', shopFallbacks.length, 1);
 
   /* ---------------------------------------------------------- group invites */
 
@@ -1151,6 +1246,10 @@ const check = (label, got, want) => {
     },
   };
 
+  /* Stream.mode is held off "MAIN" here so that the chat list is the only
+     sign of WhatsApp being up, which is the older of the two tests and the one
+     that needs no module name to answer. */
+  stream.mode = 'SYNCING';
   pane.remove();
   push('open-invite', { code: 'IZ4FM0ZHJRN7hMFsxlQTcx' });
   await sleep(600);
@@ -1159,6 +1258,7 @@ const check = (label, got, want) => {
   root.append(pane);
   await sleep(600);
   check('and goes up as WhatsApp\'s own dialog once it has', asked.length, 1);
+  stream.mode = 'MAIN';
   check('carrying the code the link came with',
         asked.length ? asked[0].element.props.groupCode : null, 'IZ4FM0ZHJRN7hMFsxlQTcx');
   check('and the source the live page passes for one',

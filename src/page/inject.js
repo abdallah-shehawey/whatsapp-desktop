@@ -1008,9 +1008,16 @@ const start = ({ send, on }) => {
   };
   const refreshOpen = () => { lastOpen = null; reportOpen(); };
 
+  /* Whether WhatsApp has drawn its chat list at least once in this page --
+     the measured sign that it is up, and that a dialog handed to it now is
+     one it keeps. See signedIn. */
+  let chatListSeen = false;
+
   const watchList = () => {
     const pane = document.querySelector('#pane-side');
-    if (!pane || pane.__waWatched) return;
+    if (!pane) return;
+    chatListSeen = true;
+    if (pane.__waWatched) return;
     pane.__waWatched = true;
 
     scanList();                       // seed first, so the opening pass is silent
@@ -1289,12 +1296,27 @@ const start = ({ send, on }) => {
    * outside this window. See src/links.js for how one gets here.
    *
    * A row cannot answer this. The number may belong to somebody who has never
-   * written, and the chat list has nothing to press. WhatsApp's own
-   * openChatWithContact does exactly the right thing -- it finds or creates the
-   * chat and opens it -- and it was measured here: the conversation changed in
-   * about a second, with the URL still on web.whatsapp.com and no reload. The
-   * reload is the fallback, because /send?phone= is a page WhatsApp itself
-   * serves and it works even on the morning these module names change.
+   * written, and the chat list has nothing to press. What does answer it is
+   * the flow WhatsApp Web itself runs for /send?phone= and wa.me: OpenChatFlow,
+   * read off the live page, which is what WAWebExecApiCmd opens for a chat link
+   * and what openChatAndCatalog opens for a catalogue one. It asks the server
+   * whether the number is on WhatsApp, finds or creates the chat, opens it and
+   * focuses the composer. If the asking takes longer than a quarter of a second
+   * it puts up "Starting chat" with a spinner and a Cancel button, and keeps it
+   * up long enough to be read; if the number is not on WhatsApp it says so in
+   * WhatsApp's own words. All of it in place, with no reload.
+   *
+   * That dialog is the report. The chat used to be opened through
+   * openChatWithContact, which does the same finding and opening and shows
+   * nothing while it does: for a number that is not in the chat list the
+   * lookup takes a second or more, and in that second the window had come up
+   * and sat there as if the link had been lost. In a browser the same link put
+   * up "Starting chat" at once.
+   *
+   * openChatWithContact is still here, behind the flow, for the morning the
+   * flow's name stops answering; and behind both is the reload, because
+   * /send?phone= is a page WhatsApp itself serves and it works even when no
+   * module name does.
    *
    * The wait is for WhatsApp, not for the page. A link that started this client
    * arrives while the registry is still being built, so the modules are asked
@@ -1311,6 +1333,98 @@ const start = ({ send, on }) => {
     catch (err) { return null; }
   };
 
+  const modalManager = () => (grab('WAWebModalManager') || {}).ModalManager || null;
+
+  /*
+   * Signed in and drawn.
+   *
+   * #pane-side, the chat list, is the test, and it is a measured one: a dialog
+   * handed to WhatsApp after the list first appears is one it keeps, and one
+   * handed over before is dropped. Stream.mode -- WhatsApp's own word for
+   * which screen it is on, "QR" or "MAIN" -- is NOT enough on its own, and
+   * that was measured too: on a cold start it reads "MAIN" while the client
+   * is still being drawn, and a catalogue link that started the client went
+   * to WhatsApp then and nothing opened.
+   *
+   * It is enough once the list has been seen, though. The chat list is not
+   * drawn while Status or Channels has the side panel, and a link followed
+   * while the owner is reading a status is no reason to wait a minute.
+   */
+  const signedIn = () => {
+    if (document.querySelector('#pane-side')) { chatListSeen = true; return true; }
+    const stream = (grab('WAWebStreamModel') || {}).Stream;
+    return chatListSeen && !!(stream && stream.mode === 'MAIN');
+  };
+
+  /*
+   * Whether a dialog handed to WhatsApp now would be kept.
+   *
+   * ModalManager.open is one line -- `this.trigger("open_modal", element)` --
+   * an event, and an event with nobody listening is dropped without a word.
+   * That is the cold start the invite below was measured losing: asked before
+   * WhatsApp's modal layer was up, the dialog never appeared for a single
+   * frame. The listener count says it outright. It is not enough on its own,
+   * because the sign-in screen has a modal layer too, which is why this is
+   * asked together with signedIn.
+   */
+  const modalsListening = manager => !!manager && typeof manager.open === 'function' &&
+    (typeof manager.getListenersCount !== 'function' || manager.getListenersCount('open_modal') > 0);
+
+  const clientReady = () => signedIn() && modalsListening(modalManager());
+
+  /* Asked every LINK_POLL_MS until it answers or the minute is up, and then
+     told which of the two it was. */
+  const waitFor = (test, then, waitedFor) => {
+    if (test()) { then(true); return; }
+    if (waitedFor >= LINK_WAIT_MS) { then(false); return; }
+    setTimeout(() => waitFor(test, then, waitedFor + LINK_POLL_MS), LINK_POLL_MS);
+  };
+
+  /* A status being watched is closed first, as WhatsApp closes it for every
+     link it follows: a chat opened behind the viewer is a chat nobody sees. */
+  const closeStatusViewer = () => {
+    try { grab('WAWebCmd')?.Cmd?.closeStatusViewer?.(); } catch (err) { /* nothing open */ }
+  };
+
+  /* WhatsApp's own flow for a chat link. True when it has been handed over;
+     from then on WhatsApp says what happens, including that a number is not on
+     WhatsApp, and there is nothing left for this file to report. */
+  const openChatFlow = (phone, wantsText) => {
+    const React = grab('react');
+    const flow = (grab('WAWebOpenChatFlow.react') || {}).OpenChatFlow;
+    const wf = grab('WAWebWidFactory');
+    const manager = modalManager();
+    if (!React || typeof React.createElement !== 'function' || typeof flow !== 'function' ||
+        !wf || typeof wf.createUserWidOrThrow !== 'function' || !manager) return false;
+
+    let wid;
+    try { wid = wf.createUserWidOrThrow(phone); }
+    catch (err) { log('cannot make a chat id for +' + phone + ': ' + err.message); return false; }
+
+    closeStatusViewer();
+    try {
+      /* msgText stays null: the flow would put the text in itself, and over a
+         draft the owner had already started. The app types it in instead, and
+         only into an empty composer -- see focusComposer. */
+      manager.open(React.createElement(flow, {
+        target: { wid: wid },
+        msgText: null,
+        onSuccess: () => {
+          log('opened a chat with +' + phone);
+          setTimeout(refreshOpen, 400);
+          if (wantsText) setTimeout(() => focusComposer(0), 400);
+        },
+      }), { transition: 'modal-flow' });
+    } catch (err) {
+      log('cannot start WhatsApp\'s open-chat flow for +' + phone + ': ' + err.message);
+      return false;
+    }
+    log('asked WhatsApp to start a chat with +' + phone);
+    return true;
+  };
+
+  /* The older way in: the same finding and opening, with nothing on screen
+     while it happens. Reached only when the flow above is not there to ask. */
   const openByNumber = (phone, wantsText, waitedFor) => {
     const wf = grab('WAWebWidFactory');
     const action = grab('WAWebOpenChatWithContactAction');
@@ -1411,7 +1525,57 @@ const start = ({ send, on }) => {
   on('open-link', chat => {
     const phone = chat && chat.phone;
     if (!phone) return;
-    openByNumber(String(phone), !!(chat && chat.wantsText), 0);
+    const wantsText = !!(chat && chat.wantsText);
+    waitFor(clientReady, ready => {
+      if (ready && openChatFlow(String(phone), wantsText)) return;
+      openByNumber(String(phone), wantsText, 0);
+    }, 0);
+  });
+
+  /*
+   * A business's catalogue, or one product in it: a wa.me/c/ or wa.me/p/ link,
+   * or "Open app" on the page either of those redirects a browser to.
+   *
+   * WhatsApp opens these with openChatAndCatalog and openChatAndProduct, read
+   * off the live page as what WAWebExecApiCmd calls for the CATALOG and PRODUCT
+   * commands its own parser makes of these links. Each is OpenChatFlow -- the
+   * "Starting chat" dialog, the lookup, the chat -- followed by the catalogue
+   * or the product in the drawer on the right, which is what the browser
+   * showed in the report and what this client showed nothing of.
+   *
+   * The owner goes in as the jid WhatsApp's parser makes of the link, the
+   * number at s.whatsapp.net, so that the helper is handed exactly what it is
+   * handed when WhatsApp follows the link itself.
+   */
+  const openShopInPlace = (product, owner) => {
+    const helpers = grab('WAWebExecApiCmdHelpers');
+    const open = helpers && (product ? helpers.openChatAndProduct : helpers.openChatAndCatalog);
+    if (typeof open !== 'function') return false;
+    closeStatusViewer();
+    try {
+      if (product) open(owner + '@s.whatsapp.net', product);
+      else open(owner + '@s.whatsapp.net');
+    } catch (err) {
+      log('cannot open +' + owner + '\'s catalogue in place: ' + err.message);
+      return false;
+    }
+    log(product ? 'asked WhatsApp for a product in +' + owner + '\'s catalogue'
+                : 'asked WhatsApp for +' + owner + '\'s catalogue');
+    return true;
+  };
+
+  on('open-shop', shop => {
+    const product = shop && shop.product ? String(shop.product) : '';
+    const owner = String((shop && (product ? shop.owner : shop.catalog)) || '');
+    if (!owner) return;
+    waitFor(clientReady, ready => {
+      if (ready && openShopInPlace(product, owner)) return;
+      /* Handed back to the app, which loads WhatsApp's own /catalog page: a
+         reload, and what opened the catalogue in a browser in the first
+         place. */
+      log('could not open +' + owner + '\'s catalogue in place; asking for its own page');
+      send('shop-unresolved', product ? { product: product, owner: owner } : { catalog: owner });
+    }, 0);
   });
 
   /*
@@ -1448,20 +1612,20 @@ const start = ({ send, on }) => {
    * resolves those modules about six seconds before WhatsApp has drawn anything:
    * asked then, ModalManager takes the call, answers nothing, and does not even
    * fetch the modal's chunk -- sampled every 200ms through a cold start, the
-   * dialog was never on the page for a single frame. #pane-side is the app being
-   * up, and a modal opened after it appears is one WhatsApp keeps.
+   * dialog was never on the page for a single frame. signedIn is the app being
+   * up and modalsListening is its modal layer being there to take the call;
+   * a modal opened once both answer is one WhatsApp keeps.
    */
   const INVITE_SETTLE_MS = 1500;
 
   const openInvite = (code, waitedFor, retried) => {
     const React = grab('react');
     const loadable = grab('WAWebGroupInviteLinkModalLoadable.react');
-    const manager = (grab('WAWebModalManager') || {}).ModalManager;
+    const manager = modalManager();
     const Modal = loadable && loadable.WAWebGroupInviteLinkModalLoadable;
 
     if (!React || typeof React.createElement !== 'function' ||
-        typeof Modal !== 'function' || !manager || typeof manager.open !== 'function' ||
-        !document.querySelector('#pane-side')) {
+        typeof Modal !== 'function' || !signedIn() || !modalsListening(manager)) {
       if (waitedFor < LINK_WAIT_MS) {
         setTimeout(() => openInvite(code, waitedFor + LINK_POLL_MS, retried), LINK_POLL_MS);
         return;
