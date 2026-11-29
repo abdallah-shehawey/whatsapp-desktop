@@ -316,6 +316,29 @@ assert.doesNotMatch(cards.slice(cards.indexOf('#pane-side [role="gridcell"]')), 
 const cardRule = cards.slice(cards.indexOf('#pane-side [role="gridcell"]'));
 assert.doesNotMatch(cardRule.slice(0, cardRule.indexOf('}')), /margin|border-radius|height|padding/);
 
+/*
+ * And the card still says which chat is open and which one the pointer is on.
+ * WhatsApp shows both by changing that box's background-color, which the
+ * `!important` above overrides -- so with the cards on, the open chat looked
+ * like every other one. Reported against 1.10.10. The state is laid over the
+ * card as a background-image, so the card's own colour stays put.
+ */
+const cardsPart = cards.slice(cards.indexOf(':root[data-wa-cards]'));
+assert.match(cardsPart, /#pane-side \[role="row"\]:hover \[role="gridcell"\] > div > div \{\n  background-image: linear-gradient\(var\(--WDS-surface-highlight\), var\(--WDS-surface-highlight\)\) !important;/);
+/* The open row by its ARIA mark, from the row down, so it holds whichever of
+   the row's elements WhatsApp puts aria-selected on. */
+assert.match(cardsPart, /#pane-side \[role="row"\]:is\(\[aria-selected="true"\], :has\(\[aria-selected="true"\]\)\) \[role="gridcell"\] > div > div \{/);
+assert.match(cardsPart, /background-image: linear-gradient\(var\(--WDS-components-active-list-row\), var\(--WDS-components-active-list-row\)\) !important;/);
+/* A ring in the accent, inset so it takes no room and follows the rounding. */
+assert.match(cardsPart, /box-shadow: inset 0 0 0 2px var\(--WDS-accent\) !important;/);
+/* The open chat comes after the hover, so hovering the open chat keeps the
+   open chat's look rather than dropping to the hover's. */
+assert.ok(cardsPart.indexOf(':hover') < cardsPart.indexOf('aria-selected'));
+/* Never background-color for a state: that is the declaration the card owns. */
+assert.doesNotMatch(cardsPart.slice(cardsPart.indexOf(':hover')), /background-color/);
+assert.doesNotMatch(cardsPart, /#[0-9a-f]{6}/i);
+assert.doesNotMatch(shipped, /aria-selected/);
+
 /* And off is OUT of the sheet, not overridden in it. The rightmost compound is
    a bare `div`, so Chromium starts this at every div on the page and rules it
    out on the next step -- cheap, but paid on the one list in this client that

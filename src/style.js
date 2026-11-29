@@ -913,12 +913,45 @@ const TOOLTIP = `
  * attribute, turning the cards off left them on until the next restart, which
  * is exactly what was reported, and it is the same fault that left a palette
  * on after Default. See the note in src/themes.js.
+ *
+ * AND THE CARD MUST STILL SAY WHICH CHAT IS OPEN, which the first version of
+ * this rule took away. WhatsApp shows the open chat, and the one under the
+ * pointer, by swapping that same box's background to
+ * --WDS-components-active-list-row (read off its sheet: `.x1fe8iih` for the
+ * open row, `.xs723ss:hover` for the pointer). An `!important` background
+ * beats both, so with the cards on every row looked the same and the open chat
+ * could not be found in the list. That was reported against 1.10.10.
+ *
+ * So the state is laid ON TOP of the card rather than in place of it: a
+ * gradient of one colour in background-image, the way WhatsApp itself lays
+ * --WDS-surface-highlight over a surface (`.x7qietp:hover`). The card keeps its
+ * colour, the highlight is translucent on every palette, and the open chat
+ * also gets a ring in the accent -- the one colour in the list that is not a
+ * grey -- because a lift of one surface on OLED black is too quiet to find at a
+ * glance. An inset box-shadow follows WhatsApp's 12px rounding and takes no
+ * room, so the rows still do not move.
+ *
+ * The open row is found by aria-selected, which WhatsApp sets on exactly one
+ * element inside the open row (src/page/inject.js reads the same mark to know
+ * which chat is on screen). It is matched from the row down, with :has(),
+ * rather than assuming which element of the row carries it: the classes are
+ * generated, the roles are not.
  */
 const CARDS_MARK = 'data-wa-cards';
 
+const CARD = '[role="gridcell"] > div > div';
+const OPEN_ROW = `#pane-side [role="row"]:is([aria-selected="true"], :has([aria-selected="true"]))`;
+
 const CHAT_CARDS = `
-:root[${CARDS_MARK}] #pane-side [role="gridcell"] > div > div {
+:root[${CARDS_MARK}] #pane-side ${CARD} {
   background-color: var(--WDS-surface-elevated-default) !important;
+}
+:root[${CARDS_MARK}] #pane-side [role="row"]:hover ${CARD} {
+  background-image: linear-gradient(var(--WDS-surface-highlight), var(--WDS-surface-highlight)) !important;
+}
+:root[${CARDS_MARK}] ${OPEN_ROW} ${CARD} {
+  background-image: linear-gradient(var(--WDS-components-active-list-row), var(--WDS-components-active-list-row)) !important;
+  box-shadow: inset 0 0 0 2px var(--WDS-accent) !important;
 }`;
 
 /*
