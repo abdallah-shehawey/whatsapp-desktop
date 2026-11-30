@@ -9,7 +9,7 @@
  */
 'use strict';
 
-const { app, BrowserWindow, WebContentsView, Menu, dialog, clipboard, session, shell, nativeTheme, ipcMain, globalShortcut, powerMonitor, screen: electronScreen, desktopCapturer } = require('electron');
+const { app, BrowserWindow, WebContentsView, Menu, dialog, clipboard, session, shell, nativeTheme, ipcMain, globalShortcut, powerMonitor, screen: electronScreen, desktopCapturer, Notification } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -19,7 +19,7 @@ const desktop = require('./desktop.js');
 const style = require('./style.js');
 const { TrayIcon } = require('./tray.js');
 const { createTranslator, pickLocale, supportedLanguage } = require('./i18n');
-const { Banners, sweepAvatars } = require('./notify.js');
+const { Banners, askServer: askNotificationServer, sweepAvatars } = require('./notify.js');
 const bidi = require('./bidi.js');
 const { kindOf, pushName, readBody, mediaFromWords } = require('./wording.js');
 const { SEP } = require('./page/inject.js');
@@ -40,6 +40,7 @@ const { shortcutKey } = require('./keys.js');
 const portal = require('./portal-keys.js');
 const { Accounts, MAIN, partitionOf, words: accountWords, tagged: accountTag,
         untagged: accountUntag } = require('./accounts.js');
+const { WhatsNew, words: whatsNewWords } = require('./whats-new.js');
 /* Version, licence and author, read from the one file that already says them. */
 const manifest = require('../package.json');
 
@@ -369,6 +370,7 @@ let pageFontStack = '';
  * page. Read the comments on each field as they were written for the globals.
  */
 const accounts = new Accounts(path.join(app.getPath('userData'), 'accounts.json'));
+const whatsNew = new WhatsNew(path.join(app.getPath('userData'), 'whats-new.json'));
 const pages = new Map();                // account id -> its page
 /* The page on screen, whose account is the active one. */
 let shown = null;
@@ -448,6 +450,7 @@ const makePage = (account, contents, view) => ({
   pendingText: '',
   pendingInvite: '',
   pendingShop: null,
+  pendingChannel: null,
 });
 
 const pageFor = contents => {
@@ -461,10 +464,10 @@ const alive = page => !!page && !page.contents.isDestroyed();
 /* A page's own name for a banner, and back: see tagged in src/accounts.js. */
 const tagged = (page, value) => accountTag(page.id, value);
 const chatOfKey = (page, key) => accountUntag(page.id, key);
-/* The chat's name, and which account it reached when there is more than one to
-   have reached. */
+/* The chat's name, and which account it reached when that is not the account
+   on screen. */
 const bannerTitle = (page, title) => {
-  const label = accounts.count > 1 ? accounts.labelOf(page.id) : '';
+  const label = accounts.bannerLabel(page.id, shown ? shown.id : MAIN);
   return bidi.paragraph(title) + (label ? ' · ' + bidi.isolate(label) : '');
 };
 
@@ -775,6 +778,7 @@ const pushFocus = () => {
      cannot answer for itself. See the visibility section of src/page/inject.js.
      Only the page of the account on screen is either: the others are behind it. */
   tellPages(active, onScreen);
+  offerWhatsNew(active);
   /* The tray is deliberately not told anything here. What it needs is tracked
      from the window's own events instead -- see traceWindowState -- because
      asking the window is what got this wrong. */
@@ -2158,6 +2162,7 @@ const wirePage = page => {
   });
 
   contents.on('did-finish-load', async () => {
+    if (whatsNewPage === page) whatsNewPage = null;
     /* Not the local page, and not Chromium's error page either: that one finishes
        loading too, under WhatsApp's address. Pending chats and invites wait for
        WhatsApp, and so do the styles, the zoom and background throttling. */
@@ -2175,6 +2180,10 @@ const wirePage = page => {
     if (page.pendingShop) {
       contents.send('wa:open-shop', page.pendingShop);
       page.pendingShop = null;
+    }
+    if (page.pendingChannel) {
+      contents.send('wa:open-channel', page.pendingChannel);
+      page.pendingChannel = null;
     }
     /* The rail first: it is the one thing on this page the owner may be about
        to reach for, and it costs nothing to draw. */
@@ -2211,6 +2220,10 @@ const wirePage = page => {
     if (details.reason !== 'clean-exit' && alive(page)) contents.reload();
   });
 
+  contents.on('did-stop-loading', () => {
+    if (page === shown && win && !win.isDestroyed()) offerWhatsNew(windowOnScreen() && win.isFocused());
+  });
+
   contents.on('page-title-updated', (event, title) => {
     event.preventDefault();
     onTitle(page, title);
@@ -2231,7 +2244,7 @@ const wirePage = page => {
       return { action: 'deny' };
     }
     const link = links.from(url);
-    if (link?.catalog || link?.product) {
+    if (link?.catalog || link?.product || link?.channel) {
       openLink(link, 'a link in the page');
       return { action: 'deny' };
     }
@@ -2254,11 +2267,10 @@ const wirePage = page => {
      * raise will-navigate -- but because `/accept?code=` is a link this file
      * recognises AND the URL openGroupInvite loads, and a route from one to the
      * other is a loop waiting for the day some navigation does come through.
-     * The exception is /catalog and /product: a navigation there would reload
-     * the whole client to show a drawer the page can open in place. The
-     * fallback that does load them goes through loadURL, so there is no loop. */
+     * Catalogue, product and channel links can open in place. Their fallback
+     * navigation uses loadURL, which does not raise will-navigate. */
     const link = links.from(url);
-    if (link && (!isOwnPage(url) || link.catalog || link.product)) {
+    if (link && (!isOwnPage(url) || link.catalog || link.product || link.channel)) {
       event.preventDefault();
       openLink(link, 'a link in the page');
       return;
@@ -2404,13 +2416,46 @@ const openShop = (shop, why) => {
   } else page.pendingShop = what;
 };
 
-/* Which of the four a link turned out to be. Everything that follows a link --
+/*
+ * A channel, opened the way WhatsApp opens one from a link: the channel itself
+ * when the account follows it, and WhatsApp's preview of it -- with its Follow
+ * button -- when it does not, at the post the link named if it named one.
+ *
+ * Issue #27: a channel link from a browser raised the window on whatever it
+ * was showing, because no channel shape was known to src/links.js. The page
+ * does the work through WhatsApp's own parser and command -- see openChannel
+ * in src/page/inject.js -- and WhatsApp's /accept page for the channel is the
+ * reload kept behind it.
+ */
+const openChannel = (link, why) => {
+  const page = shown;
+  if (!link || !link.channel || !win || win.isDestroyed() || !alive(page)) return;
+  const what = link.post ? { channel: link.channel, post: link.post } : { channel: link.channel };
+  console.log('opening a channel%s (%s)', what.post ? ' at one of its posts' : '', why);
+  showWindow('a link to a channel');
+  if (page.loadedAt && !page.contents.isLoadingMainFrame() && page.connection.isWhatsApp()) {
+    page.pendingChannel = null;
+    page.contents.send('wa:open-channel', what);
+  } else page.pendingChannel = what;
+};
+
+/* WhatsApp's own page for a channel link, built here from parts that are
+   checked again: it is a URL this process loads. */
+const channelURL = what => {
+  const code = links.channelOf(what && what.channel);
+  if (!code) return '';
+  const post = what && /^\d{1,12}$/.test(String(what.post || '')) ? '&message_id=' + what.post : '';
+  return 'https://web.whatsapp.com/accept?channel_invite_code=' + encodeURIComponent(code) + post;
+};
+
+/* Which of the five a link turned out to be. Everything that follows a link --
    the command line, a second copy's argv, macOS's event, a click in the page --
    comes through here so that the answer is decided in one place. */
 const openLink = (link, why) => {
   if (!link) return;
   if (link.invite) openGroupInvite(link.invite, why);
   else if (link.catalog || link.product) openShop(link, why);
+  else if (link.channel) openChannel(link, why);
   else openLinkedChat(link, why);
 };
 
@@ -3030,6 +3075,7 @@ const setBadge = count => {
  * is not covering it.
  */
 const openLock = () => {
+  offerWhatsNew(false);
   if (lockWin && !lockWin.isDestroyed()) { lockWin.focus(); return lockWin; }
   if (!win || win.isDestroyed()) return null;
 
@@ -3049,8 +3095,12 @@ const openLock = () => {
     backgroundColor: '#111b21',
     webPreferences: {
       preload: path.join(__dirname, 'lock-preload.js'),
+      /* Sandboxed, unlike the other windows: see src/lock-preload.js, which
+         can therefore require nothing but 'electron' and is told the brand. */
+      additionalArguments: ['--brand-name=' + brand.name],
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
     },
   });
   lockWin.loadFile(path.join(__dirname, 'lock.html'));
@@ -3088,6 +3138,7 @@ const unlockApp = () => {
   if (lockWin && !lockWin.isDestroyed()) lockWin.destroy();
   lockWin = null;
   lock.recordActivity();
+  pushFocus();
   console.log('lock: open');
 };
 
@@ -3415,6 +3466,28 @@ const sendAccounts = (only = null) => {
   refreshUnread();
 };
 
+/* Only the visible, unlocked account can show the announcement. The page waits
+   for WhatsApp to finish signing in before acknowledging it. */
+let whatsNewPage = null;
+let whatsNewShown = false;
+const offerWhatsNew = active => {
+  const page = !lock.isLocked && !quitting && alive(shown) ? shown : null;
+  if (whatsNewPage && (whatsNewPage !== page || (!active && !whatsNewShown))) {
+    if (alive(whatsNewPage)) whatsNewPage.contents.send('wa:whats-new-cancel');
+    whatsNewPage = null;
+  }
+  if (whatsNewShown || whatsNewPage || !active || !page || !page.loadedAt ||
+      page.contents.isLoadingMainFrame() || !page.connection.isWhatsApp()) return;
+  const note = whatsNew.pending();
+  if (!note) return;
+  whatsNewPage = page;
+  page.contents.send('wa:whats-new', {
+    id: note.id,
+    words: whatsNewWords(note.id, desktopLocale()),
+    canAct: !accounts.full,
+  });
+};
+
 /* Another account's page: a view over the window's own, in its own session. */
 const openAccountPage = id => {
   if (pages.has(id)) return pages.get(id);
@@ -3689,6 +3762,27 @@ const announceStoreMessage = (page, note) => {
 
 /* --------------------------------------------------------------- the app */
 
+/* How long Quit waits for the windows to close before it stops asking. A clean
+   exit takes well under a second; this is only ever reached when something has
+   held the exit up, and then nothing else is going to let it through. */
+const QUIT_GRACE_MS = 4000;
+
+/*
+ * Quit, and mean it.
+ *
+ * Issue #24: Quit from the tray, after the client had sat in the tray for some
+ * minutes, left the process running -- now and then, never on demand. app.quit()
+ * is only a request. It closes every window first, and a window whose page
+ * answers `beforeunload` with "stay" cancels its close, and with it the whole
+ * quit, without a word. WhatsApp Web registers several such handlers (an upload
+ * on its way, a draft it would rather keep, its own unsaved-changes hook), and
+ * the window's close-to-tray handler never meets them, because Electron asks
+ * `close` before the page's `beforeunload` -- so the window hid every time and
+ * only Quit ran into them. A page's wish to stay is set aside once the owner
+ * has asked to quit (see will-prevent-unload below), each step on the way out
+ * is kept from throwing past app.quit(), and if the process is somehow still
+ * here a few seconds later it leaves anyway.
+ */
 const quit = () => {
   quitting = true;
   /* Taken down before the loop stops, so the name is released and no host is
@@ -3698,7 +3792,12 @@ const quit = () => {
      relaunch -- which is the same process asking for the keys again -- find
      them free rather than held by the copy that is leaving. */
   try { globalShortcut.unregisterAll(); } catch (e) {}
-  if (portalKeys) portalKeys.close();
+  if (portalKeys) { try { portalKeys.close(); } catch (e) {} }
+  const stuck = setTimeout(() => {
+    console.warn('quit: still running %ds after Quit; leaving now', QUIT_GRACE_MS / 1000);
+    app.exit(0);
+  }, QUIT_GRACE_MS);
+  if (stuck.unref) stuck.unref();
   app.quit();
 };
 
@@ -4032,6 +4131,17 @@ const wireIpc = () => {
     const url = shopURL(shop);
     if (!url) return;
     console.log('loading WhatsApp\'s own %s page', shop.product ? 'product' : 'catalogue');
+    page.host.loadURL(url).catch(() => {});
+  });
+
+  /* The channel the page could not open in place, on WhatsApp's own page for
+     it: a reload, and last for that reason. */
+  ipcMain.on('wa:channel-unresolved', (event, what) => {
+    const page = pageFor(event.sender);
+    if (!alive(page)) return;
+    const url = channelURL(what);
+    if (!url) return;
+    console.log('loading WhatsApp\'s own page for a channel');
     page.host.loadURL(url).catch(() => {});
   });
 
@@ -4409,6 +4519,17 @@ const wireIpc = () => {
     addAccount();
   });
 
+  ipcMain.on('wa:whats-new-shown', (event, note) => {
+    if (pageFor(event.sender) !== whatsNewPage || !whatsNewPage || !note) return;
+    if (whatsNew.markSeen(note.id)) whatsNewShown = true;
+  });
+
+  ipcMain.on('wa:whats-new-done', (event, note) => {
+    if (!whatsNewShown || !whatsNewPage || pageFor(event.sender) !== whatsNewPage) return;
+    whatsNewPage = null;
+    if (!lock.isLocked && note?.id === 'accounts' && note.acted === true) addAccount();
+  });
+
   ipcMain.on('wa:account-menu', (event, id) => {
     if (!pageFor(event.sender) || typeof id !== 'string') return;
     accountMenu(id);
@@ -4593,21 +4714,37 @@ const chromeUserAgent = () => {
          `Chrome/${chrome}.0.0.0 Safari/537.36`;
 };
 
-app.on('second-instance', (event, argv) => {
-  /* Where a whatsapp: link lands. xdg-open starts a second copy with the URL on
-     its command line; the lock sends that copy home and its argv arrives here. */
+/* A whatsapp: link this client cannot act on, said once in a small banner of
+   the client's own rather than left to the log. */
+const sayUnopenedLink = verb => {
+  try {
+    if (!Notification.isSupported()) return;
+    const t = createTranslator(desktopLocale());
+    new Notification({
+      title: TITLE,
+      body: t('This WhatsApp link ({{verb}}) cannot be opened here yet.', { verb }),
+      icon: appIcon,
+      urgency: 'low',
+      silent: true,
+    }).show();
+  } catch (err) { /* the log line above already says it */ }
+};
+
+const handleLinkArgv = (argv, why) => {
   const link = links.inArgv(argv);
-  if (link) { openLink(link, 'a link from the desktop'); return; }
-  /* A whatsapp: URL this client cannot act on still raised the window and did
-     nothing else, which reads from the outside as the link having been eaten --
-     and for group invites it was exactly that, for a year. There is nowhere to
-     send one, because this client holds the scheme and the browser would hand it
-     straight back, so the verb goes in the log instead: the next report of a
-     link that went nowhere then says which one. */
+  if (link) { openLink(link, why); return true; }
   for (const arg of argv) {
     const verb = links.unhandled(arg);
-    if (verb) console.log('nothing here opens a whatsapp: "%s" link', verb);
+    if (!verb) continue;
+    console.log('nothing here opens a whatsapp: "%s" link', verb);
+    sayUnopenedLink(verb);
   }
+  return false;
+};
+
+app.on('second-instance', (event, argv) => {
+  /* xdg-open starts a second copy and the instance lock forwards its URL. */
+  if (handleLinkArgv(argv, 'a link from the desktop')) return;
   /* A --hidden launch that finds one already running exits without raising the
      window: that is the login autostart arriving on top of a client the user
      started themselves. */
@@ -4626,6 +4763,18 @@ app.on('open-url', (event, url) => {
 app.on('window-all-closed', () => {
   /* Nothing to do: the window hides rather than closes, and quitting is what
      Ctrl+Q and the tray's Quit are for. */
+});
+
+/* A page that would rather not be unloaded -- see quit(). While the client is
+   on its way out the answer is no, for every page it holds: the window's own,
+   every other account's and any window WhatsApp opened. At any other time the
+   page's wish stands, so a reload never throws away an upload in flight. */
+app.on('web-contents-created', (event, contents) => {
+  contents.on('will-prevent-unload', unload => {
+    if (!quitting) return;
+    console.log('quit: a page asked to stay open; quitting anyway');
+    unload.preventDefault();
+  });
 });
 
 app.on('before-quit', () => {
@@ -4660,6 +4809,9 @@ app.whenReady().then(() => {
        whole unread backlog back on screen as though it had just arrived. */
     stateFile: path.join(app.getPath('userData'), 'announced.json'),
   });
+  /* Which notification server this is decides whether banners are taken down
+     on the client's clock -- see src/notify.js. */
+  askNotificationServer(name => { if (banners) banners.setServer(name); });
 
   wireIpc();
   createWindow();
@@ -4678,8 +4830,7 @@ app.whenReady().then(() => {
      WhatsApp opens on its own -- but the connection page reloads whatever URL
      the window was created with, every time the network comes back, and that
      put the catalogue up again hours later after any dropped connection. */
-  const launchedFor = links.inArgv(process.argv);
-  if (launchedFor) openLink(launchedFor, 'the link this client was started for');
+  handleLinkArgv(process.argv, 'the link this client was started for');
 
   tray = new TrayIcon({
     locale: desktopLocale(),

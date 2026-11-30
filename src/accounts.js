@@ -187,6 +187,15 @@ class Accounts {
     return shared && number ? number : record.name;
   }
 
+  /* What a banner from this account adds to the chat's name: which account it
+     reached, and only when that is news. A message to the account on screen
+     is plainly to the one being looked at, as it is with one account; one to
+     an account behind it says whose it is. */
+  bannerLabel(id, onScreen) {
+    if (this.count < 2 || id === onScreen) return '';
+    return this.labelOf(id);
+  }
+
   /* And where there is room for more: the name with the number under it. */
   titleOf(id) {
     const record = this.get(id);

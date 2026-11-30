@@ -107,6 +107,47 @@ check('a number written the way a person writes one', () => {
   assert.strictEqual(links.from('https://wa.me/+20 150 189 9476').phone, '201501899476');
 });
 
+/* ------------------------------------------------------------ channel links */
+
+const CHANNEL = '0029VaF8RYn6WaKiG6P8ln3s';
+
+check('what "Open app" on a channel page hands to the desktop (issue #27)', () => {
+  assert.deepStrictEqual(links.from('whatsapp://channel/' + CHANNEL), { channel: CHANNEL });
+  assert.deepStrictEqual(links.from('whatsapp:channel/' + CHANNEL), { channel: CHANNEL });
+});
+
+check('the channel link people share, on every host WhatsApp counts as its own', () => {
+  assert.deepStrictEqual(links.from('https://whatsapp.com/channel/' + CHANNEL), { channel: CHANNEL });
+  assert.deepStrictEqual(links.from('https://www.whatsapp.com/channel/' + CHANNEL + '?utm_source=x'),
+                         { channel: CHANNEL });
+  assert.deepStrictEqual(links.from('https://wa.me/channel/' + CHANNEL), { channel: CHANNEL });
+});
+
+check('a link to one post in a channel keeps the post', () => {
+  assert.deepStrictEqual(links.from('https://whatsapp.com/channel/' + CHANNEL + '/123'),
+                         { channel: CHANNEL, post: '123' });
+  assert.deepStrictEqual(links.from('https://web.whatsapp.com/accept?channel_invite_code=' + CHANNEL + '&message_id=42'),
+                         { channel: CHANNEL, post: '42' });
+});
+
+check('"Continue to WhatsApp Web" on a channel page', () => {
+  assert.deepStrictEqual(links.from('https://web.whatsapp.com/accept?channel_invite_code=' + CHANNEL),
+                         { channel: CHANNEL });
+});
+
+check('the channel pages that are not a channel are left to the browser', () => {
+  assert.strictEqual(links.from('https://whatsapp.com/channel/create'), null);
+  assert.strictEqual(links.from('https://www.whatsapp.com/channel/directory'), null);
+  assert.strictEqual(links.from('https://www.whatsapp.com/channels'), null);
+  assert.strictEqual(links.from('https://whatsapp.com/channel/'), null);
+  assert.strictEqual(links.from('whatsapp://channel/' + CHANNEL + '/extra'), null);
+});
+
+check('a group invite on the same page is still a group invite', () => {
+  assert.deepStrictEqual(links.from('https://web.whatsapp.com/accept?code=ABCDEFGHIJKLMNOPQRSTUV'),
+                         { invite: 'ABCDEFGHIJKLMNOPQRSTUV' });
+});
+
 /* ---------------------------------------------------------- catalogue links */
 
 check('what "Open app" on a catalogue page hands to the desktop', () => {

@@ -237,6 +237,9 @@ test:
 	@node tools/test-mpris.js
 	@node tools/test-config.js
 	@node tools/test-accounts.js
+	@node tools/test-calling.js
+	@node tools/test-notify.js
+	@node tools/test-whats-new.js
 	@node tools/test-privacy.js
 	@node tools/test-lock.js
 	@node tools/test-update.js

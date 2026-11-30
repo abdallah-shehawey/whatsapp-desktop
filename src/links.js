@@ -42,6 +42,19 @@
  *   https://web.whatsapp.com/product/<id>/20…
  *   https://www.whatsapp.com/product/<id>/20…
  *
+ *   whatsapp://channel/<code>             "Open app" on a channel's page
+ *   https://whatsapp.com/channel/<code>   the channel link people share, also
+ *                                         on www. and wa.me, and with a post's
+ *                                         number after the code
+ *   https://web.whatsapp.com/accept?channel_invite_code=<code>
+ *                                         "Continue to WhatsApp Web" on that page
+ *
+ * A channel link brought the window up on whatever it was showing (issue #27):
+ * none of these shapes was known here. They are the ones WhatsApp's own
+ * channel parser takes (WAWebNewsletterApiParse, read off the live page), and
+ * the page opens them the way WhatsApp does -- see openChannel in
+ * src/page/inject.js.
+ *
  * A catalogue link used to be read as a chat link, or not read at all. "Open
  * app" on wa.me/c/ hands the desktop `whatsapp://catalog/<number>`, a verb this
  * file did not know, so the window came up and nothing opened -- while the same
@@ -103,6 +116,26 @@ const productOf = value => {
    of it would open a chat with whoever those digits happen to reach. */
 const ownerOf = segment => (/^\+?\d+$/.test(segment || '') ? digitsOf(segment) : '');
 
+/* A channel's invite code: the same alphabet WhatsApp's parser allows (\w),
+   and never one of the two words that share the path -- /channel/create and
+   /channel/directory are pages, not channels. */
+const channelOf = value => {
+  const code = String(value || '').trim();
+  if (!/^\w{6,64}$/.test(code) || /^(?:create|directory)$/i.test(code)) return '';
+  return code;
+};
+
+/* A post in a channel, by the number the channel gave it. */
+const postOf = value => (/^\d{1,12}$/.test(String(value || '')) ? String(value) : '');
+
+/* `{ channel, post }`, or `{ channel }` for the channel itself. */
+const channelLink = (code, post) => {
+  const channel = channelOf(code);
+  if (!channel) return null;
+  const at = postOf(post);
+  return at ? { channel, post: at } : { channel };
+};
+
 /* A path, as the segments between its slashes. */
 const segments = pathname => String(pathname || '').split('/').filter(Boolean);
 
@@ -138,10 +171,11 @@ const verbOf = parsed => {
 };
 
 /*
- * A URL, read as one of four things: which chat and what was already typed
+ * A URL, read as one of five things: which chat and what was already typed
  * into it (`{ phone, text }`), which group is being offered (`{ invite }`),
- * which business's catalogue (`{ catalog }`), or which product in one
- * (`{ product, owner }`).
+ * which business's catalogue (`{ catalog }`), which product in one
+ * (`{ product, owner }`), or which channel (`{ channel }`, with `post` for one
+ * post in it).
  *
  * Returns null for everything else, and that null is the whole safety of this
  * file: an unrecognised link is not this client's to interpret, and the caller
@@ -158,7 +192,7 @@ const from = url => {
   const text = params.get('text') || '';
 
   if (scheme === SCHEME) {
-    /* Four verbs are answered; the scheme also carries calls, settings and
+    /* Five verbs are answered; the scheme also carries calls, settings and
        business flows that this client has no way to perform. */
     const { verb, parts } = verbOf(parsed);
     /* "chat" is the invite, and it is the measured name rather than a guessed
@@ -172,6 +206,9 @@ const from = url => {
        to calls `whatsapp://catalog/<number>`, and WhatsApp's own parser takes
        `whatsapp://product/<id>/<number>` for one item in it. */
     if (verb === 'catalog' || verb === 'product') return shopOf([verb, ...parts], 'catalog', 'product');
+    /* And a channel, `whatsapp://channel/<code>`, the deep link WhatsApp's own
+       channel parser takes. */
+    if (verb === 'channel') return parts.length === 1 ? channelLink(parts[0]) : null;
     if (verb && verb !== 'send') return null;
     const phone = digitsOf(params.get('phone'));
     return phone ? { phone, text } : null;
@@ -185,6 +222,13 @@ const from = url => {
   let path = parsed.pathname;
   try { path = decodeURIComponent(path); } catch (e) { /* leave it as it came */ }
   const parts = segments(path);
+
+  /* A channel, on any of the three hosts WhatsApp's parser counts as its own:
+     /channel/<code>, or /channel/<code>/<post> for one post in it. */
+  if ((host === 'wa.me' || host === 'www.whatsapp.com' || host === 'whatsapp.com') &&
+      parts[0] && parts[0].toLowerCase() === 'channel' && (parts.length === 2 || parts.length === 3)) {
+    return channelLink(parts[1], parts[2]);
+  }
 
   if (host === 'wa.me') {
     const shop = shopOf(parts, 'c', 'p');
@@ -209,6 +253,10 @@ const from = url => {
   }
 
   if (host === 'web.whatsapp.com' && /^\/accept\/?$/.test(parsed.pathname)) {
+    /* The same page answers for a channel, under a parameter of its own. */
+    if (params.has('channel_invite_code')) {
+      return channelLink(params.get('channel_invite_code'), params.get('message_id'));
+    }
     /* Where "Continue to WhatsApp Web" points, which is also where this client
        sends an invite of its own. Recognising it costs nothing and means a
        client already showing the dialog is not asked to load it again. */
@@ -283,4 +331,4 @@ const claim = (app, appId, { enabled = true } = {}) => {
   }
 };
 
-module.exports = { SCHEME, from, inArgv, unhandled, claim, digitsOf, inviteOf, productOf };
+module.exports = { SCHEME, from, inArgv, unhandled, claim, digitsOf, inviteOf, productOf, channelOf };

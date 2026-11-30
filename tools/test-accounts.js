@@ -63,6 +63,12 @@ try {
   check('and titled with the number under it', accounts.titleOf(second.id), 'Work\n+201000000002');
   check('another account on the same number is found', accounts.holder('201000000002', 'someone').id, second.id);
   check('but not the account asking', accounts.holder('201000000002', second.id), null);
+  check('a banner from the account on screen does not say which account',
+        accounts.bannerLabel(second.id, second.id), '');
+  check('a banner from an account behind it does',
+        accounts.bannerLabel(second.id, MAIN), 'Work');
+  check('and neither does a client with one account',
+        new Accounts(path.join(dir, 'none.json')).bannerLabel(MAIN, second.id), '');
 
   check('the account on screen is remembered', accounts.setActive(second.id), true);
   accounts = new Accounts(file);

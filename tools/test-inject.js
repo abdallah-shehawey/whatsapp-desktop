@@ -378,6 +378,9 @@ const sandbox = {
        which is the same day-WhatsApp-renames-it shape. */
     if (name === './warmup.js') return require('../src/page/warmup.js');
     if (name === './find.js') return require('../src/page/find.js');
+    /* The calls hook goes onto this sandbox's window like any other: nothing
+       here assigns a module runtime, so it waits and changes nothing. */
+    if (name === './calling.js') return require('../src/page/calling.js');
     /* Anything else is a name out of WhatsApp's own registry, which the page
        reaches for through this same require -- contextIsolation is off, so
        window.require IS Meta's. The rig answers for a name only once a check has

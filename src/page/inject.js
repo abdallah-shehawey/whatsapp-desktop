@@ -32,6 +32,7 @@ const motion = require('./motion.js');
 const wallpaper = require('./wallpaper.js');
 const warmup = require('./warmup.js');
 const find = require('./find.js');
+const calling = require('./calling.js');
 
 const SEP = '\u001f';   // joins the parts of an answer; occurs in no chat name
 
@@ -58,6 +59,9 @@ const start = ({ send, on }) => {
 
   fixVideo();
   arabicDigits.start();
+  /* Before any of WhatsApp's own scripts, because the rail is drawn once: see
+     calling.js. */
+  calling.install(window, log);
 
   /* ------------------------------------------------------------------ focus */
 
@@ -1575,6 +1579,53 @@ const start = ({ send, on }) => {
          place. */
       log('could not open +' + owner + '\'s catalogue in place; asking for its own page');
       send('shop-unresolved', product ? { product: product, owner: owner } : { catalog: owner });
+    }, 0);
+  });
+
+  /*
+   * A channel, opened the way WhatsApp opens a channel link (issue #27).
+   *
+   * Read off the live page: WhatsApp's parser for these links is
+   * WAWebNewsletterApiParse.parseNewsletter, and the NEWSLETTER command its
+   * link handler makes of what that returns runs
+   * WAWebNewsletterExecApiCmd.execNewsletterApiCmd -- which opens the channel
+   * when the account follows it and WhatsApp's preview of it, Follow button
+   * and all, when it does not, at the post the link named. Both are asked for
+   * here with the link spelled the way the parser reads it, so the command is
+   * handed exactly what WhatsApp hands it, and the status viewer is closed
+   * first as WhatsApp's own handler closes it.
+   */
+  const openChannelInPlace = async (code, post) => {
+    const parser = grab('WAWebNewsletterApiParse');
+    const command = grab('WAWebNewsletterExecApiCmd');
+    if (!parser || typeof parser.parseNewsletter !== 'function' ||
+        !command || typeof command.execNewsletterApiCmd !== 'function') return false;
+    let parsed = null;
+    try {
+      parsed = parser.parseNewsletter('https://whatsapp.com/channel/' + code + (post ? '/' + post : ''));
+    } catch (err) { parsed = null; }
+    if (!parsed || parsed.type !== 'view') return false;
+    closeStatusViewer();
+    try {
+      await command.execNewsletterApiCmd(parsed);
+    } catch (err) {
+      log('cannot open the channel in place: ' + err.message);
+      return false;
+    }
+    log(post ? 'asked WhatsApp for a post in a channel' : 'asked WhatsApp for a channel');
+    return true;
+  };
+
+  on('open-channel', what => {
+    const code = String((what && what.channel) || '');
+    const post = what && /^\d{1,12}$/.test(String(what.post || '')) ? String(what.post) : '';
+    if (!/^\w{6,64}$/.test(code)) return;
+    waitFor(clientReady, async ready => {
+      if (ready && await openChannelInPlace(code, post)) return;
+      /* Handed back to the app, which loads WhatsApp's own /accept page for
+         the channel: a reload, and what a browser would have done. */
+      log('could not open the channel in place; asking for its own page');
+      send('channel-unresolved', post ? { channel: code, post: post } : { channel: code });
     }, 0);
   });
 
@@ -4589,6 +4640,9 @@ const start = ({ send, on }) => {
         },
       });
     }
+    /* And calls, in case WhatsApp's modules were defined some way the early
+       hook did not see. Nothing when it did, which is the usual case. */
+    calling.late(window, log);
     muteSendTone = !!(config && config.muteSendTone);
     mutePageTone = !!(config && config.mutePageTone);
     hideControlsWhenPaused = !(config && config.hideControlsWhenPaused === false);

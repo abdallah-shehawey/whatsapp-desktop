@@ -152,6 +152,16 @@ const spanish = {
   "The account just linked was open already, so the second copy has been signed out again.": "La cuenta que acabas de vincular ya estaba abierta, así que se ha cerrado la sesión de la copia.",
   "{{name}} could not be signed out from here": "No se pudo cerrar la sesión de {{name}} desde aquí",
   "It is gone from this computer. If the phone still lists this computer under Linked devices, remove it there.": "Se ha quitado de este ordenador. Si el teléfono aún muestra este ordenador en Dispositivos vinculados, quítalo desde allí.",
+  "This WhatsApp link ({{verb}}) cannot be opened here yet.": "Este enlace de WhatsApp ({{verb}}) todavía no se puede abrir aquí.",
+  "New": "Nuevo",
+  "Add more than one account": "Añade más de una cuenta",
+  "Keep your work and personal accounts side by side. Press + in the rail, scan the code with the other phone, and switch between them with a click. Messages reach you from every account.": "Ten tus cuentas del trabajo y personales una al lado de la otra. Pulsa + en la barra lateral, escanea el código con el otro teléfono y cambia entre ellas con un clic. Los mensajes te llegan de todas las cuentas.",
+  "Press +": "Pulsa +",
+  "Scan the code": "Escanea el código",
+  "Switch with a click": "Cambia con un clic",
+  "Add an account": "Añadir una cuenta",
+  "Got it": "Entendido",
+  "Close": "Cerrar",
 };
 
 /* Every language with a table, by its code. English is not one: it is what the

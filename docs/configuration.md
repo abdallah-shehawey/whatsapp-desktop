@@ -112,7 +112,7 @@ session data in `~/.local/share/whatsapp-desktop`.
 | `sound` | `true` | Play a sound with the client's notifications. |
 | `outgoing-sound` | `false` | Play WhatsApp's sound when you send a message. |
 | `whatsapp-sound` | `false` | Also play WhatsApp's own sound for incoming messages. |
-| `banner-seconds` | `12` | How long a notification stays on screen before it moves to the notification list. |
+| `banner-seconds` | `12` | On GNOME, how long a notification stays on screen before it moves to the notification list. Plasma and other servers that time banners out themselves use their own setting. |
 | `hide-preview` | `false` | Show only the chat name and the type of message, never the text. |
 
 ## `[media]`

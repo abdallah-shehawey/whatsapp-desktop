@@ -153,6 +153,34 @@ banners.show({ key: 'Ahmed', title: 'Ahmed', body: 'readable again' });
 check('unlocking lets the next one through again',
       raised[raised.length - 1].body, 'readable again');
 
+/*
+ * The lock window's preload, which runs in Chromium's sandbox. There it can
+ * require 'electron' and nothing from this tree; issue #26 was a
+ * require('./brand.js') that threw before the unlock API was exposed, and a
+ * lock screen whose Unlock did nothing. Run the way the sandbox runs it: with
+ * a require that knows only 'electron'.
+ */
+{
+  const exposed = {};
+  const sandboxed = name => {
+    if (name !== 'electron') throw new Error('module not found: ' + name);
+    return {
+      contextBridge: { exposeInMainWorld: (key, api) => { exposed[key] = api; } },
+      ipcRenderer: { invoke: (channel, ...args) => Promise.resolve({ channel, args }) },
+    };
+  };
+  const doc = { readyState: 'complete', querySelectorAll: () => [] };
+  const source = fs.readFileSync(path.join(__dirname, '../src/lock-preload.js'), 'utf8');
+  let thrown = null;
+  try {
+    new Function('require', 'process', 'document', source)(
+      sandboxed, { argv: ['--brand-name=Dardasha'] }, doc);
+  } catch (err) { thrown = err.message; }
+  check('the lock preload runs in the sandbox without asking for a module', thrown, null);
+  check('and the unlock API is there for the page',
+        typeof (exposed.api && exposed.api.unlock), 'function');
+}
+
 fs.rmSync(sandbox, { recursive: true, force: true });
 
 console.log(failures ? `\n${failures} lock check(s) failed` : '\nlock checks pass');

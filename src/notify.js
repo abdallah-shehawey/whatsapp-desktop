@@ -16,6 +16,14 @@
  * notification centre without a banner and without a sound. Nothing is lost and
  * nothing blocks.
  *
+ * That is gnome-shell's problem and only gnome-shell's, so it is done only
+ * there. Plasma, and every other server that honours expire_timeout, takes a
+ * banner off the screen by itself and keeps it in its history -- and there the
+ * client's close took the message out of the history and the low-urgency copy
+ * came up as a second pop-up, silent, twelve seconds after the first (issue
+ * #25). The server is asked who it is at startup; until it answers, the desktop
+ * name stands in for it.
+ *
  * And a picture is stored under a name taken from the picture itself. A
  * notification holds the PATH of its icon and the shell reads it lazily, so a
  * rotating name meant a later message could rewrite the file under a banner
@@ -236,6 +244,9 @@ class Entry {
     this.timer = setTimeout(() => {
       this.timer = null;
       if (this.settled) return;
+      /* A server that takes banners down by itself has done so already and
+         kept this one in its history, which is where it should stay. */
+      if (!this.owner.refiles) return;
       banner.__retire();
 
       const filed = new Notification({
@@ -285,10 +296,41 @@ const SAME_MESSAGE_MS = 15000;
    catches most of that and this catches the rest. */
 const SAME_ID_MS = SEEN_TTL_MS;
 
+/* Whether a notification server needs the client to take its banners down --
+   see the top of this file. gnome-shell is the one that ignores expire_timeout.
+   Asked by name where the server has answered, and by desktop until it has. */
+const refilesFor = (server, desktop = process.env.XDG_CURRENT_DESKTOP || '') => {
+  if (server) return String(server).toLowerCase() === 'gnome-shell';
+  return String(desktop).split(':').some(name => name.toUpperCase() === 'GNOME');
+};
+
+/* The notification server's own name, from GetServerInformation, or null. One
+   short connection of its own, closed again as soon as the answer is in. */
+const askServer = (cb, connect = done => require('./dbus.js').Bus.connect(done)) => {
+  let settled = false;
+  const finish = name => { if (!settled) { settled = true; cb(name); } };
+  const timer = setTimeout(() => finish(null), 3000);
+  if (timer.unref) timer.unref();
+  connect((err, bus) => {
+    if (err || !bus) { clearTimeout(timer); finish(null); return; }
+    bus.call({
+      destination: 'org.freedesktop.Notifications', path: '/org/freedesktop/Notifications',
+      interface: 'org.freedesktop.Notifications', member: 'GetServerInformation',
+    }, (callErr, body) => {
+      clearTimeout(timer);
+      try { bus.close(); } catch (e) {}
+      finish(!callErr && body && body[0] ? String(body[0]) : null);
+    });
+  });
+};
+
 class Banners {
   constructor({ seconds = 12, appIcon = null, stateFile = null, hidePreview = false,
-                isLocked = null } = {}) {
+                isLocked = null, refiles = refilesFor(null) } = {}) {
     this.seconds = seconds;
+    /* Whether banners are taken down on the client's clock and filed again
+       quietly. See the top of this file; settled for good by setServer. */
+    this.refiles = !!refiles;
     this.appIcon = appIcon;
     this.hidePreview = hidePreview;
     /* Asked at the moment a banner is raised rather than read once, because
@@ -300,6 +342,16 @@ class Banners {
   }
 
   get supported() { return Notification.isSupported(); }
+
+  /* The notification server, once it has said who it is. */
+  setServer(name) {
+    if (!name) return;
+    const refiles = refilesFor(name);
+    if (refiles !== this.refiles) {
+      console.log('notifications: %s %s banners down by itself', name, refiles ? 'does not take' : 'takes');
+    }
+    this.refiles = refiles;
+  }
 
   /* Whether this banner may carry its words: the setting, or the lock being on
      at the moment it is raised. */
@@ -436,4 +488,4 @@ class Banners {
   keys() { return [...this.byKey.keys()]; }
 }
 
-module.exports = { Banners, sweepAvatars, avatarPath };
+module.exports = { Banners, sweepAvatars, avatarPath, refilesFor, askServer };

@@ -94,5 +94,6 @@ if (process.argv.includes('--wa-popup')) {
        Every WhatsApp the client holds runs this, the window's own and every
        other account's. See src/page/accounts.js. */
     require('./page/accounts.js').start({ send, on, log: message => send('log', String(message)) });
+    require('./page/whats-new.js').start({ send, on, log: message => send('log', String(message)) });
   }
 }

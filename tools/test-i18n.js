@@ -117,6 +117,16 @@ const accountSays = called(read('accounts.js'));
 check('the accounts translate their words', accountSays.length, 11);
 all('every account word has a translation', accountSays, key => Object.hasOwn(spanish, key));
 
+/* The card that announces a feature once, after the release that brought it. */
+const newsSays = called(read('whats-new.js'));
+check('the what\'s new card translates its words', newsSays.length, 9);
+all('every what\'s new word has a translation', newsSays, key => Object.hasOwn(spanish, key));
+
+/* And the word the client gives for a whatsapp: link it cannot open. */
+const unopened = 'This WhatsApp link ({{verb}}) cannot be opened here yet.';
+check('the client says so when a link cannot be opened', read('main.js').includes(`t('${unopened}'`), true);
+check('and says it in Spanish too', Object.hasOwn(spanish, unopened), true);
+
 const titles = called(read('main.js'), /createTranslator\([^()]*\(\)\)\(\s*/);
 check('the client translates its window titles', titles.length, 3);
 all('every window title has a translation', titles, key => Object.hasOwn(spanish, key));
