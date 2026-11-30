@@ -29,7 +29,7 @@ body:
     attributes:
       label: Version
       description: Shown in About, in the tray menu.
-      placeholder: "1.10.15"
+      placeholder: "1.10.16"
     validations:
       required: true
   - type: dropdown
