@@ -26,7 +26,7 @@
 %global upstream whatsapp-desktop
 %global app_id io.github.abdallah_shehawey.dardasha
 Name:           dardasha
-Version:        1.10.14
+Version:        1.10.15
 Release:        1%{?dist}
 Summary:        Independent desktop client for WhatsApp Web
 # The Dardasha artwork is GPL-3.0-or-later and the AppStream metadata CC0-1.0.
@@ -101,6 +101,11 @@ grep -q '"id": "%{app_id}"' %{buildroot}%{_datadir}/%{name}/data/brand.json
 %{_mandir}/man1/%{name}.1*
 
 %changelog
+* Mon Nov 30 2026 Abdallah Shehawey <shehawey9@gmail.com> - 1.10.15-1
+- Add multiple accounts with unread counts and account-aware notifications
+- Show Calls across accounts and open channel links in the desktop client
+- Fix tray Quit, the sandboxed passcode screen, and duplicate Plasma banners
+
 * Mon Nov 30 2026 Abdallah Shehawey <shehawey9@gmail.com> - 1.10.14-1
 - Open catalogue and product links, and show Starting chat while a chat link opens
 - Hand a link to the running client without relaunching first
