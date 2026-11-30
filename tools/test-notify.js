@@ -11,6 +11,7 @@
 'use strict';
 
 const Module = require('module');
+const { EventEmitter } = require('node:events');
 
 let failures = 0;
 const check = (label, got, want) => {
@@ -23,12 +24,11 @@ const check = (label, got, want) => {
 /* Every notification raised, and whether it was taken down again. */
 const raised = [];
 const electron = {
-  Notification: class {
+  Notification: class extends EventEmitter {
     static isSupported() { return true; }
-    constructor(options) { this.options = options; this.closed = false; raised.push(this); }
+    constructor(options) { super(); this.options = options; this.closed = false; raised.push(this); }
     show() {}
     close() { this.closed = true; }
-    on() {}
   },
 };
 const load = Module._load;
@@ -68,6 +68,9 @@ const after = ms => new Promise(resolve => setTimeout(resolve, ms));
   await after(1150);
   check('on Plasma one message raises one notification', raised.length, 1);
   check('and the client leaves it in the server\'s history', raised[0].closed, false);
+  raised[0].emit('close');
+  check('expiry sent by Plasma does not ask it to close the history entry', raised[0].closed, false);
+  check('an expired notification is removed from the client\'s tracking', banners.keys(), []);
 
   /* ---------------------------------------------------------- gnome-shell */
 

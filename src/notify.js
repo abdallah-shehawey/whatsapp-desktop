@@ -216,12 +216,12 @@ class Entry {
       this._open();
       this.dispose();
     });
-    /* GNOME sends this when the user dismisses the banner or clears it out of
-       the notification centre -- not when it merely leaves the screen. So a
-       close we did not ask for means the user has dealt with the message. */
+    /* The server has already closed the pop-up. Plasma can emit this on expiry
+       while keeping the entry in history. Closing it again would remove it. */
     notification.on('close', () => {
-      if (ours) return;
+      if (ours || this.current !== notification) return;
       this.settled = true;
+      this.current = null;
       this.dispose();
     });
   }
