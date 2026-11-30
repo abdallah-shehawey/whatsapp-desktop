@@ -142,6 +142,16 @@ const spanish = {
   "Could not check for updates.": "No se pudo comprobar si hay actualizaciones.",
   "{{title}} Settings": "Ajustes de {{title}}",
   "{{title}} Fonts": "Fuentes de {{title}}",
+  "Add Account": "Añadir cuenta",
+  "Remove Account…": "Quitar cuenta…",
+  "New Account": "Cuenta nueva",
+  "Remove {{name}}?": "¿Quitar {{name}}?",
+  "This computer is signed out of it, and it leaves the linked devices on the phone. Nothing is deleted from the phone.": "Se cerrará la sesión en este ordenador y dejará de aparecer en los dispositivos vinculados del teléfono. No se borra nada del teléfono.",
+  "Cancel": "Cancelar",
+  "{{name}} is already here": "{{name}} ya está abierta aquí",
+  "The account just linked was open already, so the second copy has been signed out again.": "La cuenta que acabas de vincular ya estaba abierta, así que se ha cerrado la sesión de la copia.",
+  "{{name}} could not be signed out from here": "No se pudo cerrar la sesión de {{name}} desde aquí",
+  "It is gone from this computer. If the phone still lists this computer under Linked devices, remove it there.": "Se ha quitado de este ordenador. Si el teléfono aún muestra este ordenador en Dispositivos vinculados, quítalo desde allí.",
 };
 
 /* Every language with a table, by its code. English is not one: it is what the

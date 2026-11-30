@@ -111,6 +111,12 @@ const traySays = [...called(read('tray.js'), /\bthis\.t\(\s*/), ...called(read('
 check('the tray translates its menu', traySays.length > 0, true);
 all('every tray label has a translation', traySays, key => Object.hasOwn(spanish, key));
 
+/* The accounts' words: the plus in the rail, the right-click on a picture and
+   the questions around removing one. */
+const accountSays = called(read('accounts.js'));
+check('the accounts translate their words', accountSays.length, 11);
+all('every account word has a translation', accountSays, key => Object.hasOwn(spanish, key));
+
 const titles = called(read('main.js'), /createTranslator\([^()]*\(\)\)\(\s*/);
 check('the client translates its window titles', titles.length, 3);
 all('every window title has a translation', titles, key => Object.hasOwn(spanish, key));

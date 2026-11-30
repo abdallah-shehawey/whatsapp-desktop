@@ -9,7 +9,7 @@
  */
 'use strict';
 
-const { app, BrowserWindow, Menu, clipboard, session, shell, nativeTheme, ipcMain, globalShortcut, powerMonitor, screen: electronScreen, desktopCapturer } = require('electron');
+const { app, BrowserWindow, WebContentsView, Menu, dialog, clipboard, session, shell, nativeTheme, ipcMain, globalShortcut, powerMonitor, screen: electronScreen, desktopCapturer } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -38,6 +38,8 @@ const { LockManager } = require('./lock.js');
 const x11 = require('./x11.js');
 const { shortcutKey } = require('./keys.js');
 const portal = require('./portal-keys.js');
+const { Accounts, MAIN, partitionOf, words: accountWords, tagged: accountTag,
+        untagged: accountUntag } = require('./accounts.js');
 /* Version, licence and author, read from the one file that already says them. */
 const manifest = require('../package.json');
 
@@ -324,8 +326,6 @@ app.commandLine.appendSwitch('disable-webgpu');
 /* ----------------------------------------------------------------- state */
 
 let win = null;
-/* The window's way back from a failed or half-finished load: see connection.js. */
-let connection = null;
 let settingsWin = null;
 /* The fonts have a window of their own -- see openFonts. */
 let fontsWin = null;
@@ -345,47 +345,128 @@ const shield = new privacy.PrivacyManager(config);
 const lock = new LockManager(config);
 let lockWin = null;
 let quitting = false;
-/* Every user stylesheet this process has put into the page, newest last. One
-   key was not enough: two overlapping applyStyle calls both read it, both
-   removed the same sheet, and both inserted -- so the older one stayed in the
-   page for ever, and being older it still beat the new one at equal
-   specificity. That is what a settings stepper pressed twice quickly does, and
-   the symptom was a text size that would go up and never come back down. */
-let cssKeys = [];
-/* The options the sheet in the page was built from, or null before there is one. */
-let drawnWith = null;
-let loadedAt = 0;
-let unreadChats = 0;
-/* How many messages are waiting, as the page counted them off the unread pills.
-   null until it has, which is what makes the document title's chat count a
-   stand-in rather than a permanent answer. */
-let unreadMessages = null;
 let badgeShown = -1;
-let lastArrivalAt = 0;
 /* The font stack the page says it wants, which is what gets aliased to the
-   desktop font. Empty until the page reports it, a moment after each load. */
+   desktop font. Empty until the page reports it, a moment after each load. It
+   is WhatsApp's stack, so every account's page asks for the same one. */
 let pageFontStack = '';
-const pageBanners = new Map();          // page notification id -> the banner raised for it
-/* The conversation on screen and the chats that still have something waiting,
-   both as the page last reported them, plus the withdrawals that are waiting out
-   ARRIVAL_SETTLE_MS before they can be carried out. */
-let openChat = '';
-let unreadChatNames = new Set();
-const withdrawing = new Map();          // chat -> the timer that will try again
 
-/* And the same three questions again, answered by WhatsApp's own store instead
-   of by a reading of its chat list. While `storeLive` is true this is the ONLY
-   notification path -- the watcher's nudge and the shim over WhatsApp's own
-   notifications are both refused below -- because the two of them disagreed
-   about what a chat is called, what a mention is and when a message was read,
-   and every one of those disagreements was a bug somebody had to report.
+/* ------------------------------------------------------------- the pages */
 
-   The identities here are WhatsApp's: a chat id rather than a display name (two
-   chats can share a name, and this account has three such pairs) and a message
-   id rather than the text of a message. */
-let storeLive = false;
-let activeChatId = '';
-const chatTitles = new Map();           // chat id -> what to print for it
+/*
+ * One WhatsApp per account, and everything this file knows about each of them.
+ *
+ * The first account's page is the window's own webContents, exactly as it was
+ * before there could be a second: nothing about a client with one account has
+ * moved. Every other account is a WebContentsView laid over it, the full size
+ * of the window, in a session of its own (see src/accounts.js). Only the page
+ * of the account on screen is visible; the rest keep running underneath --
+ * WhatsApp connected, the store listening, banners raised -- which is what
+ * lets a message to the account that is not on screen still announce itself,
+ * and a click on that banner bring its account forward.
+ *
+ * What used to be one set of globals for the one page is now one of these per
+ * page. Read the comments on each field as they were written for the globals.
+ */
+const accounts = new Accounts(path.join(app.getPath('userData'), 'accounts.json'));
+const pages = new Map();                // account id -> its page
+/* The page on screen, whose account is the active one. */
+let shown = null;
+/* The page that last said it was playing something, which is where the media
+   keys go. */
+let mediaPage = null;
+
+const makePage = (account, contents, view) => ({
+  id: account,
+  contents,
+  /* The WebContentsView of an account other than the first, or null for the
+     window's own page. */
+  view,
+  /* What loads into it: the window for the first account, the view's own
+     webContents for the rest -- connection.js and the fallbacks below only
+     ever ask it for loadURL and loadFile. */
+  host: view ? {
+    webContents: contents,
+    isDestroyed: () => contents.isDestroyed(),
+    loadURL: (url, options) => contents.loadURL(url, options),
+    loadFile: (file, options) => contents.loadFile(file, options),
+  } : win,
+  /* The page's way back from a failed or half-finished load: see connection.js. */
+  connection: null,
+  /* Every user stylesheet this process has put into the page, newest last. One
+     key was not enough: two overlapping applyStyle calls both read it, both
+     removed the same sheet, and both inserted -- so the older one stayed in the
+     page for ever, and being older it still beat the new one at equal
+     specificity. That is what a settings stepper pressed twice quickly does, and
+     the symptom was a text size that would go up and never come back down. */
+  cssKeys: [],
+  /* The options the sheet in the page was built from, or null before there is one. */
+  drawnWith: null,
+  /* One at a time, per page: see applyStyle. */
+  styling: Promise.resolve(),
+  loadedAt: 0,
+  /* The document title as WhatsApp last wrote it, for the window when this
+     page is the one on screen. */
+  title: '',
+  unreadChats: 0,
+  /* How many messages are waiting, as the page counted them off the unread pills.
+     null until it has, which is what makes the document title's chat count a
+     stand-in rather than a permanent answer. */
+  unreadMessages: null,
+  /* Chats with something waiting, which is what the rail shows on an account's
+     picture -- the same count WhatsApp puts on its own Chats button. */
+  waitingChats: 0,
+  lastArrivalAt: 0,
+  pageBanners: new Map(),               // page notification id -> the banner raised for it
+  /* The conversation on screen and the chats that still have something waiting,
+     both as the page last reported them, plus the withdrawals that are waiting out
+     ARRIVAL_SETTLE_MS before they can be carried out. */
+  openChat: '',
+  unreadChatNames: new Set(),
+  withdrawing: new Map(),               // chat -> the timer that will try again
+  /* And the same three questions again, answered by WhatsApp's own store instead
+     of by a reading of its chat list. While `storeLive` is true this is the ONLY
+     notification path -- the watcher's nudge and the shim over WhatsApp's own
+     notifications are both refused below -- because the two of them disagreed
+     about what a chat is called, what a mention is and when a message was read,
+     and every one of those disagreements was a bug somebody had to report.
+
+     The identities here are WhatsApp's: a chat id rather than a display name (two
+     chats can share a name, and this account has three such pairs) and a message
+     id rather than the text of a message. */
+  storeLive: false,
+  activeChatId: '',
+  chatTitles: new Map(),                // chat id -> what to print for it
+  /* Every call this page is ringing for -- see withdrawRinging. */
+  ringing: new Set(),
+  /* What the page is wearing for the shield -- see applyShield. */
+  shieldClasses: null,
+  shieldDrawn: false,
+  /* A chat, an invite or a catalogue asked for before the page could take it,
+     and the message a chat link came with -- see openLinkedChat. */
+  pendingChat: null,
+  pendingText: '',
+  pendingInvite: '',
+  pendingShop: null,
+});
+
+const pageFor = contents => {
+  if (!contents) return null;
+  for (const page of pages.values()) if (page.contents === contents) return page;
+  return null;
+};
+const mainPage = () => pages.get(MAIN) || null;
+const alive = page => !!page && !page.contents.isDestroyed();
+
+/* A page's own name for a banner, and back: see tagged in src/accounts.js. */
+const tagged = (page, value) => accountTag(page.id, value);
+const chatOfKey = (page, key) => accountUntag(page.id, key);
+/* The chat's name, and which account it reached when there is more than one to
+   have reached. */
+const bannerTitle = (page, title) => {
+  const label = accounts.count > 1 ? accounts.labelOf(page.id) : '';
+  return bidi.paragraph(title) + (label ? ' · ' + bidi.isolate(label) : '');
+};
 
 /* --------------------------------------------------------------- window */
 
@@ -689,11 +770,11 @@ const pushFocus = () => {
   if (!win || win.isDestroyed()) return;
   const onScreen = remapping || (win.isVisible() && !win.isMinimized());
   const active = onScreen && win.isFocused();
-  win.webContents.send('wa:focus', active);
-  /* Whether the compositor is drawing this window at all, which is a different
-     question from whether it has the focus and the one the page cannot answer
-     for itself. See the visibility section of src/page/inject.js. */
-  win.webContents.send('wa:on-screen', onScreen);
+  /* The focus, and whether the compositor is drawing this window at all, which
+     is a different question from whether it has the focus and the one the page
+     cannot answer for itself. See the visibility section of src/page/inject.js.
+     Only the page of the account on screen is either: the others are behind it. */
+  tellPages(active, onScreen);
   /* The tray is deliberately not told anything here. What it needs is tracked
      from the window's own events instead -- see traceWindowState -- because
      asking the window is what got this wrong. */
@@ -1271,7 +1352,8 @@ const setTheme = theme => {
   nativeTheme.themeSource = themeMode(theme);
   applyStyle();
   if (win && !win.isDestroyed()) {
-    win.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#0b141a' : '#ffffff');
+    win.setBackgroundColor(pageBackground());
+    for (const page of pages.values()) if (page.view) page.view.setBackgroundColor(pageBackground());
   }
   if (settingsWin && !settingsWin.isDestroyed()) {
     settingsWin.webContents.send('settings:changed', { theme });
@@ -1300,7 +1382,7 @@ const changeSetting = (key, value) => {
   config.set(key, value);
   config.save();
   if (key === 'view.zoom' && win && !win.isDestroyed()) {
-    win.webContents.setZoomFactor(Number(value) || 1.0);
+    for (const page of pages.values()) if (alive(page)) page.contents.setZoomFactor(Number(value) || 1.0);
     /* Written just now, so nothing the keys chose earlier is written over it. */
     zoomChosen = null;
   }
@@ -1326,7 +1408,7 @@ const changeSetting = (key, value) => {
     applyShield();
   }
   if (key.startsWith('shortcuts.')) wireGlobalKeys();
-  if (key.startsWith('behaviour.spellcheck')) applySpellcheck(session.defaultSession);
+  if (key.startsWith('behaviour.spellcheck')) for (const ses of allSessions()) applySpellcheck(ses);
   /* The media card is registered on a bus name, and a name is taken or it is
      not -- there is no half of it to change in place, so this is the one switch
      here that asks for a restart. */
@@ -1651,8 +1733,9 @@ const fontFaceCss = () => forcingFont()
 
 /* What the page is drawn with. Lifted out of applyStyle because a call moved
    into a window of its own is a second page of WhatsApp's, and it is this
-   client's font it should be drawn in too. */
-const styleSheet = () => {
+   client's font it should be drawn in too. `into` keeps what that page was
+   last drawn with: an account's page, or a popup's own record. */
+const styleSheet = into => {
   const wanted = {
     fontSize: config.get('view.font-size'),
     chatCards: !!config.get('view.chat-cards'),
@@ -1660,8 +1743,8 @@ const styleSheet = () => {
   /* What the last sheet said, so this one can contradict it. A sheet inserted at
      user origin cannot be removed again -- see style.js -- so a switch turned
      off is a rule that has to be written, not one that can be left out. */
-  const sheet = style.build(wanted, drawnWith);
-  drawnWith = wanted;
+  const sheet = style.build(wanted, into.drawnWith);
+  into.drawnWith = wanted;
   return [
     sheet,
     /*
@@ -1798,8 +1881,8 @@ const openCustomCss = async () => {
  * rules and the motion are in every build, so there is nothing to take off and
  * a mark would only be an ancestor to match against.
  */
-const markPage = async (onlyIfBare = false) => {
-  if (!win || win.isDestroyed()) return;
+const markPage = async (page, onlyIfBare = false) => {
+  if (!alive(page)) return;
   const theme = config.get('view.theme') || 'system';
   const marks = {
     ...themes.markFor(theme, desktopAccent()),
@@ -1811,7 +1894,7 @@ const markPage = async (onlyIfBare = false) => {
     [style.CARDS_MARK]: marks.cards,
   };
   try {
-    await win.webContents.executeJavaScript(`(() => {
+    await page.contents.executeJavaScript(`(() => {
       const want = ${JSON.stringify(attributes)};
       const root = document.documentElement;
       /* Marked already: this is the call that runs BEFORE the sheet, and the
@@ -1825,10 +1908,10 @@ const markPage = async (onlyIfBare = false) => {
   } catch (e) { /* the page navigated; the next load marks it again */ }
 };
 
-const drawStyle = async () => {
-  if (!win || win.isDestroyed()) return;
+const drawStyle = async page => {
+  if (!alive(page)) return;
   const family = uiFont();
-  const css = styleSheet();
+  const css = styleSheet(page);
 
   /* Every sheet, not just the last one: a key that fails to come out is worth
      saying so about, because what it leaves behind is a rule the user cannot
@@ -1848,41 +1931,117 @@ const drawStyle = async () => {
    * start. So this one runs only while the page carries no mark at all, which
    * is true after a load and never true mid-session.
    */
-  await markPage(true);
+  await markPage(page, true);
 
-  const stale = cssKeys;
-  cssKeys = [];
+  const stale = page.cssKeys;
+  page.cssKeys = [];
   for (const key of stale) {
     try {
-      await win.webContents.removeInsertedCSS(key);
+      await page.contents.removeInsertedCSS(key);
     } catch (e) { /* the page navigated; the old sheet went with it */ }
   }
 
   /* User !important beats the page's property declarations. Font-face aliases
      have a separate author sheet because downloaded author faces win over
      user-origin faces, irrespective of !important on ordinary properties. */
-  if (css) cssKeys.push(await win.webContents.insertCSS(css, { cssOrigin: 'user' }));
-  win.webContents.send('wa:font-faces', fontFaceCss());
+  if (css) page.cssKeys.push(await page.contents.insertCSS(css, { cssOrigin: 'user' }));
+  page.contents.send('wa:font-faces', fontFaceCss());
 
   /* And then what the switchable rules hang off, AFTER the sheet rather than
      before it -- the same order, and for the same reason, as applyShield on
      load: put the marks on first and there is a frame where they name a palette
      whose rules are not in the page yet. */
-  await markPage();
-  /* Kept reachable so the scroll probe can measure the page without it. */
-  require('./main-css.js').track(win, () => cssKeys[cssKeys.length - 1] || null,
-                                 key => { cssKeys = key ? [key] : []; });
-  console.log('drawing in %s at %dpx%s', family, config.get('view.font-size'),
+  await markPage(page);
+  /* Kept reachable so the scroll probe can measure the page without it. The
+     probe measures the window's own page, the first account's. */
+  if (page.id === MAIN) {
+    require('./main-css.js').track(win, () => page.cssKeys[page.cssKeys.length - 1] || null,
+                                   key => { page.cssKeys = key ? [key] : []; });
+  }
+  console.log('drawing %sin %s at %dpx%s', page.id === MAIN ? '' : 'another account ', family,
+              config.get('view.font-size'),
               pageFontStack ? '' : ' (waiting for the page to say what it asks for)');
 };
 
-/* One at a time. Inserting a stylesheet and taking the old one out is two round
-   trips to the renderer, and a second call arriving in between is what left two
-   sheets in the page. */
-let styling = Promise.resolve();
-const applyStyle = () => {
-  styling = styling.catch(() => {}).then(drawStyle);
-  return styling;
+/* One at a time, per page. Inserting a stylesheet and taking the old one out is
+   two round trips to the renderer, and a second call arriving in between is
+   what left two sheets in the page. With no page named, every page is redrawn:
+   a setting is the same setting for every account. */
+const applyStyle = page => {
+  if (!page) return Promise.all([...pages.values()].map(applyStyle));
+  page.styling = page.styling.catch(() => {}).then(() => drawStyle(page));
+  return page.styling;
+};
+
+/* What every account's page is made with: the window's own, and each view laid
+   over it for another account. One function, so an account added later is the
+   same page in every respect but its session. */
+const pagePreferences = () => {
+  const family = uiFont();
+  return {
+    preload: path.join(__dirname, 'preload.js'),
+    /* Off so the preload can hand the page script the same world WhatsApp's
+       own code runs in, at document-start. Node stays out of the page:
+       nodeIntegration is off and the preload puts nothing on window. */
+    contextIsolation: false,
+    nodeIntegration: false,
+    sandbox: false,
+    spellcheck: !!config.get('behaviour.spellcheck'),
+    /* The tone this client plays for its own banners goes through the page,
+       and Chromium blocks audio from a page the user has not interacted with
+       yet -- which a window sitting in the tray never has. */
+    autoplayPolicy: 'no-user-gesture-required',
+    /* Chromium picks its default families from fontconfig, which answers with
+       the system default rather than the font chosen for the desktop. The user
+       stylesheet is what actually draws the page, but these decide what
+       anything the sheet does not reach falls back to. */
+    defaultFontFamily: { standard: family, sansSerif: family, serif: family },
+    defaultFontSize: config.get('view.font-size'),
+    /* Keep normal visibility handling while the local connection page paints.
+       Disabling throttling before its failed-navigation round trip can leave
+       its surface blank under Xvfb. The loaded web client opts out below so
+       WhatsApp and the chat watcher keep running in the tray -- and an account
+       that is not on screen keeps running behind the one that is. */
+    backgroundThrottling: true,
+  };
+};
+
+const pageBackground = () => (nativeTheme.shouldUseDarkColors ? '#0b141a' : '#ffffff');
+
+/* A page's way back from a failed or half-finished load. Each account has its
+   own: the network is one network, but a WhatsApp that came up half-loaded
+   came up half-loaded in one page and not in the others. */
+const attachConnection = page => {
+  const ses = page.contents.session;
+  page.connection = connectionPage.attach(page.host, {
+    url: WHATSAPP_URL,
+    file: path.join(__dirname, 'connection.html'),
+    ipcMain,
+    /* Whether the network reaches WhatsApp -- or the one file of it a broken
+       start lost -- which any answer from it says. A 4xx is still WhatsApp
+       answering: a HEAD without a browser's headers gets a 400. Only a server
+       in trouble is worth waiting out. */
+    probe: async (signal, target = WHATSAPP_URL) => {
+      const response = await ses.fetch(target, {
+        method: 'HEAD', cache: 'no-store',
+        signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
+      });
+      return response.status < 500;
+    },
+  });
+  /* What the boot watch in connection.js reads: requests of this page's own
+     that never got an answer, and the ones that later did. Electron keeps one
+     listener per event per session, and each account has a session of its own,
+     so these are the only ones on it. */
+  const pageId = page.contents.id;
+  const ownHosts = { urls: ['https://web.whatsapp.com/*', 'https://static.whatsapp.net/*'] };
+  ses.webRequest.onErrorOccurred(ownHosts, details => {
+    if (details.webContentsId === pageId && page.connection) page.connection.resourceFailed(details);
+  });
+  ses.webRequest.onCompleted(ownHosts, details => {
+    if (details.webContentsId === pageId && details.statusCode < 400 && page.connection)
+      page.connection.resourceLoaded(details);
+  });
 };
 
 const createWindow = () => {
@@ -1891,7 +2050,6 @@ const createWindow = () => {
   const restored = restoredPlacement('window', width, height, fitMainWindow);
   openMaximized = config.get('window.maximized') === true;
   normalBounds = restored || clampToScreen(width, height);
-  const family = uiFont();
   const made = madeBounds(openMaximized, normalBounds, restored);
 
   win = new BrowserWindow({
@@ -1902,91 +2060,22 @@ const createWindow = () => {
     icon: appIcon,
     show: false,
     autoHideMenuBar: true,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#0b141a' : '#ffffff',
-    webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
-      /* Off so the preload can hand the page script the same world WhatsApp's
-         own code runs in, at document-start. Node stays out of the page:
-         nodeIntegration is off and the preload puts nothing on window. */
-      contextIsolation: false,
-      nodeIntegration: false,
-      sandbox: false,
-      spellcheck: !!config.get('behaviour.spellcheck'),
-      /* The tone this client plays for its own banners goes through the page,
-         and Chromium blocks audio from a page the user has not interacted with
-         yet -- which a window sitting in the tray never has. */
-      autoplayPolicy: 'no-user-gesture-required',
-      /* Chromium picks its default families from fontconfig, which answers with
-         the system default rather than the font chosen for the desktop. The user
-         stylesheet is what actually draws the page, but these decide what
-         anything the sheet does not reach falls back to. */
-      defaultFontFamily: { standard: family, sansSerif: family, serif: family },
-      defaultFontSize: config.get('view.font-size'),
-      /* Keep normal visibility handling while the local connection page paints.
-         Disabling throttling before its failed-navigation round trip can leave
-         its surface blank under Xvfb. The loaded web client opts out below so
-         WhatsApp and the chat watcher keep running in the tray. */
-      backgroundThrottling: true,
-    },
+    backgroundColor: pageBackground(),
+    webPreferences: pagePreferences(),
   });
 
   Menu.setApplicationMenu(null);
-  connection = connectionPage.attach(win, {
-    url: WHATSAPP_URL,
-    file: path.join(__dirname, 'connection.html'),
-    ipcMain,
-    /* Whether the network reaches WhatsApp -- or the one file of it a broken
-       start lost -- which any answer from it says. A 4xx is still WhatsApp
-       answering: a HEAD without a browser's headers gets a 400. Only a server
-       in trouble is worth waiting out. */
-    probe: async (signal, target = WHATSAPP_URL) => {
-      const response = await session.defaultSession.fetch(target, {
-        method: 'HEAD', cache: 'no-store',
-        signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
-      });
-      return response.status < 500;
-    },
-  });
-  /* What the boot watch in connection.js reads: requests of this window's own
-     that never got an answer, and the ones that later did. Electron keeps one
-     listener per event per session, and these are the only ones. */
-  const pageId = win.webContents.id;
-  const ownHosts = { urls: ['https://web.whatsapp.com/*', 'https://static.whatsapp.net/*'] };
-  session.defaultSession.webRequest.onErrorOccurred(ownHosts, details => {
-    if (details.webContentsId === pageId) connection.resourceFailed(details);
-  });
-  session.defaultSession.webRequest.onCompleted(ownHosts, details => {
-    if (details.webContentsId === pageId && details.statusCode < 400) connection.resourceLoaded(details);
-  });
+  /* The first account's page is the window's own. */
+  const page = makePage(MAIN, win.webContents, null);
+  pages.set(MAIN, page);
+  shown = page;
+  attachConnection(page);
   /* Waking from suspend and opening the window are both moments the owner is
-     about to look: whatever is waiting for the network is tried now. */
-  powerMonitor.on('resume', () => connection.retryNow());
-  win.on('show', () => connection.retryNow());
-
-  win.webContents.on('before-input-event', (event, input) => {
-    if (input.type === 'keyDown') lock.recordActivity();
-    /* Every key here is read through shortcutKey, so it is the same key on the
-       Arabic layout -- where these type و, ح and م -- as on a Latin one. */
-    if (input.type === 'keyDown' && (input.control || input.meta) && shortcutKey(input) === ',') {
-      event.preventDefault();
-      openSettings();
-      return;
-    }
-    if (input.type === 'keyDown' && input.control && input.alt && !input.shift &&
-        shortcutKey(input) === 'p') {
-      event.preventDefault();
-      toggleShield();
-      return;
-    }
-    /* Lock now, rather than waiting out the idle timer -- which is the half of
-       a passcode that gets used, because the moment you want it is the moment
-       you are standing up. Does nothing without one set. */
-    if (input.type === 'keyDown' && input.control && input.alt && !input.shift &&
-        shortcutKey(input) === 'l') {
-      event.preventDefault();
-      if (!lockApp('Ctrl+Alt+L')) console.log('lock: no passcode set, so nothing to lock');
-    }
-  });
+     about to look: whatever is waiting for the network is tried now, in every
+     account. */
+  const retryAll = () => { for (const one of pages.values()) if (one.connection) one.connection.retryNow(); };
+  powerMonitor.on('resume', retryAll);
+  win.on('show', retryAll);
 
   /* ------------------------------------------------------ closing and hiding */
 
@@ -2017,6 +2106,14 @@ const createWindow = () => {
 
   for (const event of ['show', 'hide', 'focus', 'blur', 'restore']) win.on(event, pushFocus);
 
+  /* The other accounts' pages are views, and a view does not follow the window
+     it is in: it is told its size, every time the window's changes. */
+  for (const event of ['resize', 'maximize', 'unmaximize', 'enter-full-screen',
+                       'leave-full-screen', 'restore', 'show']) win.on(event, layoutViews);
+  /* And the keyboard goes back to the account on screen when the window comes
+     back, rather than to the window's own page underneath it. */
+  win.on('focus', () => { if (shown && shown.view && alive(shown)) shown.contents.focus(); });
+
   traceWindowState();
 
   win.once('ready-to-show', () => {
@@ -2024,35 +2121,72 @@ const createWindow = () => {
     pushFocus();
   });
 
-  /* ------------------------------------------------------------- the page */
+  wirePage(page);
+  page.connection.start();
+};
 
-  win.webContents.on('did-finish-load', async () => {
+/* ------------------------------------------------------------- the page */
+
+/* Everything a page of WhatsApp's needs from this process, whichever account it
+   is signed in to. */
+const wirePage = page => {
+  const contents = page.contents;
+
+  contents.on('before-input-event', (event, input) => {
+    if (input.type === 'keyDown') lock.recordActivity();
+    /* Every key here is read through shortcutKey, so it is the same key on the
+       Arabic layout -- where these type و, ح and م -- as on a Latin one. */
+    if (input.type === 'keyDown' && (input.control || input.meta) && shortcutKey(input) === ',') {
+      event.preventDefault();
+      openSettings();
+      return;
+    }
+    if (input.type === 'keyDown' && input.control && input.alt && !input.shift &&
+        shortcutKey(input) === 'p') {
+      event.preventDefault();
+      toggleShield();
+      return;
+    }
+    /* Lock now, rather than waiting out the idle timer -- which is the half of
+       a passcode that gets used, because the moment you want it is the moment
+       you are standing up. Does nothing without one set. */
+    if (input.type === 'keyDown' && input.control && input.alt && !input.shift &&
+        shortcutKey(input) === 'l') {
+      event.preventDefault();
+      if (!lockApp('Ctrl+Alt+L')) console.log('lock: no passcode set, so nothing to lock');
+    }
+  });
+
+  contents.on('did-finish-load', async () => {
     /* Not the local page, and not Chromium's error page either: that one finishes
        loading too, under WhatsApp's address. Pending chats and invites wait for
        WhatsApp, and so do the styles, the zoom and background throttling. */
-    if (!connection.isWhatsApp()) return;
-    win.webContents.setBackgroundThrottling(false);
-    loadedAt = Date.now();
-    if (pendingChat) {
-      win.webContents.send('wa:open-link', { phone: pendingChat.phone, wantsText: !!pendingChat.text });
-      pendingChat = null;
+    if (!page.connection || !page.connection.isWhatsApp()) return;
+    contents.setBackgroundThrottling(false);
+    page.loadedAt = Date.now();
+    if (page.pendingChat) {
+      contents.send('wa:open-link', { phone: page.pendingChat.phone, wantsText: !!page.pendingChat.text });
+      page.pendingChat = null;
     }
-    if (pendingInvite) {
-      win.webContents.send('wa:open-invite', { code: pendingInvite });
-      pendingInvite = '';
+    if (page.pendingInvite) {
+      contents.send('wa:open-invite', { code: page.pendingInvite });
+      page.pendingInvite = '';
     }
-    if (pendingShop) {
-      win.webContents.send('wa:open-shop', pendingShop);
-      pendingShop = null;
+    if (page.pendingShop) {
+      contents.send('wa:open-shop', page.pendingShop);
+      page.pendingShop = null;
     }
-    await applyStyle();
+    /* The rail first: it is the one thing on this page the owner may be about
+       to reach for, and it costs nothing to draw. */
+    sendAccounts(page);
+    await applyStyle(page);
     /* After the sheet, because the classes are what the sheet's rules hang off:
        put on first and they would sit on a page with nothing to apply. A reload
        is the other reason this is here -- the body is new, and whatever the
        shield was holding has to go back on it, which is what `force` says. */
-    applyShield(true);
-    win.webContents.setZoomFactor(Number(config.get('view.zoom')) || 1);
-    win.webContents.send('wa:config', {
+    applyShield(true, page);
+    contents.setZoomFactor(Number(config.get('view.zoom')) || 1);
+    contents.send('wa:config', {
       notifications: !!config.get('notifications.enabled'),
       downloadStickers: config.get('media.download-stickers') !== false,
       hideControlsWhenPaused: config.get('media.hide-controls-when-paused') !== false,
@@ -2067,19 +2201,19 @@ const createWindow = () => {
        later costs nothing. */
     if (config.get('notifications.sound')) {
       const tone = sound.tone();
-      if (tone) win.webContents.send('wa:tone', tone);
+      if (tone) contents.send('wa:tone', tone);
     }
     pushFocus();
   });
 
-  win.webContents.on('render-process-gone', (event, details) => {
+  contents.on('render-process-gone', (event, details) => {
     console.warn('the page went away (%s); reloading', details.reason);
-    if (details.reason !== 'clean-exit') win.reload();
+    if (details.reason !== 'clean-exit' && alive(page)) contents.reload();
   });
 
-  win.webContents.on('page-title-updated', (event, title) => {
+  contents.on('page-title-updated', (event, title) => {
     event.preventDefault();
-    onTitle(title);
+    onTitle(page, title);
   });
 
   /* Links open in the desktop's browser. Anything that is not WhatsApp itself is
@@ -2089,8 +2223,9 @@ const createWindow = () => {
    * The client's own pages are the exception, and refusing them was a bug with a
    * dialog attached: "Move to new window" in a call is a window.open, and a page
    * handed null back from one reads that as the browser blocking pop-ups and
-   * says exactly that. So WhatsApp gets the window it asked for. */
-  win.webContents.setWindowOpenHandler(({ url, features }) => {
+   * says exactly that. So WhatsApp gets the window it asked for -- in the same
+   * session as the page that asked, which is what a window it opens shares. */
+  contents.setWindowOpenHandler(({ url, features }) => {
     if (!isOwnPage(url)) {
       openExternally(url);
       return { action: 'deny' };
@@ -2103,11 +2238,11 @@ const createWindow = () => {
     return { action: 'allow', overrideBrowserWindowOptions: popupOptions(features) };
   });
 
-  win.webContents.on('did-create-window', adoptPopup);
+  contents.on('did-create-window', adoptPopup);
 
-  win.webContents.on('context-menu', (event, params) => showContextMenu(win.webContents, params));
+  contents.on('context-menu', (event, params) => showContextMenu(contents, params));
 
-  win.webContents.on('will-navigate', (event, url) => {
+  contents.on('will-navigate', (event, url) => {
     /* A link this file knows how to act on is acted on, even when isWhatsApp
        would have waved it through: chat.whatsapp.com ends in whatsapp.com and is
        still the invite page rather than the client, and letting the window
@@ -2133,8 +2268,7 @@ const createWindow = () => {
     openExternally(url);
   });
 
-  win.webContents.on('before-input-event', onKey);
-  connection.start();
+  contents.on('before-input-event', (event, input) => onKey(page, event, input));
 };
 
 const isWhatsApp = url => {
@@ -2177,13 +2311,14 @@ const openExternally = url => {
 };
 
 /* A chat asked for before there was a page to ask, and the message that came
-   with it. The message is held here rather than sent to the page and asked for
-   back: it is this process's to type, and a channel the page can put words into
-   is a channel that can be made to type them. */
-let pendingChat = null;
-let pendingText = '';
-let pendingInvite = '';
-let pendingShop = null;
+   with it, are held on the page they are for (see makePage). The message is held
+   there rather than sent to the page and asked for back: it is this process's to
+   type, and a channel the page can put words into is a channel that can be made
+   to type them.
+ *
+ * A link goes to the account on screen. One clicked in a page was clicked in the
+ * page on screen; one followed from the desktop is the owner asking for this
+ * client, and the account they are looking at is the one they mean. */
 
 const shopURL = shop => {
   const product = links.productOf(shop?.product);
@@ -2203,7 +2338,8 @@ const shopURL = shop => {
  * client, not for a chat to change behind a tray icon.
  */
 const openLinkedChat = (chat, why) => {
-  if (!chat || !win || win.isDestroyed()) return;
+  const page = shown;
+  if (!chat || !win || win.isDestroyed() || !alive(page)) return;
   console.log('opening a chat with +%s%s (%s)', chat.phone,
               chat.text ? ' with a message ready to send' : '', why);
   showWindow('a link to a chat');
@@ -2211,9 +2347,9 @@ const openLinkedChat = (chat, why) => {
      a send into a window still loading is a send into nothing. It is held and
      handed over by did-finish-load; the page waits from there for WhatsApp's own
      modules, which take a few seconds more. */
-  pendingText = chat.text || '';
-  if (loadedAt) win.webContents.send('wa:open-link', { phone: chat.phone, wantsText: !!pendingText });
-  else pendingChat = chat;
+  page.pendingText = chat.text || '';
+  if (page.loadedAt) page.contents.send('wa:open-link', { phone: chat.phone, wantsText: !!page.pendingText });
+  else page.pendingChat = chat;
 };
 
 /*
@@ -2231,14 +2367,15 @@ const openLinkedChat = (chat, why) => {
  * behind a tray icon.
  */
 const openGroupInvite = (code, why) => {
-  if (!code || !win || win.isDestroyed()) return;
+  const page = shown;
+  if (!code || !win || win.isDestroyed() || !alive(page)) return;
   console.log('opening a group invite (%s)', why);
   showWindow('a group invite');
   /* An invite that started this client arrives before there is a page to tell;
      did-finish-load hands it over, and the page waits from there for WhatsApp's
      own modules. */
-  if (loadedAt) win.webContents.send('wa:open-invite', { code });
-  else pendingInvite = code;
+  if (page.loadedAt) page.contents.send('wa:open-invite', { code });
+  else page.pendingInvite = code;
 };
 
 /*
@@ -2253,17 +2390,18 @@ const openGroupInvite = (code, why) => {
  * looked up, exactly as WhatsApp Web shows it.
  */
 const openShop = (shop, why) => {
-  if (!shop || !win || win.isDestroyed()) return;
+  const page = shown;
+  if (!shop || !win || win.isDestroyed() || !alive(page)) return;
   const what = shop.product ? { product: shop.product, owner: shop.owner } : { catalog: shop.catalog };
   if (what.product) console.log('opening a product in +%s\'s catalogue (%s)', what.owner, why);
   else console.log('opening +%s\'s catalogue (%s)', what.catalog, why);
   showWindow('a link to a catalogue');
   /* This also runs while intercepting and cancelling a navigation. Dispatch
      to the existing document once it has loaded WhatsApp. */
-  if (loadedAt && connection.isWhatsApp()) {
-    pendingShop = null;
-    win.webContents.send('wa:open-shop', what);
-  } else pendingShop = what;
+  if (page.loadedAt && page.connection.isWhatsApp()) {
+    page.pendingShop = null;
+    page.contents.send('wa:open-shop', what);
+  } else page.pendingShop = what;
 };
 
 /* Which of the four a link turned out to be. Everything that follows a link --
@@ -2417,10 +2555,13 @@ const adoptPopup = popup => {
 
   contents.on('context-menu', (event, params) => showContextMenu(contents, params));
 
+  /* A sheet of its own to keep track of: what the account's page was last drawn
+     with says nothing about this window. */
+  const drawn = { drawnWith: null };
   contents.on('did-finish-load', async () => {
     debug.trace('popup: loaded %s', contents.getURL());
     contents.setZoomFactor(Number(config.get('view.zoom')) || 1);
-    const css = styleSheet();
+    const css = styleSheet(drawn);
     if (css) await contents.insertCSS(css, { cssOrigin: 'user' }).catch(() => {});
     contents.send('wa:font-faces', fontFaceCss());
   });
@@ -2446,25 +2587,28 @@ const adoptPopup = popup => {
 /* ------------------------------------------------------------------- keys */
 
 /* Read through shortcutKey, never input.key: with the Arabic layout up, `key`
-   says ض for Ctrl+Q, and every key below used to go to the page instead. */
-const onKey = (event, input) => {
-  if (input.type !== 'keyDown' || !win) return;
+   says ض for Ctrl+Q, and every key below used to go to the page instead.
+ *
+ * `page` is the account's page the key was pressed in. Reload and the devtools
+ * are that page's; the zoom is every account's, because it is one setting. */
+const onKey = (page, event, input) => {
+  if (input.type !== 'keyDown' || !win || !alive(page)) return;
   const ctrl = input.control || input.meta;
   const key = shortcutKey(input);
 
   if (ctrl && key === 'q') { event.preventDefault(); quit(); return; }
   if (ctrl && key === 'w') { event.preventDefault(); win.close(); return; }
-  if (ctrl && key === 'r') { event.preventDefault(); win.reload(); return; }
+  if (ctrl && key === 'r') { event.preventDefault(); page.contents.reload(); return; }
   if (ctrl && input.shift && key === 'i') {
     event.preventDefault();
-    win.webContents.toggleDevTools();
+    page.contents.toggleDevTools();
     return;
   }
 
-  const zoom = win.webContents.getZoomFactor();
+  const zoom = page.contents.getZoomFactor();
   const choose = next => {
     event.preventDefault();
-    win.webContents.setZoomFactor(next);
+    for (const one of pages.values()) if (alive(one)) one.contents.setZoomFactor(next);
     zoomChosen = Math.round(next * 100) / 100;
     keepSoon();
   };
@@ -2501,9 +2645,9 @@ const onPopupKey = (popup, event, input) => {
  * the tray. A notification that does not sound like itself is the one thing a
  * notification must not be. So the page's tone is silenced instead (see the
  * sound section of src/page/inject.js) and this one is played for both. */
-const playTone = () => {
+const playTone = page => {
   if (!config.get('notifications.sound')) return;
-  if (!win || win.isDestroyed()) return;
+  if (!alive(page)) return;
   /* The desktop has the last word.
    *
    * A notification daemon reads the urgency and the do-not-disturb setting and
@@ -2521,19 +2665,21 @@ const playTone = () => {
     console.log('the tone is not played: the desktop has its alert sounds off');
     return;
   }
-  win.webContents.send('wa:play-tone', null);
+  /* Through the page whose account it was: every page has the tone decoded,
+     and one that is not on screen plays it all the same. */
+  page.contents.send('wa:play-tone', null);
 };
 
 /* ------------------------------------------------------------ withdrawals */
 
-/* Every call this client is ringing for. A ringing banner is ongoing -- it
-   names something still happening, so nothing about reading a chat takes it
-   down -- and until now the only thing that did was the ringing stopping. A
-   call answered by opening the window instead of by clicking the banner
-   therefore left the banner in the notification centre for the rest of the
-   session. Arriving at the client is dealing with the call, whichever chat is
-   on screen, so it counts as an answer too. */
-const ringingBanners = new Set();
+/* Every call a page is ringing for is in that page's `ringing`. A ringing
+   banner is ongoing -- it names something still happening, so nothing about
+   reading a chat takes it down -- and until now the only thing that did was the
+   ringing stopping. A call answered by opening the window instead of by
+   clicking the banner therefore left the banner in the notification centre for
+   the rest of the session. Arriving at the client is dealing with the call,
+   whichever chat is on screen, so it counts as an answer too -- for the account
+   on screen, which is the one whose call can be answered from there. */
 
 /* A notification is an unread message made visible, so it comes down as soon as
    the message has been dealt with. Two things say that it has, and they are not
@@ -2545,7 +2691,15 @@ const ringingBanners = new Set();
  *   the chat has stopped being unread -- which is an inference, and one that
  *   arrives a beat late because WhatsApp draws the pill a beat after it moves
  *   the row. It also covers a message read on the phone.
+ *
+ * "On screen" includes the account: a chat open in an account behind the one
+ * being looked at is not being read.
  */
+
+/* Whether the owner is looking at this page: the window up and in front, and
+   this the account in it. */
+const lookingAt = page => !!win && !win.isDestroyed() && page === shown &&
+  win.isVisible() && !win.isMinimized() && win.isFocused();
 
 /* The banners for the conversation on screen, taken down at once.
 
@@ -2555,44 +2709,43 @@ const ringingBanners = new Set();
    the message sitting in the notification centre for good -- the guard refused
    the withdrawal, and the page reports the unread list only when it CHANGES, so
    nothing ever asked a second time. */
-const withdrawOpen = () => {
-  if (!banners || !openChat) return;
-  if (!win || win.isDestroyed()) return;
-  if (!win.isVisible() || win.isMinimized() || !win.isFocused()) return;
+const withdrawOpen = (page = shown) => {
+  if (!banners || !page || !page.openChat) return;
+  if (!lookingAt(page)) return;
 
-  const closed = banners.closeKey(openChat);
+  const closed = banners.closeKey(tagged(page, page.openChat));
   if (closed) console.log('withdrew %d notification(s) for %s: it is the chat on screen',
-                          closed, openChat);
+                          closed, page.openChat);
+};
+
+/* The ringing, taken down because the owner is here. Deliberately not keyed on
+   the chat: the call is being dealt with in the client whether or not its
+   conversation is the one on screen. */
+const withdrawRinging = (page = shown) => {
+  if (!banners || !page || !page.ringing.size) return;
+  for (const id of [...page.ringing]) {
+    page.ringing.delete(id);
+    if (banners.closeMessage(tagged(page, id))) console.log('withdrew the ringing: the client is open');
+  }
 };
 
 /* The banners for a chat that has stopped being unread. A request refused for
    being too young is not dropped -- nothing would ever ask again -- but deferred
    to the moment the guard is over and asked again then, because the chat may
    have gone unread once more in between. */
-/* The ringing, taken down because the owner is here. Deliberately not keyed on
-   the chat: the call is being dealt with in the client whether or not its
-   conversation is the one on screen. */
-const withdrawRinging = () => {
-  if (!banners || !ringingBanners.size) return;
-  for (const id of [...ringingBanners]) {
-    ringingBanners.delete(id);
-    if (banners.closeMessage(id)) console.log('withdrew the ringing: the client is open');
-  }
-};
+const withdrawRead = (page, key) => {
+  const waiting = page.withdrawing.get(key);
+  if (waiting) { clearTimeout(waiting); page.withdrawing.delete(key); }
+  if (!banners || page.unreadChatNames.has(key)) return;
 
-const withdrawRead = key => {
-  const waiting = withdrawing.get(key);
-  if (waiting) { clearTimeout(waiting); withdrawing.delete(key); }
-  if (!banners || unreadChatNames.has(key)) return;
-
-  const closed = banners.closeKey(key, ARRIVAL_SETTLE_MS);
+  const closed = banners.closeKey(tagged(page, key), ARRIVAL_SETTLE_MS);
   if (closed) console.log('withdrew %d notification(s) for %s: it has been read', closed, key);
 
-  const left = banners.guardRemaining(key, ARRIVAL_SETTLE_MS);
+  const left = banners.guardRemaining(tagged(page, key), ARRIVAL_SETTLE_MS);
   if (left > 0) {
     console.log('holding %s for another %dms before withdrawing: the banner is new',
                 key, Math.round(left));
-    withdrawing.set(key, setTimeout(() => withdrawRead(key), left + 50));
+    page.withdrawing.set(key, setTimeout(() => withdrawRead(page, key), left + 50));
   }
 };
 
@@ -2617,14 +2770,15 @@ const withdrawRead = key => {
  * oldest three have been read, and it does not matter at all which device read
  * them. That is partial read handling, and it needs nothing from the read side
  * but a number. Zero takes the chat's banners with it. */
-const storeRead = (chatId, unread) => {
+const storeRead = (page, chatId, unread) => {
   if (!banners || !chatId) return;
-  const held = banners.countFor(chatId);
+  const key = tagged(page, chatId);
+  const held = banners.countFor(key);
   if (!held) return;
-  const closed = banners.trim(chatId, unread);
+  const closed = banners.trim(key, unread);
   if (!closed) return;
   console.log('withdrew %d notification(s) for %s: %s', closed,
-              chatTitles.get(chatId) || chatId,
+              page.chatTitles.get(chatId) || chatId,
               unread ? unread + ' message(s) still unread' : 'it has been read');
 };
 
@@ -2632,23 +2786,26 @@ const storeRead = (chatId, unread) => {
    or not the window is drawn -- which is what the old reading of aria-selected
    could not do, and why leaving a chat took a beat to register and swallowed the
    next message to land in it. */
-const storeActive = chatId => {
-  activeChatId = chatId || '';
-  if (!banners || !activeChatId) return;
-  if (!win || win.isDestroyed()) return;
-  if (!win.isVisible() || win.isMinimized() || !win.isFocused()) return;
-  const closed = banners.trim(activeChatId, 0);
+const storeActive = (page, chatId) => {
+  page.activeChatId = chatId || '';
+  if (!banners || !page.activeChatId) return;
+  if (!lookingAt(page)) return;
+  const closed = banners.trim(tagged(page, page.activeChatId), 0);
   if (closed) console.log('withdrew %d notification(s) for %s: it is the chat on screen',
-                          closed, chatTitles.get(activeChatId) || activeChatId);
+                          closed, page.chatTitles.get(page.activeChatId) || page.activeChatId);
 };
 
 /* Everything still waiting, asked for outright rather than waited for. The
    events above are the whole story while the client is listening; this is for
    the spell where it was not -- a laptop out of suspend, a socket that dropped
-   and came back -- where the only thing that can be trusted is the answer now. */
-const storeUnread = map => {
+   and came back -- where the only thing that can be trusted is the answer now.
+   Only this page's banners: the other accounts answer for their own. */
+const storeUnread = (page, map) => {
   if (!banners || !map || typeof map !== 'object') return;
-  for (const key of banners.keys()) storeRead(key, Number(map[key]) || 0);
+  for (const key of banners.keys()) {
+    const chat = chatOfKey(page, key);
+    if (chat !== null) storeRead(page, chat, Number(map[chat]) || 0);
+  }
 };
 
 /* Whether the store's banners are this client's to raise.
@@ -2658,11 +2815,12 @@ const storeUnread = map => {
  * be two banners for one message. The store has no such rival -- the shim
  * swallows WhatsApp's notification while the store is live -- so this path is
  * the one that runs in every window state, which is what makes a message id and
- * a chat id available for a message that arrived into the tray. */
-const storeBannersAreOurs = () => {
-  if (!storeLive || !banners) return false;
+ * a chat id available for a message that arrived into the tray. And in every
+ * account, on screen or not. */
+const storeBannersAreOurs = page => {
+  if (!page.storeLive || !banners) return false;
   if (!config.get('notifications.enabled')) return false;
-  if (Date.now() - loadedAt < STARTUP_GRACE_MS) {
+  if (Date.now() - page.loadedAt < STARTUP_GRACE_MS) {
     console.log('notification skipped: the client is still syncing');
     return false;
   }
@@ -2671,11 +2829,12 @@ const storeBannersAreOurs = () => {
 
 /* Whether a banner is this client's to raise at all. While the window is away
    WhatsApp Web raises its own, which the page shim hands over here already
-   dressed; the watcher has to stay out of that, or one message arrives twice. */
-const bannersAreOurs = () => {
+   dressed; the watcher has to stay out of that, or one message arrives twice.
+   An account that is not on screen is away in the same sense. */
+const bannersAreOurs = page => {
   if (!config.get('notifications.enabled')) return false;
-  if (!win || win.isDestroyed() || !win.isVisible() || !win.isFocused()) return false;
-  if (Date.now() - loadedAt < STARTUP_GRACE_MS) {
+  if (!lookingAt(page)) return false;
+  if (Date.now() - page.loadedAt < STARTUP_GRACE_MS) {
     console.log('notification skipped: the client is still syncing');
     return false;
   }
@@ -2687,12 +2846,12 @@ const bannersAreOurs = () => {
    count reached the app first and every banner read "You have a new message".
    The quarter second lets WhatsApp finish moving the chat to the top of the list
    before the row is read. */
-const describeThenNotify = () => setTimeout(async () => {
-  if (!win || win.isDestroyed()) return;
+const describeThenNotify = page => setTimeout(async () => {
+  if (!alive(page)) return;
 
   let answer = '';
   try {
-    answer = await win.webContents.executeJavaScript(
+    answer = await page.contents.executeJavaScript(
       'window.__waDescribeUnread ? window.__waDescribeUnread() : ""', true);
   } catch (e) {
     console.warn('could not ask the page what arrived: %s', e.message);
@@ -2729,9 +2888,9 @@ const describeThenNotify = () => setTimeout(async () => {
   const raised = banners.show({
     /* This message and no other. Not the chat -- keyed on the chat, the second
        message of a burst would replace the first instead of stacking under it. */
-    identity: [chat, sender, message].join(SEP),
-    key: chat,
-    title: bidi.paragraph(chat),
+    identity: tagged(page, [chat, sender, message].join(SEP)),
+    key: tagged(page, chat),
+    title: bannerTitle(page, chat),
     body: bidi.line(sender, message),
     redacted: kindOf(message),
     icon: avatar,
@@ -2742,19 +2901,20 @@ const describeThenNotify = () => setTimeout(async () => {
        wherever they already were. The page has no handler to hand this one back
        to, so it is asked for the chat by name. */
     onClick: () => {
+      showAccount(page.id, 'a banner was clicked');
       showWindowForClick('a banner was clicked');
       /* The row this banner was made from travels back with the click, because a
          chat cannot always be found again by its name: two of them can share one,
          and this account has such a pair. The name and the message go too, for
          when WhatsApp has recycled the row in the meantime. */
-      if (win && !win.isDestroyed())
-        win.webContents.send('wa:open-chat-request', { token, name: chat, preview: message });
+      if (alive(page))
+        page.contents.send('wa:open-chat-request', { token, name: chat, preview: message });
     },
   });
   /* One event, one sound. A banner refused as a message already announced is not
      an event, and playing a tone for it would be the duplicate arriving in the
      one form the deduplication cannot take back. */
-  if (raised) playTone();
+  if (raised) playTone(page);
 }, 250);
 
 /* What the window is called: the page's title, with the client's own name where
@@ -2767,7 +2927,8 @@ const windowTitle = title =>
 /* WhatsApp Web puts "(3) WhatsApp" in the document title while chats are unread
    and drops the prefix once they are read. That is the only unread signal the
    page hands over without scraping its DOM, and it is what marks the tray. */
-const onTitle = title => {
+const onTitle = (page, title) => {
+  page.title = title || '';
   /* The parenthesised number counts unread CHATS, not messages: two
      conversations holding five messages between them read "(2) WhatsApp". It is
      read for one thing only -- has anything new arrived -- because that is all
@@ -2788,13 +2949,15 @@ const onTitle = title => {
      banner whose identity is the chat, the sender and the text; the store's
      carries a message id. Nothing deduplicates across those two, so the guess
      was announcing a second time every message the store had already named. */
-  if (!storeLive &&
-      chats > unreadChats &&
-      Date.now() - lastArrivalAt > TITLE_FALLBACK_MS &&
-      bannersAreOurs()) {
-    describeThenNotify();
+  if (!page.storeLive &&
+      chats > page.unreadChats &&
+      Date.now() - page.lastArrivalAt > TITLE_FALLBACK_MS &&
+      bannersAreOurs(page)) {
+    describeThenNotify(page);
   }
-  unreadChats = chats;
+  page.unreadChats = chats;
+
+  if (page === shown && win && !win.isDestroyed()) win.setTitle(windowTitle(title));
 
   /* The badge and the tray, and neither of them while the store is answering.
      The title counts unread CHATS and leaves muted ones out of even that --
@@ -2802,25 +2965,38 @@ const onTitle = title => {
      the store counts the messages themselves. Two places writing one number
      from answers that disagree is how an icon ends up marked unread with
      nothing behind it. */
-  if (storeLive) {
-    if (win && !win.isDestroyed()) win.setTitle(windowTitle(title));
-    return;
-  }
+  if (page.storeLive) return;
 
   /* The title dropping its prefix is the one unambiguous statement WhatsApp
      makes about unread: everything has been read. It is taken as such, and the
      page's count is reset with it rather than left to expire on its own. */
-  if (chats === 0) unreadMessages = 0;
+  if (chats === 0) page.unreadMessages = 0;
+  page.waitingChats = chats;
+  refreshUnread();
+};
 
-  const waiting = unreadMessages === null ? chats : unreadMessages;
-  if (tray) tray.setAttention(waiting > 0);
-  /* The number on the launcher icon, from the title only until the page has
-     counted the pills for us. The title's number is chats, not messages, so it
-     is the wrong number for a badge -- three conversations holding eleven
-     messages read "3" where the phone reads "11" -- but it is the right number
-     when nothing has been counted yet. */
-  setBadge(waiting);
-  if (win && !win.isDestroyed()) win.setTitle(windowTitle(title));
+/* What is waiting, over every account: the number on the launcher icon and the
+   mark on the tray, and each account's own count on its picture in the rail.
+ *
+ * Per page it is the messages the page counted -- off the store, or off the
+ * unread pills -- and the title's chat count only until either has. The title's
+ * number is chats, not messages, so it is the wrong number for a badge -- three
+ * conversations holding eleven messages read "3" where the phone reads "11" --
+ * but it is the right number when nothing has been counted yet. */
+let railCounts = '';
+const refreshUnread = () => {
+  let total = 0;
+  const counts = {};
+  for (const page of pages.values()) {
+    total += page.unreadMessages === null ? page.unreadChats : page.unreadMessages;
+    counts[page.id] = page.waitingChats;
+  }
+  if (tray) tray.setAttention(total > 0);
+  setBadge(total);
+  const said = JSON.stringify(counts);
+  if (said === railCounts) return;
+  railCounts = said;
+  for (const page of pages.values()) if (alive(page)) page.contents.send('wa:accounts-unread', counts);
 };
 
 /* Drawn by the launcher, over the application's icon. On Linux this goes out on
@@ -3046,8 +3222,10 @@ const globalKeys = () => {
       description: 'Mute or unmute the microphone in a call',
       accelerator: config.get('shortcuts.mute-call'),
       run: () => {
-        if (!win || win.isDestroyed()) return;
-        win.webContents.send('wa:toggle-call-mute');
+        if (!win || win.isDestroyed() || !alive(shown)) return;
+        /* The call is in the account on screen: a call is answered by bringing
+           its account forward, so that is where one in progress is. */
+        shown.contents.send('wa:toggle-call-mute');
       },
     },
   ].filter(one => one.accelerator);
@@ -3092,26 +3270,27 @@ const wireGlobalKeys = () => {
 
 /* -------------------------------------------------------------- the shield */
 
-/* What the page is currently wearing, and whether the sheet carries the rules
-   for it. Both so that the common case -- a focus change with auto-blur off,
-   which is every alt-tab of a default install -- costs nothing at all rather
-   than a round trip to the renderer saying the same thing again. */
-let shieldClasses = null;
-let shieldDrawn = false;
+/* What each page is currently wearing, and whether its sheet carries the rules
+   for it, are kept on the page (shieldClasses, shieldDrawn). Both so that the
+   common case -- a focus change with auto-blur off, which is every alt-tab of a
+   default install -- costs nothing at all rather than a round trip to the
+   renderer saying the same thing again. */
 
 /* Put the shield's classes on the page, or take them off, and redraw the sheet
    when the answer has actually changed. `force` is for a page that is new --
-   a reload has a fresh <body>, so what this last sent is no longer on it. */
-const applyShield = (force = false) => {
-  if (!win || win.isDestroyed()) return;
+   a reload has a fresh <body>, so what this last sent is no longer on it. With
+   no page named, every account's page: the shield covers the window. */
+const applyShield = (force = false, page = null) => {
+  if (!page) { for (const one of pages.values()) applyShield(force, one); return; }
+  if (!alive(page)) return;
   const wanted = shield.isBlurred();
   const classes = shield.getClasses().join(' ');
-  if (!force && classes === shieldClasses && wanted === shieldDrawn) return;
-  shieldClasses = classes;
-  win.webContents.executeJavaScript(shield.getInjectScript()).catch(() => {});
-  if (wanted === shieldDrawn) return;
-  shieldDrawn = wanted;
-  applyStyle();
+  if (!force && classes === page.shieldClasses && wanted === page.shieldDrawn) return;
+  page.shieldClasses = classes;
+  page.contents.executeJavaScript(shield.getInjectScript()).catch(() => {});
+  if (wanted === page.shieldDrawn) return;
+  page.shieldDrawn = wanted;
+  applyStyle(page);
 };
 
 /* Ctrl+Alt+P. Kept out of the page's own key handling, because the one moment
@@ -3128,8 +3307,10 @@ const toggleShield = () => {
 /* Voice notes use detached audio elements, so DOM queries cannot find them.
    The page keeps the element that reported playback and controls that note. */
 const pressMediaKey = which => {
-  if (!win || win.isDestroyed()) return;
-  win.webContents.send('wa:media-control', which);
+  /* The page that is playing, which need not be the account on screen. */
+  const page = alive(mediaPage) ? mediaPage : shown;
+  if (!alive(page)) return;
+  page.contents.send('wa:media-control', which);
 };
 
 /* Registered once the window exists, because every handler here needs somewhere
@@ -3160,6 +3341,352 @@ const startMpris = () => {
   }
 };
 
+/* ----------------------------------------------------------- the accounts */
+
+/* The words the accounts put on screen, in the desktop's language. Asked for
+   once the app is ready, which is when the desktop's languages can be read. */
+let accountSaid = null;
+const accountSay = () => accountSaid || (accountSaid = accountWords(desktopLocale()));
+
+/* Whether each page has the focus and whether it is being drawn. Only the
+   account on screen is either: the others are behind it, and a WhatsApp told
+   it is hidden and unfocused does what it does in a browser tab nobody is
+   looking at -- it stays connected, it sends no read receipts, and it leaves
+   the announcing to this client. */
+const tellPages = (active, onScreen) => {
+  for (const page of pages.values()) {
+    if (!alive(page)) continue;
+    const mine = page === shown;
+    page.contents.send('wa:focus', mine && active);
+    page.contents.send('wa:on-screen', mine && onScreen);
+  }
+};
+
+/* Every session a page is in: the default one, and one per other account. */
+const allSessions = () => {
+  const out = new Set([session.defaultSession]);
+  for (const page of pages.values()) if (alive(page)) out.add(page.contents.session);
+  return [...out];
+};
+
+/* What a session needs before WhatsApp loads into it: the browser it says it
+   is, where downloads go, what the page may ask for, screen sharing and the
+   spell checker. Once per session -- each of these adds a listener. */
+const configured = new WeakSet();
+const configureSession = ses => {
+  if (configured.has(ses)) return ses;
+  configured.add(ses);
+  ses.setUserAgent(chromeUserAgent());
+  wireDownloads(ses);
+  wirePermissions(ses);
+  wireScreenSharing(ses);
+  applySpellcheck(ses);
+  return ses;
+};
+
+/* A view is the size it is told, so every account's is told the window's. */
+const layoutViews = () => {
+  if (!win || win.isDestroyed()) return;
+  const { width, height } = win.getContentBounds();
+  for (const page of pages.values()) if (page.view) page.view.setBounds({ x: 0, y: 0, width, height });
+};
+
+/* What the rail in one page is drawn from. */
+const accountsState = page => ({
+  self: page.id,
+  active: shown ? shown.id : MAIN,
+  canAdd: !accounts.full,
+  words: { add: accountSay().add, adding: accountSay().adding },
+  accounts: accounts.all().map(one => ({
+    id: one.id,
+    label: accounts.labelOf(one.id),
+    title: accounts.titleOf(one.id),
+    picture: one.picture,
+  })),
+});
+
+/* The rail, redrawn in every page -- or in one, the one that just loaded --
+   and the counts on it with it. */
+const sendAccounts = (only = null) => {
+  for (const page of only ? [only] : pages.values()) {
+    if (alive(page)) page.contents.send('wa:accounts', accountsState(page));
+  }
+  railCounts = '';
+  refreshUnread();
+};
+
+/* Another account's page: a view over the window's own, in its own session. */
+const openAccountPage = id => {
+  if (pages.has(id)) return pages.get(id);
+  if (!win || win.isDestroyed() || id === MAIN) return null;
+  const ses = configureSession(session.fromPartition(partitionOf(id)));
+  const view = new WebContentsView({ webPreferences: { ...pagePreferences(), session: ses } });
+  view.setBackgroundColor(pageBackground());
+  view.setVisible(false);
+  win.contentView.addChildView(view);
+  const page = makePage(id, view.webContents, view);
+  pages.set(id, page);
+  layoutViews();
+  attachConnection(page);
+  wirePage(page);
+  page.connection.start();
+  return page;
+};
+
+/* Accounts being taken out, so that showing another one on the way does not
+   try to take the same one out a second time. */
+const removing = new Set();
+
+/* Bring an account forward. Its page was running all along; this only decides
+   which one is drawn, which one has the keyboard, and which one the window and
+   the rail say is on screen. */
+const showAccount = (id, why) => {
+  const page = pages.get(id);
+  if (!page || page === shown || !win || win.isDestroyed()) return;
+  const was = shown;
+  shown = page;
+  accounts.setActive(id);
+  /* The rail is told before the view goes up, so the page coming forward has
+     its new ring on its way rather than showing the old one first. */
+  sendAccounts();
+  for (const one of pages.values()) if (one.view) one.view.setVisible(one === page);
+  if (win.isFocused()) page.contents.focus();
+  win.setTitle(windowTitle(page.title));
+  console.log('accounts: showing %s (%s)', id === MAIN ? 'the first account' : 'another account', why);
+  pushFocus();
+  /* An account added and left before its code was scanned was never anybody:
+     there is nothing in its session to keep, and a picture-less button for it
+     would sit in the rail for good. */
+  if (was && was.id !== MAIN && !accounts.linked(was.id) && !removing.has(was.id)) {
+    removeAccount(was.id, { confirmed: true, quiet: true });
+  }
+};
+
+/* The plus in the rail: a fresh session, on WhatsApp's QR code. */
+const addAccount = () => {
+  if (!win || win.isDestroyed()) return;
+  /* One code at a time. A second press while one is waiting to be scanned
+     goes to the one that is waiting. */
+  const waiting = accounts.all().find(one => one.id !== MAIN && !one.phone && pages.has(one.id));
+  if (waiting) { showAccount(waiting.id, 'an account is already waiting to be linked'); return; }
+  const record = accounts.add();
+  if (!record) return;
+  console.log('accounts: adding an account (%d of them now)', accounts.count);
+  openAccountPage(record.id);
+  showAccount(record.id, 'a new account');
+};
+
+/* Sign a page out the way WhatsApp's own menu does -- see account-logout in
+   src/page/accounts.js -- and say whether it answered. */
+const signOut = page => new Promise(resolve => {
+  let timer = null;
+  const heard = (event, answer) => {
+    if (event.sender !== page.contents) return;
+    finish(!!(answer && answer.ok));
+  };
+  const finish = ok => {
+    clearTimeout(timer);
+    ipcMain.removeListener('wa:account-logged-out', heard);
+    resolve(ok);
+  };
+  timer = setTimeout(() => finish(false), 6000);
+  ipcMain.on('wa:account-logged-out', heard);
+  page.contents.send('wa:account-logout', null);
+});
+
+/* Take an account out: signed out on the phone, its banners down, its page
+   closed and its session emptied. The folder the session lived in goes at the
+   next start, once nothing in this process has it open (see sweepPartitions). */
+const removeAccount = async (id, { confirmed = false, quiet = false, signedIn = false } = {}) => {
+  if (id === MAIN || !accounts.get(id) || removing.has(id)) return false;
+  const say = accountSay();
+  if (!confirmed) {
+    const { response } = await dialog.showMessageBox(win, {
+      type: 'question', buttons: [say.cancel, say.removeButton], defaultId: 0, cancelId: 0,
+      noLink: true, message: say.confirm(accounts.labelOf(id) || say.adding), detail: say.confirmDetail,
+    });
+    if (response !== 1 || !accounts.get(id)) return false;
+  }
+  removing.add(id);
+  try {
+    const page = pages.get(id);
+    const label = accounts.labelOf(id);
+    if (page === shown) showAccount(MAIN, 'its account is being removed');
+    /* Signed out where WhatsApp is up and signed in to answer. One that is not
+       -- offline, or already signed out from the phone -- cannot be asked, and
+       an account that was never linked has nothing to sign out of. `signedIn`
+       is the caller knowing better than the record: a page that has just
+       linked and not been written down yet. */
+    let signedOut = !accounts.linked(id) && !signedIn;
+    if (!signedOut && page && alive(page) && (page.storeLive || signedIn)) signedOut = await signOut(page);
+    if (!signedOut) {
+      console.warn('accounts: the account could not be signed out from here');
+      if (!quiet) {
+        const say = accountSay();
+        dialog.showMessageBox(win, {
+          type: 'info', buttons: ['OK'], noLink: true,
+          message: say.unreached(label || say.adding), detail: say.unreachedDetail,
+        }).catch(() => {});
+      }
+    }
+
+    pages.delete(id);
+    if (mediaPage === page) mediaPage = null;
+    if (banners) {
+      for (const key of banners.keys()) if (page && chatOfKey(page, key) !== null) banners.closeKey(key);
+    }
+    const ses = page ? page.contents.session : session.fromPartition(partitionOf(id));
+    if (page) {
+      for (const timer of page.withdrawing.values()) clearTimeout(timer);
+      if (page.view && win && !win.isDestroyed()) win.contentView.removeChildView(page.view);
+      if (alive(page)) page.contents.close();
+    }
+    await ses.clearStorageData().catch(() => {});
+    await ses.clearCache().catch(() => {});
+    accounts.remove(id);
+    if (!quiet) console.log('accounts: removed an account (%d left)', accounts.count);
+    sendAccounts();
+    return true;
+  } finally {
+    removing.delete(id);
+  }
+};
+
+/* The right-click on an account's picture. The first account is the profile
+   itself, and WhatsApp's own Log out is the way to sign it out. */
+const accountMenu = id => {
+  if (!win || win.isDestroyed() || id === MAIN || !accounts.get(id)) return;
+  const say = accountSay();
+  const who = accounts.titleOf(id).replace('\n', ' · ') || say.adding;
+  /* A native menu never appears in a capturePage, so it is said here too --
+     the same as showContextMenu. Labels only: the name is the owner's. */
+  debug.trace('menu: (the account) / -- / %s', say.remove);
+  Menu.buildFromTemplate([
+    { label: who, enabled: false },
+    { type: 'separator' },
+    { label: say.remove, click: () => { removeAccount(id).catch(() => {}); } },
+  ]).popup({ window: win });
+};
+
+/* The sessions of accounts that are gone. Removing one empties its session at
+   once; the folder is taken away here, at the next start, before anything has
+   opened it -- and so is one left behind by a client that went down halfway
+   through a removal. */
+const sweepPartitions = () => {
+  const dir = path.join(app.getPath('userData'), 'Partitions');
+  let names = [];
+  try { names = fs.readdirSync(dir); } catch (e) { return; }
+  const kept = new Set(accounts.all().map(one => partitionOf(one.id)).filter(Boolean)
+    .map(name => name.replace(/^persist:/, '')));
+  for (const name of names) {
+    if (!/^account-[0-9a-f]{16}$/.test(name) || kept.has(name)) continue;
+    try {
+      fs.rmSync(path.join(dir, name), { recursive: true, force: true });
+      console.log('accounts: cleared away the session of a removed account');
+    } catch (err) {
+      console.warn('accounts: could not clear away %s (%s)', name, err.message);
+    }
+  }
+};
+
+/* The accounts a client was quit with, put back. An account that was never
+   scanned is dropped rather than brought back as a second QR code. The one that
+   was on screen comes up at once; the others a few seconds apart, after the
+   window has had the first seconds to itself. */
+const ACCOUNT_STAGGER_MS = 3000;
+const openAccounts = () => {
+  for (const one of accounts.all()) if (one.id !== MAIN && !one.phone) accounts.remove(one.id);
+  sweepPartitions();
+  const others = accounts.all().filter(one => one.id !== MAIN);
+  if (!others.length) return;
+  const first = others.find(one => one.id === accounts.active);
+  if (first) {
+    openAccountPage(first.id);
+    showAccount(first.id, 'it was on screen when the client was last quit');
+  }
+  others.filter(one => one !== first).forEach((one, n) => {
+    setTimeout(() => {
+      if (!accounts.get(one.id)) return;
+      openAccountPage(one.id);
+      sendAccounts();
+    }, (n + 1) * ACCOUNT_STAGGER_MS);
+  });
+  console.log('accounts: %d account(s) besides the first', others.length);
+};
+
+/* One message from WhatsApp's own store, raised as a banner. A function of its
+   own, rather than the IPC handler's body, so the debug rig can rehearse the
+   one path in this client that needs another account to send a message. */
+const announceStoreMessage = (page, note) => {
+  if (!page || !note || !note.chat || !note.title) return;
+  if (!storeBannersAreOurs(page)) return;
+
+  page.chatTitles.set(note.chat, note.title);
+  if (page.chatTitles.size > 512) page.chatTitles.delete(page.chatTitles.keys().next().value);
+
+  const mark = note.mark ? note.mark.trim() : '';
+  /* The mark and the words, in that order, and either of them may be missing:
+     a photo with no caption is its mark alone, and a message of words has none
+     at all. */
+  const said = [mark, note.text].filter(Boolean).join(' ');
+  /* And a message aimed at the user says so in front of the sender, in
+     WhatsApp's own words: "Replied to you: Mega: تيست". It opens the line
+     rather than standing above it, and the line is all there is -- a banner
+     broken into two paragraphs loses everything under the first one in the
+     notification centre, which is the note on BREAKS in bidi.js. */
+  const aimed = note.aimed ? String(note.aimed).trim() : '';
+
+  /* Two ways to put a name in front of a line, and the difference is not
+     cosmetic. A message is "Mega: نتقابل بكرة" -- the colon says Mega SAID
+     this. A reaction is "Mega reacted 😂 to: ..." -- Mega said none of it,
+     this client is describing what they did, and a colon after the name would
+     claim otherwise. Either way the mark opens the line, the name is isolated
+     and pinned to the left margin, and the message keeps its own direction
+     inside an isolate of its own. */
+  const body = note.join === 'space' ? bidi.did(note.sender, said, aimed)
+                                     : bidi.line(note.sender, said, aimed);
+  const banner = banners.show({
+    /* The message and no other. This used to be the chat, the sender and the
+       text hashed together, which is as close to a message's identity as
+       reading a chat list can get -- and it cost a genuinely repeated message
+       inside two minutes, because two identical sentences hash the same. A
+       message id is the thing itself. */
+    identity: tagged(page, note.msg),
+    msgId: tagged(page, note.msg),
+    /* Keyed on the chat ID. Every withdrawal below speaks the same identity,
+       so a banner can always be taken down -- which a key made of a display
+       name could not promise, with two chats sharing one. */
+    key: tagged(page, note.chat),
+    title: bannerTitle(page, note.title),
+    body,
+    /* What the banner may say with previews turned off. The page names it when
+       the mark alone would not -- a reaction has no mark, and "New message" is
+       the wrong thing to call one. */
+    redacted: bidi.words(aimed, note.redacted || mark || 'New message'),
+    icon: note.avatar,
+    onClick: () => {
+      /* The account the message reached comes forward first, so the chat opens
+         in the page that is on screen by the time the window is. */
+      showAccount(page.id, 'a banner was clicked');
+      showWindowForClick('a banner was clicked');
+      /* The message travels with the click, and a story travels with a flag
+         saying so: a story mention landed in `status@broadcast` along with
+         everybody else's updates, and opening that chat is not what the user
+         asked for by clicking it. The page opens the story itself. */
+      if (alive(page))
+        page.contents.send('wa:store-open', { chat: note.chat, name: note.title,
+                                              preview: note.text, msg: note.msg,
+                                              story: !!note.story });
+    },
+  });
+  if (!banner) return;
+  console.log('raised: %s in %s%s%s', note.why === 'reaction' ? 'a reaction'
+              : mark || 'a message of words', note.title,
+              note.mention ? ' (addressed to you)' : '',
+              page.id === MAIN ? '' : ', for another account');
+  playTone(page);
+};
+
 /* --------------------------------------------------------------- the app */
 
 const quit = () => {
@@ -3183,7 +3710,7 @@ const wireIpc = () => {
      the startup shimmer show through first. Read it again on every navigation
      so a reload uses the theme most recently chosen in Settings. */
   ipcMain.on('wa:initial-theme', event => {
-    if (!win || event.sender !== win.webContents) {
+    if (!win || !pageFor(event.sender)) {
       event.returnValue = null;
       return;
     }
@@ -3204,6 +3731,10 @@ const wireIpc = () => {
   ipcMain.on('wa:media', (event, info) => {
     if (!mpris) return;
     const state = info && info.state;
+    const page = pageFor(event.sender);
+    if (page && (state === 'playing' || state === 'paused')) mediaPage = page;
+    /* A note stopping in one account says nothing about one paused in another. */
+    else if (page && mediaPage && page !== mediaPage) return;
     if (state === 'playing' || state === 'paused') {
       mpris.present({
         state: state === 'playing' ? 'Playing' : 'Paused',
@@ -3350,14 +3881,22 @@ const wireIpc = () => {
    * and nothing else.
    */
   ipcMain.handle('storage:size', async () => {
-    try { return await session.defaultSession.getCacheSize(); } catch (e) { return 0; }
+    let total = 0;
+    for (const ses of allSessions()) {
+      try { total += await ses.getCacheSize(); } catch (e) { /* that one says nothing */ }
+    }
+    return total;
   });
 
+  /* Every account's, because the row in Settings is one row. */
   ipcMain.handle('storage:clear', async () => {
-    const before = await session.defaultSession.getCacheSize().catch(() => 0);
+    let before = 0;
     try {
-      await session.defaultSession.clearCache();
-      await session.defaultSession.clearCodeCaches({});
+      for (const ses of allSessions()) {
+        before += await ses.getCacheSize().catch(() => 0);
+        await ses.clearCache();
+        await ses.clearCodeCaches({});
+      }
     } catch (err) {
       console.warn('storage: could not clear the cache (%s)', err.message);
       return { ok: false };
@@ -3449,29 +3988,37 @@ const wireIpc = () => {
    * would do the very re-map the click had just been spared -- which is what
    * RAISE_COALESCE_MS was holding off, and holds off no longer now that the
    * click itself asks for nothing to coalesce with. */
-  ipcMain.on('wa:focus-request', () => showWindowForClick('the page asked for the focus'));
+  ipcMain.on('wa:focus-request', event => {
+    /* Only the account on screen may bring the window forward. One behind it
+       asking is WhatsApp being WhatsApp in a page nobody is looking at, and a
+       window raised for that would show the owner some other account. */
+    if (pageFor(event.sender) !== shown) return;
+    showWindowForClick('the page asked for the focus');
+  });
 
   /* The page could not find WhatsApp's own modules for opening a chat, so it is
      asked for the page WhatsApp serves for the purpose. A reload, and the last
      resort: it is what still works on the morning those module names change. */
   ipcMain.on('wa:link-unresolved', (event, chat) => {
+    const page = pageFor(event.sender);
     const phone = links.digitsOf(chat && chat.phone);
-    if (!phone || !win || win.isDestroyed()) return;
+    if (!phone || !alive(page)) return;
     const query = 'phone=' + encodeURIComponent(phone) +
-                  (pendingText ? '&text=' + encodeURIComponent(pendingText) : '');
-    pendingText = '';
+                  (page.pendingText ? '&text=' + encodeURIComponent(page.pendingText) : '');
+    page.pendingText = '';
     console.log('loading WhatsApp\'s own send page for +%s', phone);
-    win.loadURL('https://web.whatsapp.com/send?' + query).catch(() => {});
+    page.host.loadURL('https://web.whatsapp.com/send?' + query).catch(() => {});
   });
 
   /* The dialog the page could not draw, on the page WhatsApp draws it on. This
      is the old behaviour entire, and it is reached only when the modal's module
      names have stopped answering -- a reload, which is why it is last. */
   ipcMain.on('wa:invite-unresolved', (event, invite) => {
+    const page = pageFor(event.sender);
     const code = links.inviteOf(invite && invite.code);
-    if (!code || !win || win.isDestroyed()) return;
+    if (!code || !alive(page)) return;
     console.log('loading WhatsApp\'s own invite page for %s', code);
-    win.loadURL('https://web.whatsapp.com/accept?code=' + encodeURIComponent(code)).catch(() => {});
+    page.host.loadURL('https://web.whatsapp.com/accept?code=' + encodeURIComponent(code)).catch(() => {});
   });
 
   /* The catalogue the page could not open in place, on the page WhatsApp
@@ -3480,11 +4027,12 @@ const wireIpc = () => {
      and last for that reason. Everything in the request is checked again here:
      it is a URL this process builds and loads. */
   ipcMain.on('wa:shop-unresolved', (event, shop) => {
-    if (!win || win.isDestroyed() || event.sender !== win.webContents) return;
+    const page = pageFor(event.sender);
+    if (!alive(page)) return;
     const url = shopURL(shop);
     if (!url) return;
     console.log('loading WhatsApp\'s own %s page', shop.product ? 'product' : 'catalogue');
-    win.loadURL(url).catch(() => {});
+    page.host.loadURL(url).catch(() => {});
   });
 
   /* The composer is up and empty, so the message the link carried can go in.
@@ -3493,34 +4041,38 @@ const wireIpc = () => {
      and the same finding the #type probe in debug.js is written around.
      insertText goes in through the path a keyboard uses, and only this process
      can call it. */
-  ipcMain.on('wa:composer-ready', () => {
-    if (!pendingText || !win || win.isDestroyed()) return;
-    win.webContents.focus();
-    win.webContents.insertText(pendingText);
-    console.log('put the link\'s message in the composer (%d characters)', pendingText.length);
-    pendingText = '';
+  ipcMain.on('wa:composer-ready', event => {
+    const page = pageFor(event.sender);
+    if (!alive(page) || !page.pendingText) return;
+    page.contents.focus();
+    page.contents.insertText(page.pendingText);
+    console.log('put the link\'s message in the composer (%d characters)', page.pendingText.length);
+    page.pendingText = '';
   });
 
   /* The chat list watcher nudges us for every message it sees land, which is what
      makes a banner per message possible at all. The document title cannot do that
      job: its number counts unread CHATS, so the second and third message from one
      person leave "(1) WhatsApp" exactly as it was and nothing fires. */
-  ipcMain.on('wa:arrival', () => {
+  ipcMain.on('wa:arrival', event => {
+    const page = pageFor(event.sender);
+    if (!page) return;
     /* Refused outright while the store is answering. This nudge is the chat-list
        watcher's, and the watcher stops sending it then -- this is the second
        half of that gate, so a report already in flight when the store came up
        does not turn into a duplicate banner. */
-    if (storeLive) return;
-    if (!bannersAreOurs()) return;
-    lastArrivalAt = Date.now();
-    describeThenNotify();
+    if (page.storeLive) return;
+    if (!bannersAreOurs(page)) return;
+    page.lastArrivalAt = Date.now();
+    describeThenNotify(page);
   });
 
   /* A notification WhatsApp Web itself decided to raise, intercepted in the page
      and handed over with the sender's picture already fetched. The click goes
      back to the page, whose own handler opens the conversation. */
   ipcMain.on('wa:page-notification', (event, note) => {
-    if (storeLive) return;
+    const page = pageFor(event.sender);
+    if (!page || page.storeLive) return;
     if (!note || !config.get('notifications.enabled')) return;
     /* The page says whether this chat is a group, because WhatsApp's own body
        reads "Sender: message" for one and the bare message for the other, and
@@ -3536,29 +4088,32 @@ const wireIpc = () => {
     const message = mediaFromWords(said) || said;
 
     const banner = banners.show({
-      identity: [note.chat || note.title, sender, message].join(SEP),
+      identity: tagged(page, [note.chat || note.title, sender, message].join(SEP)),
       /* Keyed on the chat the page found in its list rather than on the title
          WhatsApp wrote, so this path and the watcher's agree on what a chat is
          called. The withdrawal side speaks chat-list names and nothing else: a
          key that does not appear there is a notification nothing can take
          down. */
-      key: note.chat || note.title,
-      title: bidi.paragraph(pushName(note.title)),
+      key: tagged(page, note.chat || note.title),
+      title: bannerTitle(page, pushName(note.title)),
       body: bidi.line(sender, message, mark),
       redacted: bidi.words(mark, kindOf(message)),
       icon: note.avatar,
       onClick: () => {
+        /* The account first, so the page WhatsApp opens the chat in is the one
+           on screen by the time the window is. */
+        showAccount(page.id, 'a banner was clicked');
         showWindowForClick('a banner was clicked');
-        if (win && !win.isDestroyed()) win.webContents.send('wa:notification-clicked', note.id);
+        if (alive(page)) page.contents.send('wa:notification-clicked', note.id);
       },
     });
     if (banner) {
-      pageBanners.set(note.id, banner);
+      page.pageBanners.set(note.id, banner);
       /* Most of these are never mentioned again: a banner the user clicked, or
          one withdrawn when its chat was read, is finished with and WhatsApp
          never names its id. Trimmed oldest-first rather than tracked, which a
          client left running for days needs and nothing else would do. */
-      while (pageBanners.size > 256) pageBanners.delete(pageBanners.keys().next().value);
+      while (page.pageBanners.size > 256) page.pageBanners.delete(page.pageBanners.keys().next().value);
     }
     /* And the tone, because the page's own has been silenced for this.
      *
@@ -3575,7 +4130,7 @@ const wireIpc = () => {
          instead of from a screenshot. */
       console.log('raised: %s', mark + (mediaFromWords(said) || 'a message of words'));
       if (note.silent) console.log('the page asked for a silent notification; the tone is played anyway');
-      playTone();
+      playTone(page);
     }
   });
 
@@ -3595,29 +4150,33 @@ const wireIpc = () => {
    * unread left is the message having been read, and the banner goes.
    */
   ipcMain.on('wa:page-notification-close', (event, note) => {
-    if (!note) return;
-    const banner = pageBanners.get(note.id);
-    pageBanners.delete(note.id);
+    const page = pageFor(event.sender);
+    if (!note || !page) return;
+    const banner = page.pageBanners.get(note.id);
+    page.pageBanners.delete(note.id);
     if (!banner) return;
-    if (unreadChatNames.has(banner.key)) {
+    const chat = chatOfKey(page, banner.key);
+    if (page.unreadChatNames.has(chat)) {
       console.log('WhatsApp closed its notification for %s but the chat still has ' +
-                  'something unread; leaving the banner up', banner.key);
+                  'something unread; leaving the banner up', chat);
       return;
     }
     banner.dispose();
     console.log('withdrew a notification for %s: WhatsApp closed it and the chat is caught up',
-                banner.key);
+                chat);
   });
 
   /* ------------------------------------------------ WhatsApp's own store */
 
   ipcMain.on('wa:store-ready', (event, state) => {
+    const page = pageFor(event.sender);
+    if (!page) return;
     const ready = !!(state && state.ready);
     /* Before the early return: storeLive outlives a reload, and the boot watch
        needs to hear from every WhatsApp that comes up. */
-    if (ready && connection) connection.ready();
-    if (ready === storeLive) return;
-    storeLive = ready;
+    if (ready && page.connection) page.connection.ready();
+    if (ready === page.storeLive) return;
+    page.storeLive = ready;
     if (!ready) {
       console.log('WhatsApp\'s store is not answering; the chat list watcher is in charge');
       return;
@@ -3626,9 +4185,9 @@ const wireIpc = () => {
        display names and the store speaks in chat ids, and a mixed set is a set
        nothing can withdraw from. The store's own report of what is unread
        follows immediately behind this. */
-    unreadChatNames = new Set();
-    for (const timer of withdrawing.values()) clearTimeout(timer);
-    withdrawing.clear();
+    page.unreadChatNames = new Set();
+    for (const timer of page.withdrawing.values()) clearTimeout(timer);
+    page.withdrawing.clear();
   });
 
   /* One message, as WhatsApp described it: a message id, a chat id, the sender
@@ -3637,71 +4196,7 @@ const wireIpc = () => {
      notification body used to need, and the heuristic that decided a direct
      message reading "the link is https://..." came from somebody called "the
      link is https", are both gone with the body they were reading. */
-  ipcMain.on('wa:store-message', (event, note) => {
-    if (!note || !note.chat || !note.title) return;
-    if (!storeBannersAreOurs()) return;
-
-    chatTitles.set(note.chat, note.title);
-    if (chatTitles.size > 512) chatTitles.delete(chatTitles.keys().next().value);
-
-    const mark = note.mark ? note.mark.trim() : '';
-    /* The mark and the words, in that order, and either of them may be missing:
-       a photo with no caption is its mark alone, and a message of words has none
-       at all. */
-    const said = [mark, note.text].filter(Boolean).join(' ');
-    /* And a message aimed at the user says so in front of the sender, in
-       WhatsApp's own words: "Replied to you: Mega: تيست". It opens the line
-       rather than standing above it, and the line is all there is -- a banner
-       broken into two paragraphs loses everything under the first one in the
-       notification centre, which is the note on BREAKS in bidi.js. */
-    const aimed = note.aimed ? String(note.aimed).trim() : '';
-
-    /* Two ways to put a name in front of a line, and the difference is not
-       cosmetic. A message is "Mega: نتقابل بكرة" -- the colon says Mega SAID
-       this. A reaction is "Mega reacted 😂 to: ..." -- Mega said none of it,
-       this client is describing what they did, and a colon after the name would
-       claim otherwise. Either way the mark opens the line, the name is isolated
-       and pinned to the left margin, and the message keeps its own direction
-       inside an isolate of its own. */
-    const body = note.join === 'space' ? bidi.did(note.sender, said, aimed)
-                                       : bidi.line(note.sender, said, aimed);
-    const banner = banners.show({
-      /* The message and no other. This used to be the chat, the sender and the
-         text hashed together, which is as close to a message's identity as
-         reading a chat list can get -- and it cost a genuinely repeated message
-         inside two minutes, because two identical sentences hash the same. A
-         message id is the thing itself. */
-      identity: note.msg,
-      msgId: note.msg,
-      /* Keyed on the chat ID. Every withdrawal below speaks the same identity,
-         so a banner can always be taken down -- which a key made of a display
-         name could not promise, with two chats sharing one. */
-      key: note.chat,
-      title: bidi.paragraph(note.title),
-      body,
-      /* What the banner may say with previews turned off. The page names it when
-         the mark alone would not -- a reaction has no mark, and "New message" is
-         the wrong thing to call one. */
-      redacted: bidi.words(aimed, note.redacted || mark || 'New message'),
-      icon: note.avatar,
-      onClick: () => {
-        showWindowForClick('a banner was clicked');
-        /* The message travels with the click, and a story travels with a flag
-           saying so: a story mention landed in `status@broadcast` along with
-           everybody else's updates, and opening that chat is not what the user
-           asked for by clicking it. The page opens the story itself. */
-        if (win && !win.isDestroyed())
-          win.webContents.send('wa:store-open', { chat: note.chat, name: note.title,
-                                                  preview: note.text, msg: note.msg,
-                                                  story: !!note.story });
-      },
-    });
-    if (!banner) return;
-    console.log('raised: %s in %s%s', note.why === 'reaction' ? 'a reaction'
-                : mark || 'a message of words', note.title,
-                note.mention ? ' (addressed to you)' : '');
-    playTone();
-  });
+  ipcMain.on('wa:store-message', (event, note) => announceStoreMessage(pageFor(event.sender), note));
 
   /* A message landing in the conversation the user is looking at, on screen and
      in front of them. Nothing: no banner, and no tone either. The bubble was
@@ -3726,32 +4221,35 @@ const wireIpc = () => {
    * this client has never muted that -- playing one here would be a second
    * sound over the first. */
   ipcMain.on('wa:store-ringing', (event, note) => {
-    if (!note || !note.chat || !note.title || !note.call) return;
-    if (!storeBannersAreOurs()) return;
+    const page = pageFor(event.sender);
+    if (!page || !note || !note.chat || !note.title || !note.call) return;
+    if (!storeBannersAreOurs(page)) return;
 
-    chatTitles.set(note.chat, note.title);
+    page.chatTitles.set(note.chat, note.title);
 
+    const ring = 'ring' + SEP + note.call;
     const banner = banners.show({
       /* The call, not the message. The banner for a call that was missed is
          keyed on the message it was written into, so the two live side by side
          for the moment it takes one to replace the other. */
-      identity: 'ring' + SEP + note.call,
-      msgId: 'ring' + SEP + note.call,
-      key: note.chat,
+      identity: tagged(page, ring),
+      msgId: tagged(page, ring),
+      key: tagged(page, note.chat),
       /* Not a message, so nothing about the chat being read takes it down. */
       ongoing: true,
-      title: bidi.paragraph(note.title),
+      title: bannerTitle(page, note.title),
       body: bidi.line(note.sender, note.mark),
       redacted: note.mark,
       icon: note.avatar,
       onClick: () => {
+        showAccount(page.id, 'a ringing banner was clicked');
         showWindowForClick('a ringing banner was clicked');
-        if (win && !win.isDestroyed())
-          win.webContents.send('wa:store-open', { chat: note.chat, name: note.title });
+        if (alive(page))
+          page.contents.send('wa:store-open', { chat: note.chat, name: note.title });
       },
     });
     if (!banner) return;
-    ringingBanners.add('ring' + SEP + note.call);
+    page.ringing.add(ring);
     console.log('ringing: %s in %s', note.mark, note.title);
   });
 
@@ -3759,33 +4257,39 @@ const wireIpc = () => {
      the call that was missed, and then everything held while it rang -- is not
      this handler's business. */
   ipcMain.on('wa:store-ring-over', (event, note) => {
-    if (!storeLive || !note || !note.call || !banners) return;
-    ringingBanners.delete('ring' + SEP + note.call);
-    if (banners.closeMessage('ring' + SEP + note.call))
+    const page = pageFor(event.sender);
+    if (!page || !page.storeLive || !note || !note.call || !banners) return;
+    const ring = 'ring' + SEP + note.call;
+    page.ringing.delete(ring);
+    if (banners.closeMessage(tagged(page, ring)))
       console.log('the telephone has stopped ringing in %s',
-                  chatTitles.get(note.chat) || note.chat);
+                  page.chatTitles.get(note.chat) || note.chat);
   });
 
-  ipcMain.on('wa:store-open-arrival', () => {
-    if (!storeBannersAreOurs()) return;
+  ipcMain.on('wa:store-open-arrival', event => {
+    const page = pageFor(event.sender);
+    if (!page || !storeBannersAreOurs(page)) return;
     console.log('a message in the chat on screen: nothing raised, and nothing played');
   });
 
   /* Read. Here, on the phone, or on another desktop -- WhatsApp does not say
      which and it does not matter. */
   ipcMain.on('wa:store-read', (event, state) => {
-    if (!storeLive || !state) return;
-    storeRead(state.chat, Number(state.unread) || 0);
+    const page = pageFor(event.sender);
+    if (!page || !page.storeLive || !state) return;
+    storeRead(page, state.chat, Number(state.unread) || 0);
   });
 
   ipcMain.on('wa:store-active', (event, state) => {
-    if (!storeLive || !state) return;
-    storeActive(state.chat || '');
+    const page = pageFor(event.sender);
+    if (!page || !page.storeLive || !state) return;
+    storeActive(page, state.chat || '');
   });
 
   ipcMain.on('wa:store-unread', (event, map) => {
-    if (!storeLive) return;
-    storeUnread(map);
+    const page = pageFor(event.sender);
+    if (!page || !page.storeLive) return;
+    storeUnread(page, map);
   });
 
   /* Deleted for everyone. The banner for that one message comes down and nothing
@@ -3793,23 +4297,25 @@ const wireIpc = () => {
      announcing that a message the user never read has been deleted tells them
      about a message twice over and about its contents not at all. */
   ipcMain.on('wa:store-gone', (event, state) => {
-    if (!storeLive || !state || !state.msg || !banners) return;
-    const closed = banners.closeMessage(state.msg);
+    const page = pageFor(event.sender);
+    if (!page || !page.storeLive || !state || !state.msg || !banners) return;
+    const closed = banners.closeMessage(tagged(page, state.msg));
     if (!closed) return;
     /* The two things that take one notification down rather than a chat's worth
        of them, told apart in the log because they are told apart nowhere else:
        a message deleted for everyone, and a reaction taken back or read. */
     console.log('withdrew %d notification(s) in %s: %s', closed,
-                chatTitles.get(state.chat) || state.chat || 'a chat',
+                page.chatTitles.get(state.chat) || state.chat || 'a chat',
                 String(state.msg).startsWith('reaction') ? 'the reaction is gone'
                                                          : 'the message was deleted');
   });
 
   ipcMain.on('wa:store-count', (event, count) => {
-    if (!storeLive || !count || typeof count.messages !== 'number') return;
-    unreadMessages = count.messages;
-    setBadge(count.messages);
-    if (tray) tray.setAttention(count.messages > 0);
+    const page = pageFor(event.sender);
+    if (!page || !page.storeLive || !count || typeof count.messages !== 'number') return;
+    page.unreadMessages = count.messages;
+    page.waitingChats = Number(count.chats) || 0;
+    refreshUnread();
   });
 
   /* The conversation on screen, reported by the page when it changes and again
@@ -3818,9 +4324,10 @@ const wireIpc = () => {
      refused for the first few seconds of a banner's life, and it is sent only
      when the answer changes, so those few seconds used to be for ever. */
   ipcMain.on('wa:open-chat', (event, name) => {
-    if (storeLive) return;
-    openChat = typeof name === 'string' ? name : '';
-    withdrawOpen();
+    const page = pageFor(event.sender);
+    if (!page || page.storeLive) return;
+    page.openChat = typeof name === 'string' ? name : '';
+    withdrawOpen(page);
   });
 
   /* Which chats still have something unread, reported by the page whenever the
@@ -3829,26 +4336,82 @@ const wireIpc = () => {
      screen -- and it stops being unread whether it was read here or on the
      phone, because WhatsApp Web clears the pill either way. */
   ipcMain.on('wa:unread-chats', (event, names) => {
-    if (storeLive) return;
+    const page = pageFor(event.sender);
+    if (!page || page.storeLive) return;
     if (!Array.isArray(names) || !banners) return;
-    unreadChatNames = new Set(names);
-    const held = banners.keys();
+    page.unreadChatNames = new Set(names);
+    const held = banners.keys().map(key => chatOfKey(page, key)).filter(chat => chat !== null);
     /* Names, never messages. Which chats are unread and which still have a
        banner up is the whole of the withdrawal question, and it is the one thing
        a log of this path has to be able to answer. */
     if (held.length)
       console.log('unread: [%s]; banners still up for: [%s]', names.join(', '), held.join(', '));
-    for (const key of new Set([...held, ...withdrawing.keys()])) withdrawRead(key);
+    for (const key of new Set([...held, ...page.withdrawing.keys()])) withdrawRead(page, key);
   });
 
   /* How many messages are waiting, counted off the unread pills rather than
      inferred from the document title. This is the number the badge wants. */
   ipcMain.on('wa:unread-count', (event, count) => {
-    if (storeLive) return;
+    const page = pageFor(event.sender);
+    if (!page || page.storeLive) return;
     if (!count || typeof count.messages !== 'number') return;
-    unreadMessages = count.messages;
-    setBadge(count.messages);
-    if (tray) tray.setAttention(count.messages > 0);
+    page.unreadMessages = count.messages;
+    page.waitingChats = Number(count.chats) || 0;
+    refreshUnread();
+  });
+
+  /* ------------------------------------------------------- the accounts */
+
+  /* Who a page is, as WhatsApp's own registry says: the number, the name and
+     the picture, which is what the other pages draw it with. */
+  ipcMain.on('wa:account-me', (event, me) => {
+    const page = pageFor(event.sender);
+    if (!page || !me || typeof me !== 'object' || removing.has(page.id)) return;
+    const phone = typeof me.phone === 'string' ? me.phone : '';
+    /* Linked just now to a number another account here already has: the same
+       account twice over, which helps nobody and doubles every banner. The copy
+       just linked is signed out again and the one that was here comes forward. */
+    const holder = page.id !== MAIN && !accounts.linked(page.id) ? accounts.holder(phone, page.id) : null;
+    if (holder) {
+      console.log('accounts: the account just linked is already here; signing the copy out');
+      /* Taken out first and the one that was here shown after: shown first,
+         the copy would be dropped as an account nobody scanned, without the
+         sign-out that takes it off the phone. */
+      removeAccount(page.id, { confirmed: true, quiet: true, signedIn: true }).then(() => {
+        showAccount(holder.id, 'the account was already here');
+        const say = accountSay();
+        dialog.showMessageBox(win, {
+          type: 'info', buttons: ['OK'], noLink: true,
+          message: say.duplicate(accounts.labelOf(holder.id)),
+          detail: say.duplicateDetail,
+        }).catch(() => {});
+      });
+      return;
+    }
+    const linking = page.id !== MAIN && !accounts.linked(page.id);
+    if (!accounts.report(page.id, { phone, name: me.name, picture: me.picture })) return;
+    console.log('accounts: %s is signed in', page.id === MAIN ? 'the first account' : 'another account');
+    /* A code scanned just now: WhatsApp goes from its login page to the client
+       without loading the page again, so the grace that keeps a launch's
+       backlog quiet would have run out on the login page. It starts over here,
+       where the account's history is about to sync in. */
+    if (linking) page.loadedAt = Date.now();
+    sendAccounts();
+  });
+
+  ipcMain.on('wa:account-switch', (event, id) => {
+    if (!pageFor(event.sender) || typeof id !== 'string') return;
+    showAccount(id, 'the rail');
+  });
+
+  ipcMain.on('wa:account-add', event => {
+    if (!pageFor(event.sender)) return;
+    addAccount();
+  });
+
+  ipcMain.on('wa:account-menu', (event, id) => {
+    if (!pageFor(event.sender) || typeof id !== 'string') return;
+    accountMenu(id);
   });
 };
 
@@ -4075,15 +4638,10 @@ app.on('before-quit', () => {
 app.whenReady().then(() => {
   sweepAvatars();
 
-  const ua = chromeUserAgent();
-  app.userAgentFallback = ua;
-  const ses = session.defaultSession;
-  ses.setUserAgent(ua);
-  wireDownloads(ses);
-  wirePermissions(ses);
-  wireScreenSharing(ses);
-
-  applySpellcheck(ses);
+  app.userAgentFallback = chromeUserAgent();
+  /* The first account's session. Every other account's is configured the same
+     way as its page is opened -- see openAccountPage. */
+  configureSession(session.defaultSession);
 
   const initialTheme = config.get('view.theme') || 'system';
   /* A palette answers this from its own background rather than from a second
@@ -4105,6 +4663,9 @@ app.whenReady().then(() => {
 
   wireIpc();
   createWindow();
+  /* Every other account the client was quit with, each in a view over the
+     window's own page. Nothing at all for a client with one account. */
+  openAccounts();
 
   /* The scheme, and the link that may have asked for this window in the first
      place. Both after createWindow, because the second one needs somewhere to
@@ -4182,7 +4743,28 @@ app.whenReady().then(() => {
                   set: changeSetting,
                   about: openAbout, checkUpdate: checkForUpdates,
                   pretendVersion: version => { pretendVersion = version; },
-                  lastUpdate: () => lastUpdate });
+                  lastUpdate: () => lastUpdate,
+                  /* The page a plain script is evaluated in: the account on
+                     screen's. */
+                  contents: () => (alive(shown) ? shown.contents : null),
+                  accounts: () => accounts.all().map(one => ({
+                    id: one.id, linked: !!one.phone, picture: !!one.picture,
+                    open: pages.has(one.id), shown: !!shown && shown.id === one.id,
+                    storeLive: pages.has(one.id) && pages.get(one.id).storeLive,
+                  })),
+                  showAccount: id => showAccount(id, 'the debug rig'),
+                  addAccount,
+                  removeAccount: (id, ask) => removeAccount(id, { confirmed: !ask }),
+                  /* A message from WhatsApp's store, as though it had reached
+                     that account -- the one path that otherwise needs a second
+                     telephone to rehearse. It is filed under the account's own
+                     chat with itself, so clicking it opens that and never some
+                     real conversation found by a name that happened to match. */
+                  announce: (id, note) => {
+                    const own = accounts.get(id) && accounts.get(id).phone;
+                    if (!own) { console.log('debug: that account has no number to file it under'); return; }
+                    announceStoreMessage(pages.get(id), { ...note, chat: own + '@c.us' });
+                  } });
 
   /* Follow the desktop live: a theme switched from light to dark, or a font
      changed in Settings, should not need the client restarted. */

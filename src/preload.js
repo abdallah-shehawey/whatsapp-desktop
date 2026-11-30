@@ -90,5 +90,9 @@ if (process.argv.includes('--wa-popup')) {
     });
   } else {
     page.start({ send, on });
+    /* The accounts in the rail, and this page's word on which account it is.
+       Every WhatsApp the client holds runs this, the window's own and every
+       other account's. See src/page/accounts.js. */
+    require('./page/accounts.js').start({ send, on, log: message => send('log', String(message)) });
   }
 }

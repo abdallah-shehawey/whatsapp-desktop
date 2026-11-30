@@ -452,6 +452,61 @@ const install = (getWindow, getBanners, actions = {}) => {
       return;
     }
 
+    /* The accounts, without a second telephone. "#accounts" lists them,
+       "#account <n>" brings the n-th forward (0 is the first), "#add-account"
+       presses the plus and "#remove-account <n>" takes one out without asking
+       ("#remove-account <n> ask" puts the question up first).
+       "#announce <n> [title]" raises a banner as though a message had reached
+       account n through WhatsApp's store, and "#banner-click" clicks the newest
+       banner -- between them, the path from a message to another account to
+       that account's chat on screen, with nobody sending anything. */
+    if (source === '#accounts' && actions.accounts) {
+      console.log('debug: %s', JSON.stringify(actions.accounts()));
+      return;
+    }
+    const nth = word => {
+      const list = actions.accounts ? actions.accounts() : [];
+      const at = Number(word);
+      return (Number.isInteger(at) && list[at]) ? list[at].id : word;
+    };
+    if (source.startsWith('#account ') && actions.showAccount) {
+      actions.showAccount(nth(source.slice(9).trim()));
+      console.log('debug: %s', JSON.stringify(actions.accounts()));
+      return;
+    }
+    if (source === '#add-account' && actions.addAccount) {
+      actions.addAccount();
+      console.log('debug: %s', JSON.stringify(actions.accounts()));
+      return;
+    }
+    if (source.startsWith('#remove-account ') && actions.removeAccount) {
+      const [which, ask] = source.slice(16).trim().split(/\s+/);
+      const done = await actions.removeAccount(nth(which), ask === 'ask');
+      console.log('debug: removed %s; %s', done, JSON.stringify(actions.accounts()));
+      return;
+    }
+    if (source.startsWith('#announce ') && actions.announce) {
+      const [which, ...title] = source.slice(10).trim().split(' ');
+      actions.announce(nth(which), {
+        msg: 'debug' + Date.now(), title: title.join(' ') || 'Rehearsal',
+        sender: '', text: 'A rehearsal of a message to this account',
+      });
+      console.log('debug: announced on %s', nth(which));
+      return;
+    }
+    if (source === '#banner-click') {
+      const banners = getBanners && getBanners();
+      let newest = null;
+      for (const set of (banners ? banners.byKey.values() : [])) {
+        for (const entry of set) if (!newest || entry.raisedAt >= newest.raisedAt) newest = entry;
+      }
+      if (!newest) { console.log('debug: no banner to click'); return; }
+      newest._open();
+      newest.dispose();
+      console.log('debug: clicked "%s"', newest.title);
+      return;
+    }
+
     if (source === '#tone') {
       win.webContents.send('wa:play-tone', null);
       console.log('debug: tone requested');
@@ -677,7 +732,10 @@ const install = (getWindow, getBanners, actions = {}) => {
     }
 
     try {
-      const result = await win.webContents.executeJavaScript(source, true);
+      /* In the page of the account on screen, which is the window's own until
+         another account is brought forward. */
+      const contents = (actions.contents && actions.contents()) || win.webContents;
+      const result = await contents.executeJavaScript(source, true);
       console.log('debug: %s', typeof result === 'string' ? result : JSON.stringify(result));
     } catch (e) {
       console.warn('debug: %s', e.message);

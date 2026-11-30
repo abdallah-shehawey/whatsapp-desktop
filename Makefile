@@ -236,6 +236,7 @@ test:
 	@node tools/test-desktop.js
 	@node tools/test-mpris.js
 	@node tools/test-config.js
+	@node tools/test-accounts.js
 	@node tools/test-privacy.js
 	@node tools/test-lock.js
 	@node tools/test-update.js
