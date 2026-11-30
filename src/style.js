@@ -674,6 +674,33 @@ span[data-icon] > svg {
 }`;
 
 /*
+ * The rail, the same in every account.
+ *
+ * Switching accounts moved everything under Calls down by 4px and back up
+ * again. Measured on the live rail: the column is a flex box with `gap: 4px`,
+ * and in one account of three WhatsApp mounts an empty
+ * `<div data-testid="navbar-calls-nux-anchor">` straight after Calls -- the
+ * spot its "calls are here" hint is pinned to, drawn or not. It is nought
+ * pixels tall, but it is still a flex item, so it brings a gap of its own:
+ * Status at 102 in that account and at 98 in the others, and Channels,
+ * Communities, Meta AI and the accounts under them all 4px lower with it.
+ *
+ * A margin as wide as the gap, taken back, and nothing else. The anchor stays
+ * in the column where WhatsApp put it -- on Calls' bottom edge, which is where
+ * its hint wants to point -- and only the extra gap goes. Not `display:
+ * contents` or `position: absolute`: the first leaves the anchor no box to
+ * measure, which puts the hint in the corner of the window the day it is
+ * shown, and the second moves the anchor to the top of the column. Any
+ * `-nux-anchor` and not just this one, because the next hint is the same
+ * empty div under another name, and `:empty` so that an anchor that ever
+ * holds something keeps its room.
+ */
+const RAIL_ANCHOR = `
+[data-testid="navbar-primary-section"] > div > [data-testid$="-nux-anchor"]:empty {
+  margin-block-start: -4px !important;
+}`;
+
+/*
  * The right-hand drawer -- Message info, contact info, in-chat search -- and
  * why opening one stutters.
  *
@@ -1110,7 +1137,7 @@ html {
  */
 const build = ({ fontSize, chatCards }, before) => {
   const rules = [CONVERSATION_SCROLL, DRAWER_MOTION, PANEL_MOUNT, SETTINGS_PANEL, TOOLTIP,
-    ARABIC_CLIP, MESSAGE_BIDI, BUBBLE_MIN, ICON_FIT];
+    ARABIC_CLIP, MESSAGE_BIDI, BUBBLE_MIN, ICON_FIT, RAIL_ANCHOR];
 
   /* Switched off is switched OUT, not overridden: see the note on CHAT_CARDS.
      This is also why the sheet still takes what the last one said -- turning

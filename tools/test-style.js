@@ -286,6 +286,16 @@ assert.doesNotMatch(shipped, /\.xpip370/);
    the rail the label came out on. */
 assert.doesNotMatch(shipped.slice(shipped.indexOf('whatsapp-desktop-tooltip')), /translateX/);
 
+/* The rail stands still when the account changes. The empty hint anchor that
+   WhatsApp mounts under Calls in some accounts only gives back the column's
+   4px gap: it keeps its box and its place, so the hint pinned to it can still
+   find it -- never `display: contents` or `position: absolute`. */
+const anchorAt = shipped.indexOf('[data-testid="navbar-primary-section"] > div > [data-testid$="-nux-anchor"]:empty {');
+assert.ok(anchorAt >= 0, 'the rail lost the rule for the hint anchor');
+const anchorRule = shipped.slice(anchorAt, shipped.indexOf('}', anchorAt));
+assert.match(anchorRule, /margin-block-start: -4px !important/);
+assert.doesNotMatch(anchorRule, /display|position/);
+
 /*
  * The chat list as cards, and the fact that it is a switch rather than a rule.
  *
