@@ -214,6 +214,7 @@ test:
 	@node tools/test-relaunch.js
 	@node tools/test-connection.js
 	@node tools/test-inject.js
+	@node tools/test-store.js
 	@node tools/test-navigation.js
 	@node tools/test-motion.js
 	@node tools/test-wallpaper.js

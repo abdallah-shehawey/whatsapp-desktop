@@ -136,6 +136,7 @@ const start = ({ send, log, fetchAvatar, faceFor }) => {
     const cmdMod     = grab('WAWebCmd');
     const meMod      = grab('WAWebUserPrefsMeUser');
     const getterMod  = grab('WAWebMsgGetters');
+    const chatGetterMod = grab('WAWebFrontendChatGetters');
     const callMod    = grab('WAWebCallLogMsgData.flow');
     const storyMod   = grab('WAWebStatusNotificationUtils');
     const storyNav   = grab('WAWebStatusNavigateTo');
@@ -149,6 +150,7 @@ const start = ({ send, log, fetchAvatar, faceFor }) => {
       cmd: cmdMod && cmdMod.Cmd,
       me: meMod,
       getters: getterMod,
+      chatGetters: chatGetterMod,
       /* Non-enumerable, so Object.keys answers {} and the values have to be
          asked for by name. Each one is its own name -- Missed is "Missed" -- and
          the fallbacks below say so, but the enum is read first. */
@@ -1100,10 +1102,40 @@ const start = ({ send, log, fetchAvatar, faceFor }) => {
 
   /* ------------------------------------------------------------ the counter */
 
+  /* How many messages in a chat are still waiting, as WhatsApp DRAWS it.
+   *
+   * Issue #28: a conversation opened here lost the number beside it while the
+   * tray stayed marked, and the number came back on every reload. The row and
+   * the document title both read WAWebFrontendChatGetters
+   * .getOptimisticUnreadCount, not `unreadCount`. Opening a chat zeroes the
+   * optimistic count at once, and `unreadCount` follows only after WhatsApp's
+   * read is accepted -- so for a chat whose read never is, the raw field stays
+   * at 2 behind a row that shows nothing. Counting the raw field is how the
+   * tray came to disagree with everything on screen.
+   *
+   * The raw field is still the answer on a build where the getter has moved. */
+  const waitingIn = chat => {
+    const getter = S && S.chatGetters && S.chatGetters.getOptimisticUnreadCount;
+    if (typeof getter === 'function') {
+      try {
+        const waiting = Number(getter(chat));
+        if (Number.isFinite(waiting)) return waiting;
+      } catch (e) {}
+    }
+    return Number(chat && chat.unreadCount) || 0;
+  };
+
   /* The number on the icon, counted the way the phone counts it: messages, not
      conversations, and a muted chat contributes only the mentions inside it --
      because a badge counts what the user was told about, and a muted chat is one
-     they asked not to be told about. */
+     they asked not to be told about.
+   *
+   * Which chats count at all is WhatsApp's own answer, `showUnreadInTitle`: the
+   * flag behind the "(3)" in its title, computed by WAWebChatShowUnreadInTitle
+   * from the optimistic count above. It leaves out an archived chat, a locked
+   * chat, a community's parent and a muted chat that does not mention the user.
+   * Where a build does not carry the flag, the count falls back to the mute rule
+   * alone. */
   let countTimer = 0;
   let lastCount = '';
   const recount = () => {
@@ -1114,11 +1146,16 @@ const start = ({ send, log, fetchAvatar, faceFor }) => {
       let messages = 0, chats = 0;
       try {
         for (const chat of S.chats.getModelsArray()) {
-          const waiting = Number(chat.unreadCount) || 0;
+          const waiting = waitingIn(chat);
           if (waiting <= 0) continue;
+          const shown = chat.showUnreadInTitle;
+          if (shown === false) continue;
           if (isMuted(chat)) {
-            const mentions = Number(chat.unreadMentionCount) || 0;
-            if (mentions > 0) { messages += mentions; chats++; }
+            /* A muted group WhatsApp still counts was a mention or a reply to
+               the user, and a reply carries no mention count of its own. */
+            let mentions = Number(chat.unreadMentionCount) || 0;
+            if (shown === true) mentions = Math.max(1, mentions);
+            if (mentions > 0) { messages += Math.min(mentions, waiting); chats++; }
             continue;
           }
           messages += waiting;
@@ -1190,6 +1227,13 @@ const start = ({ send, log, fetchAvatar, faceFor }) => {
     });
     chats.on('change:unreadMentionCount', recount);
     chats.on('change:mute.expiration', recount);
+    /* WhatsApp's own "does this chat count" flipping, which is the one event
+       a chat opened here raises when its read has not been accepted yet: the
+       optimistic count drops to nothing and `unreadCount` does not move. The
+       title listens to exactly this, and to chats coming and going. */
+    chats.on('change:showUnreadInTitle', recount);
+    chats.on('add', recount);
+    chats.on('remove', recount);
 
     /* The conversation on screen, as WhatsApp itself understands it. This
        replaces reading aria-selected off the list, which was a beat late in both
@@ -1320,7 +1364,7 @@ const start = ({ send, log, fetchAvatar, faceFor }) => {
     const out = {};
     try {
       for (const chat of S.chats.getModelsArray()) {
-        const waiting = Number(chat.unreadCount) || 0;
+        const waiting = waitingIn(chat);
         if (waiting > 0) out[widOf(chat.id)] = waiting;
       }
     } catch (e) { return null; }
