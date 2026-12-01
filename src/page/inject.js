@@ -1583,6 +1583,74 @@ const start = ({ send, on }) => {
   });
 
   /*
+   * The Channels section in the sidebar, put up for a channel link.
+   *
+   * Reported on issue #27 once links worked: the channel opened, and the
+   * sidebar stayed on Chats. WhatsApp's own Channels button runs
+   * WAWebNewsletterTabNavigateTo.navigateToNewsletterTab. That function closes
+   * the open chat and then reopens the last channel the user looked at, and
+   * neither belongs in front of a link that names its own channel. So this
+   * takes the three steps of it that move the sidebar and nothing else: the
+   * drawer (openNewsletterTab), the highlighted button (setActiveNavBarItem,
+   * which WAWebMain.react listens for) and the record of which button was last
+   * used (fileUnderChannels, below).
+   *
+   * Skipped when Channels is already up. Asking again would replay the drawer's
+   * entrance over the list the user is already looking at.
+   */
+  const CHANNELS_ICON = /^wds-ic-channels(?:-filled)?$/;
+  /* navigation.js's handle, set where it starts further down. */
+  let sections = null;
+  const showChannelsSection = () => {
+    const tab = grab('WAWebOpenNewsletterTab');
+    const types = grab('WAWebNavBarTypes');
+    const cmd = grab('WAWebCmd')?.Cmd;
+    const item = types?.NavBarItems?.Newsletters;
+    if (!item || typeof tab?.openNewsletterTab !== 'function' ||
+        typeof cmd?.setActiveNavBarItem !== 'function') return false;
+    /* WhatsApp's Channels drawer is marked newsletter-tab-drawer, measured on
+       the live page, and it leaves the page when the drawer closes. */
+    if (document.querySelector('[data-testid="newsletter-tab-drawer"]')) return true;
+    sections?.requestSection(CHANNELS_ICON);
+    try {
+      tab.openNewsletterTab();
+      cmd.setActiveNavBarItem(item);
+      fileUnderChannels();
+    } catch (err) {
+      log('cannot show the Channels section: ' + err.message);
+      return false;
+    }
+    return true;
+  };
+
+  /* Recorded before the channel opens: WhatsApp files the chat it opens under
+     whichever button was used last (setLastSideBarActivityBasedOnChat), and a
+     channel filed under Chats would be the chat Chats reopens later. */
+  const fileUnderChannels = () => {
+    const item = grab('WAWebNavBarTypes')?.NavBarItems?.Newsletters;
+    try { if (item) grab('WAWebSideNavButtonsActivityModel')?.setLastActiveButton?.(item); }
+    catch (err) { /* only bookkeeping */ }
+  };
+
+  /* The sidebar moves once the channel is on screen, not while it is loading.
+   * Measured on the owner's account: moved together, both loads ran at once
+   * and the sidebar was blank for a second and a half, then showed a spinner.
+   * Moved after, the chat list stays put while the channel loads, the way it
+   * does for any chat, and the Channels list is ready almost at once. The
+   * channel's conversation replaces #main, and execNewsletterApiCmd resolves
+   * before that happens, so the swap is what is waited for. */
+  const CHANNEL_OPEN_WAIT_MS = 8000;
+  const whenConversationChanges = (before, then) => {
+    const started = Date.now();
+    const look = () => {
+      const now = document.querySelector('#main');
+      if ((now && now !== before) || Date.now() - started >= CHANNEL_OPEN_WAIT_MS) { then(); return; }
+      setTimeout(look, 100);
+    };
+    setTimeout(look, 100);
+  };
+
+  /*
    * A channel, opened the way WhatsApp opens a channel link (issue #27).
    *
    * Read off the live page: WhatsApp's parser for these links is
@@ -1606,6 +1674,8 @@ const start = ({ send, on }) => {
     } catch (err) { parsed = null; }
     if (!parsed || parsed.type !== 'view') return false;
     closeStatusViewer();
+    const conversation = document.querySelector('#main');
+    fileUnderChannels();
     try {
       await command.execNewsletterApiCmd(parsed);
     } catch (err) {
@@ -1613,6 +1683,7 @@ const start = ({ send, on }) => {
       return false;
     }
     log(post ? 'asked WhatsApp for a post in a channel' : 'asked WhatsApp for a channel');
+    whenConversationChanges(conversation, showChannelsSection);
     return true;
   };
 
@@ -2124,7 +2195,7 @@ const start = ({ send, on }) => {
 
   let adoptConversation = () => {};
   const doodles = wallpaper.start({ log, window });
-  navigation.start({ press, log, window, prepareChat: () => { adoptConversation(); doodles.scan(); } });
+  sections = navigation.start({ press, log, window, prepareChat: () => { adoptConversation(); doodles.scan(); } });
   warmup.start({ log, window });
   find.start({ press, log, window });
 

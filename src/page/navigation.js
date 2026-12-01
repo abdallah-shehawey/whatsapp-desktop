@@ -501,10 +501,7 @@ const start = ({ press, log, prepareChat = () => {}, window: view = window }) =>
     if (!chats) leavingChats = false;
     previous = { chats, main, id, contentKey };
   };
-  view.addEventListener('click', event => {
-    const state = rail();
-    const button = event.target?.closest?.('button[aria-pressed]');
-    if (!state || !button || !state.root.contains(button)) return;
+  const askFor = (button, state) => {
     changeSection(button, state);
     if (state.selected === state.chats && button !== state.chats) {
       /* The native click closes the chat before updating aria-pressed. Keep
@@ -515,6 +512,12 @@ const start = ({ press, log, prepareChat = () => {}, window: view = window }) =>
         if (mine === departure) { leavingChats = false; update(); }
       }, 1000);
     }
+  };
+  view.addEventListener('click', event => {
+    const state = rail();
+    const button = event.target?.closest?.('button[aria-pressed]');
+    if (!state || !button || !state.root.contains(button)) return;
+    askFor(button, state);
   }, true);
   view.addEventListener('pointerdown', () => { lastInput = now(); }, true);
   view.addEventListener('keydown', event => {
@@ -584,6 +587,24 @@ const start = ({ press, log, prepareChat = () => {}, window: view = window }) =>
   });
   quietNativeMotion();
   update();
+
+  /* A section asked for without a click: a channel link moves the sidebar to
+     Channels through WhatsApp's own calls (see showChannelsSection in
+     inject.js), and that change gets the same hold a click on the rail gets,
+     so the chat list is not swapped for an empty drawer while the Channels
+     list loads. The button is found by its icon, because its label is
+     translated. */
+  const requestSection = icon => {
+    const state = rail();
+    if (!state) return false;
+    const button = [...state.root.querySelectorAll('button[aria-pressed]')]
+      .find(candidate => [...candidate.querySelectorAll('svg title')]
+        .some(title => icon.test(title.textContent.trim())));
+    if (!button) return false;
+    askFor(button, state);
+    return true;
+  };
+  return { requestSection };
 };
 
 module.exports = { start };
