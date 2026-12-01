@@ -95,13 +95,16 @@ const node = id => ({
   },
   setAttribute() {}, removeAttribute() {},
   scrollIntoView() { this.scrolled = true; },
+  focus() {},
   /* Awaited, because every handler in these windows saves over IPC. */
   fire(type) { return Promise.all((this.listeners[type] || []).map(fn => fn())); },
 });
 
 /* One window, opened: its markup checked for controls that lead nowhere, its
-   script run against the stub, and the presses it took written down. */
-const open = async (file, answer) => {
+   script run against the stub, and the presses it took written down. `before`
+   gets the nodes and the window just before the script runs, for a test that
+   needs a node to behave more like the real one. */
+const open = async (file, answer, before = () => {}) => {
   const html = read(file);
 
   /* Nothing may be looked up that the markup does not carry, and nothing may be
@@ -153,6 +156,7 @@ const open = async (file, answer) => {
     },
   };
 
+  before(nodes, global.window);
   new Function(read('panel-i18n.js') + '\n' + html.match(/<script>([\s\S]*?)<\/script>/)[1])();
   /* The window's own load is async and nothing here can await it: one turn of
      the loop is what it gets before a hand reaches a control. */
@@ -313,6 +317,94 @@ const open = async (file, answer) => {
     assert.doesNotMatch(html, /chat-font-size|chatFont/, 'no key and no control for it');
     assert.doesNotMatch(read('fonts.html'), /chat-font-size|chatFont/,
                         'and it did not follow the fonts into their window');
+  }
+
+  /* The passcode row (#23). A wrong passcode put a warning in the row and a
+     timer to take it down 2.5 seconds later; a press of the button inside
+     those seconds put a new field in the row, and the old timer then took the
+     row back -- the field went while it was being typed into. The row here
+     drops its children when its text is set, as the real one does, and the
+     window's timers are held so they can be run by hand. */
+  {
+    let words = 'Cover the window until a passcode is typed.';
+    const asked = [];
+    let answerWith = typed => (typed.length >= 4 ? { ok: true }
+      : { ok: false, why: 'Passcode must be at least 4 characters long' });
+    const w = await open('settings.html', settings(), (nodes, win) => {
+      const row = nodes.get('lockDesc');
+      Object.defineProperty(row, 'textContent', {
+        get: () => words,
+        set: value => { words = String(value); row.options = []; },
+      });
+      win.api.lockStatus = async () => ({ hasPasscode: false });
+      win.api.setPasscode = async typed => { asked.push(typed); return answerWith(typed); };
+    });
+    const row = w.el('lockDesc');
+    const original = row.textContent;
+
+    const timers = [];
+    const realSet = global.setTimeout;
+    const realClear = global.clearTimeout;
+    global.setTimeout = (fn, ms) => { timers.push({ fn, ms, live: true }); return timers.length; };
+    global.clearTimeout = id => { if (timers[id - 1]) timers[id - 1].live = false; };
+    const live = () => timers.filter(timer => timer.live);
+    const runTimers = () => { for (const timer of live()) { timer.live = false; timer.fn(); } };
+    const settle = async () => { for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r)); };
+    const press = async () => {
+      await w.el('lockBtn').fire('click');
+      return row.options[row.options.length - 1];
+    };
+    const enter = async field => {
+      field.listeners.keydown.forEach(fn => fn({ key: 'Enter' }));
+      await settle();
+    };
+
+    try {
+      const first = await press();
+      assert.deepStrictEqual(row.options, [first], 'a press puts a field in the row');
+      first.value = '12';
+      await enter(first);
+      assert.strictEqual(row.textContent, 'Passcode must be at least 4 characters long');
+      assert.ok(live().length === 1 && live()[0].ms >= 4000, 'and the warning stays up long enough to read');
+
+      const second = await press();
+      assert.deepStrictEqual(row.options, [second], 'pressed again while the warning is up');
+      first.listeners.blur.forEach(fn => fn());
+      runTimers();
+      assert.deepStrictEqual(row.options, [second],
+                             'the earlier warning\'s timer does not take the new field away');
+
+      second.value = '1234';
+      await enter(second);
+      assert.strictEqual(row.textContent, original,
+                         'and the row gets its own words back, not the warning it showed');
+
+      /* Two Enters before the answer is one attempt, not two toward the lockout. */
+      const third = await press();
+      third.value = '99';
+      const before = asked.length;
+      third.listeners.keydown.forEach(fn => { fn({ key: 'Enter' }); fn({ key: 'Enter' }); });
+      await settle();
+      assert.strictEqual(asked.length - before, 1, 'a second Enter while asking is ignored');
+      runTimers();
+
+      /* The lockout stays up for as long as it lasts, counting down. */
+      answerWith = () => ({ ok: false, why: 'Too many failed attempts. Try again in 3s.' });
+      const fourth = await press();
+      fourth.value = '5555';
+      await enter(fourth);
+      assert.strictEqual(row.textContent, 'Too many failed attempts. Try again in 3s.');
+      runTimers();
+      assert.strictEqual(row.textContent, 'Too many failed attempts. Try again in 2s.');
+      runTimers();
+      assert.strictEqual(row.textContent, 'Too many failed attempts. Try again in 1s.');
+      runTimers();
+      assert.strictEqual(row.textContent, original, 'and the row is itself again when the wait is over');
+      assert.strictEqual(live().length, 0, 'with nothing left running');
+    } finally {
+      global.setTimeout = realSet;
+      global.clearTimeout = realClear;
+    }
   }
 
   /* -------------------------------------------------------------- fonts */

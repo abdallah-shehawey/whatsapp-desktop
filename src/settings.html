@@ -706,8 +706,24 @@
       } catch (e) { /* an older client: leave the button saying Set */ }
     }
 
+    /* The row's own words, read once. The row is borrowed for a field and then
+       for a warning, and reading them at each press took a warning still on
+       screen for the description and put it back for good. */
+    const lockWords = lockDesc.textContent;
+    /* Each press takes the row over. What an earlier press left running -- a
+       warning's timer, a field's blur, an answer still on its way -- must not
+       hand the row back while a newer field is in it: a wrong passcode's
+       2.5-second timer did exactly that, and the field typed into next went
+       with it (#23). */
+    let lockTurn = 0;
+    let lockTimer = 0;
+    /* A wrong passcode stays up long enough to be read. */
+    const LOCK_WARNING_MS = 4000;
+
     lockBtn.addEventListener('click', async () => {
       if (!window.api || !window.api.setPasscode) return;
+      const turn = ++lockTurn;
+      clearTimeout(lockTimer);
       /* prompt() is refused in this window, so the passcode is typed into the
          description line itself -- one row, and nothing to lay out. */
       const field = document.createElement('input');
@@ -716,34 +732,52 @@
       field.style.cssText = 'width:100%;margin-top:8px;padding:6px 8px;border-radius:6px;' +
                             'border:1px solid var(--border,#3b4a54);background:transparent;' +
                             'color:inherit;font:inherit';
-      const say = message => { lockDesc.textContent = message; };
-      const old = lockDesc.textContent;
+      const say = message => { if (turn === lockTurn) lockDesc.textContent = message; };
       lockDesc.textContent = '';
       lockDesc.appendChild(field);
       field.focus();
 
+      /* One answer at a time: a second Enter while the first is out would be
+         counted as a second wrong attempt toward the lockout. */
+      let asking = false;
       const done = async () => {
+        if (asking) return;
         const typed = field.value;
-        if (!typed) { say(old); return; }
-        const answer = hasPasscode
-          ? await window.api.removePasscode(typed)
-          : await window.api.setPasscode(typed);
+        if (!typed) { say(lockWords); return; }
+        asking = true;
+        let answer = null;
+        try {
+          answer = hasPasscode
+            ? await window.api.removePasscode(typed)
+            : await window.api.setPasscode(typed);
+        } catch (e) { answer = null; }
         if (answer && answer.ok) {
           await refreshLock();
-          say(hasPasscode ? old : old);
-        } else {
-          /* The lockout carries its wait in the middle of the sentence (see
-             verify in src/lock.js), so it is matched rather than looked up. */
-          const why = (answer && answer.why) || 'That did not work';
-          const lockedOut = /^Too many failed attempts\. Try again in (\d+)s\.$/.exec(why);
-          say(lockedOut
-            ? t('Too many failed attempts. Try again in {{seconds}}s.', { seconds: lockedOut[1] })
-            : t(why));
-          setTimeout(() => say(old), 2500);
+          say(lockWords);
+          return;
         }
+        if (turn !== lockTurn) return;
+        /* The lockout carries its wait in the middle of the sentence (see
+           verify in src/lock.js), so it is matched rather than looked up --
+           and it stays up, counting down, for as long as the wait lasts. */
+        const why = (answer && answer.why) || 'That did not work';
+        const lockedOut = /^Too many failed attempts\. Try again in (\d+)s\.$/.exec(why);
+        if (lockedOut) {
+          let left = Number(lockedOut[1]);
+          const tick = () => {
+            if (left <= 0) { say(lockWords); return; }
+            say(t('Too many failed attempts. Try again in {{seconds}}s.', { seconds: left }));
+            left -= 1;
+            lockTimer = setTimeout(tick, 1000);
+          };
+          tick();
+          return;
+        }
+        say(t(why));
+        lockTimer = setTimeout(() => say(lockWords), LOCK_WARNING_MS);
       };
       field.addEventListener('keydown', e => { if (e.key === 'Enter') done(); });
-      field.addEventListener('blur', () => { if (!field.value) say(old); });
+      field.addEventListener('blur', () => { if (!field.value && !asking) say(lockWords); });
     });
 
     // Zoom Handlers
