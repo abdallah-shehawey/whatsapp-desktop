@@ -432,6 +432,84 @@ const start = ({ send, log, fetchAvatar, faceFor }) => {
     asks(isGroup(chat) ? 'getGlobalGroupNotificationReactionsEnabled'
                        : 'getGlobalNotificationReactionsEnabled', false);
 
+  /*
+   * An archived chat, with "Keep chats archived" on.
+   *
+   * The phone stopped ringing for one and this client went on ringing, because
+   * archiving was never asked about here. With the switch OFF there is nothing
+   * to ask: a new message takes the chat back out of the archive and it is an
+   * ordinary chat again. With it ON the chat stays where it was put, and
+   * WhatsApp treats it as muted -- its own chat list draws the muted bell on
+   * the row.
+   *
+   * The switch is WhatsApp's `archive` setting, { enabled, classic }, and
+   * WAWebSettingsGetters.getShowArchiveV2 reads it as `enabled && !classic`.
+   * The model is WAWebSettingsModel's default export, which window.require
+   * hands back as the module itself -- measured: no `.default` on it -- so
+   * both shapes are accepted. Calling the getter with `.default` threw
+   * "Getter was called with undefined data".
+   */
+  const archiveKept = chat => {
+    try { if (!chat || chat.archive !== true) return false; } catch (e) { return false; }
+    try {
+      const getters = grab('WAWebSettingsGetters');
+      const module = grab('WAWebSettingsModel');
+      const model = module && (module.default || module);
+      if (getters && typeof getters.getShowArchiveV2 === 'function' && model) {
+        const answer = getters.getShowArchiveV2(model);
+        if (typeof answer === 'boolean') return answer;
+      }
+      const setting = model && model.archive;
+      if (setting && typeof setting.enabled === 'boolean') return setting.enabled && !setting.classic;
+    } catch (e) {}
+    /* A build that stops answering gets the old behaviour, which is to announce
+       it: a banner too many beats a message the user never hears about. */
+    return false;
+  };
+
+  /*
+   * Whether WhatsApp would keep quiet about this message because its chat is
+   * kept archived. WAWebNotificationHelpers.isArchivedAndNotMentioned is the
+   * test its own message, comment and poll-vote notifications make, so it is
+   * asked first. The rule it applies, written out for the build that renames it:
+   * a direct chat stays quiet whatever arrives; a group still announces a
+   * message that names the user or replies to them, unless the user has muted
+   * the person who sent it. @all is not that: it gets through a muted group and
+   * it does not get through the archive.
+   */
+  const archivedQuiet = (chat, msg) => {
+    try {
+      const helpers = grab('WAWebNotificationHelpers');
+      if (helpers && typeof helpers.isArchivedAndNotMentioned === 'function') {
+        const answer = helpers.isArchivedAndNotMentioned(msg);
+        if (typeof answer === 'boolean') return answer;
+      }
+    } catch (e) {}
+    if (!archiveKept(chat)) return false;
+    if (!isGroup(chat)) return true;
+    let named = false;
+    try { named = (msg.mentionedJidList || []).some(isMe); } catch (e) {}
+    if (!named && aimedAtUs(msg) !== wording.REPLY_MARK) return true;
+    try {
+      const sender = chatOf(msg.author || msg.from);
+      return !!sender && isMuted(sender);
+    } catch (e) { return false; }
+  };
+
+  /* And for a reaction, which has no way through: WhatsApp's own
+     WAWebReactionNotificationUtils.isArchivedChat is getShowArchiveV2 and
+     chat.archive and nothing else. */
+  const archivedQuietForReaction = chat => {
+    try {
+      const utils = grab('WAWebReactionNotificationUtils');
+      if (utils && typeof utils.isArchivedChat === 'function') {
+        const answer = utils.isArchivedChat(chat);
+        if (typeof answer === 'boolean') return answer;
+      }
+    } catch (e) {}
+    return archiveKept(chat);
+  };
+
   /* -------------------------------------------------------------- pictures */
 
   /* The chat's own thumbnail, straight out of the store. This is the answer to
@@ -796,6 +874,7 @@ const start = ({ send, log, fetchAvatar, faceFor }) => {
     if (status && !aimed) return;
     if (!wanted(chat)) return;                       // WhatsApp's own switch is off
     if (isMuted(chat) && !aimed) return;             // muted, and not for the user
+    if (!status && archivedQuiet(chat, msg)) return; // archived and kept there
     /* "Only notify me if I am mentioned", asked of a group and of nothing else. */
     if (isGroup(chat) && onlyMentions() && !aimed) return;
     if (onScreen(chat)) {
@@ -1047,6 +1126,7 @@ const start = ({ send, log, fetchAvatar, faceFor }) => {
     if (!chat) return;
     if (!wanted(chat) || !reactionsWanted(chat)) return;
     if (isMuted(chat)) return;
+    if (archivedQuietForReaction(chat)) return;
     if (onScreen(chat)) return;
     if (!senders.length) return;
 

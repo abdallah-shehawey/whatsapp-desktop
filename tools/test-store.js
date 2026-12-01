@@ -23,7 +23,7 @@ const collection = models => {
     models,
     get length() { return models.length; },
     getModelsArray: () => models.slice(),
-    get: id => models.find(m => m.id._serialized === id) || null,
+    get: id => models.find(m => m.id._serialized === ((id && id._serialized) || id)) || null,
     on: (event, fn) => { (handlers[event] = handlers[event] || []).push(fn); },
     trigger: (event, ...args) => { for (const fn of handlers[event] || []) fn(...args); },
   };
@@ -126,9 +126,113 @@ const runFallback = async () => {
   delete require.cache[require.resolve('../src/page/store.js')];
 };
 
+/*
+ * An archived chat with "Keep chats archived" on, which the phone keeps quiet
+ * about and this client announced. The settings model is WhatsApp's shape:
+ * `archive` is { enabled, classic } and the switch is enabled && !classic.
+ */
+const runArchive = async () => {
+  const wid = id => ({ _serialized: id, server: id.split('@')[1] });
+  const dm = chat('old@c.us', { archive: true });
+  const club = chat('club@g.us', { archive: true });
+  const friend = chat('friend@c.us', {});
+  const carol = chat('carol@c.us', { mute: { expiration: -1 } });
+  const chats = collection([dm, club, friend, carol]);
+  const msgs = collection([]);
+  const reactions = collection([]);
+  const setting = { enabled: true, classic: false };
+  const modules = {
+    WAWebChatCollection: { ChatCollection: chats },
+    WAWebMsgCollection: { MsgCollection: msgs },
+    WAWebReactionsCollection: { ReactionsCollection: reactions },
+    WAWebUserPrefsMeUser: { isSerializedWidMe: s => s === 'me@c.us' },
+    WAWebUserPrefsNotifications: {
+      getGlobalNotificationReactionsEnabled: () => true,
+      getGlobalGroupNotificationReactionsEnabled: () => true,
+    },
+    /* window.require answers with the default export itself, as the live page
+       does: no `.default` on it. */
+    WAWebSettingsModel: { archive: setting },
+    WAWebSettingsGetters: {
+      getShowArchiveV2: model => !!model.archive.enabled && !model.archive.classic,
+    },
+  };
+  global.window = { require: name => {
+    if (!(name in modules)) throw new Error('unknown ' + name);
+    return modules[name];
+  } };
+
+  const sent = [];
+  const store = require('../src/page/store.js').start({
+    send: (channel, payload) => sent.push([channel, payload]),
+    log: () => {}, fetchAvatar: async () => '', faceFor: () => '',
+  });
+  await wait(1000);
+  check('the store comes up for the archive', store.ready, true);
+
+  /* Past the settle window without sitting through it. */
+  const realNow = Date.now;
+  Date.now = () => realNow() + 10000;
+
+  let n = 0;
+  const says = async (chatId, fields) => {
+    const before = sent.length;
+    msgs.trigger('add', Object.assign({
+      id: { fromMe: false, remote: wid(chatId), id: 'M' + (++n), _serialized: 'false_' + chatId + '_M' + n },
+      type: 'chat', body: 'hello', t: Date.now() / 1000,
+    }, fields));
+    await wait(20);
+    return sent.slice(before).some(([channel]) => channel === 'store-message');
+  };
+  const me = wid('me@c.us');
+
+  check('kept archived: a direct message is quiet', await says('old@c.us', {}), false);
+  check('kept archived: a reply in a direct chat is quiet too',
+        await says('old@c.us', { quotedParticipant: me }), false);
+  check('kept archived: an ordinary group message is quiet',
+        await says('club@g.us', { author: wid('bob@c.us') }), false);
+  check('kept archived: a group message naming the user is announced',
+        await says('club@g.us', { author: wid('bob@c.us'), mentionedJidList: [me] }), true);
+  check('kept archived: a reply to the user in a group is announced',
+        await says('club@g.us', { author: wid('bob@c.us'), quotedParticipant: me }), true);
+  check('kept archived: @all is not a way through',
+        await says('club@g.us', { author: wid('bob@c.us'), nonJidMentions: 1 }), false);
+  check('kept archived: a mention from somebody the user muted is quiet',
+        await says('club@g.us', { author: wid('carol@c.us'), mentionedJidList: [me] }), false);
+  check('a chat that is not archived still rings', await says('friend@c.us', {}), true);
+
+  const reacted = async () => {
+    const before = sent.length;
+    const row = {
+      id: { fromMe: true, remote: wid('old@c.us'), id: 'R' + (++n), _serialized: 'true_old@c.us_R' + n },
+      unreadSenders: [{ senderUserJid: wid('old@c.us'), reactionText: '👍' }],
+    };
+    reactions.trigger('add', row);
+    await wait(20);
+    return sent.slice(before).some(([channel]) => channel === 'store-message');
+  };
+  check('kept archived: a reaction is quiet', await reacted(), false);
+
+  /* The switch off: WhatsApp takes the chat out of the archive for the new
+     message, and until it does, the chat is an ordinary one. */
+  setting.enabled = false;
+  check('switch off: an archived chat rings', await says('old@c.us', {}), true);
+  check('switch off: so does a reaction in one', await reacted(), true);
+
+  /* And WhatsApp's own answer, when it has one, is the answer. */
+  setting.enabled = true;
+  modules.WAWebNotificationHelpers = { isArchivedAndNotMentioned: msg => msg.body === 'quiet' };
+  check('WhatsApp\'s own test is asked first (quiet)', await says('friend@c.us', { body: 'quiet' }), false);
+  check('WhatsApp\'s own test is asked first (rings)', await says('old@c.us', { body: 'loud' }), true);
+
+  Date.now = realNow;
+  delete require.cache[require.resolve('../src/page/store.js')];
+};
+
 (async () => {
   await run({ withGetter: true });
   await runFallback();
+  await runArchive();
   delete global.window;
   if (failures) { console.log('store: ' + failures + ' failure(s)'); process.exit(1); }
   console.log('store: all passed');
