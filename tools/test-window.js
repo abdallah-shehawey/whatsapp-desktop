@@ -631,5 +631,18 @@ for (const wayland of [false, true]) {
         t.calls.filter(call => call === 'maximize' || call === 'show'), ['show']);
 }
 
+/* The other accounts' views are the size of the window's root view, and follow
+   it when it changes on its own. Under XWayland the title bar mutter adds after
+   a maximise shrinks the client area by 37px with no 'resize' to say so, and a
+   view sized from getContentBounds() on 'resize' alone was left that much too
+   tall -- every account but the first cut off at the bottom. */
+{
+  const layout = main.slice(main.indexOf('const layoutViews = () =>'), main.indexOf('};', main.indexOf('const layoutViews = () =>')));
+  check('the account views are sized from the root view', /win\.contentView\.getBounds\(\)/.test(layout), true);
+  check('and not from getContentBounds()', /getContentBounds/.test(layout), false);
+  check('and follow the root view when it changes without a resize',
+        /win\.contentView\.on\('bounds-changed', layoutViews\)/.test(main), true);
+}
+
 console.log(failures ? `\n${failures} window check(s) failed` : '\nwindow checks pass');
 process.exitCode = failures ? 1 : 0;

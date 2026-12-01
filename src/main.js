@@ -2114,6 +2114,9 @@ const createWindow = () => {
      it is in: it is told its size, every time the window's changes. */
   for (const event of ['resize', 'maximize', 'unmaximize', 'enter-full-screen',
                        'leave-full-screen', 'restore', 'show']) win.on(event, layoutViews);
+  /* And when the client area changes without the window saying so -- the
+     title bar a compositor adds after a maximise. See layoutViews. */
+  win.contentView.on('bounds-changed', layoutViews);
   /* And the keyboard goes back to the account on screen when the window comes
      back, rather than to the window's own page underneath it. */
   win.on('focus', () => { if (shown && shown.view && alive(shown)) shown.contents.focus(); });
@@ -3435,10 +3438,19 @@ const configureSession = ses => {
   return ses;
 };
 
-/* A view is the size it is told, so every account's is told the window's. */
+/* A view is the size it is told, so every account's is told the window's --
+   the size of the window's own root view, which is what the first account's
+   page fills, and not getContentBounds().
+
+   Measured on GNOME under XWayland: maximising reports 2560x1384, and a few
+   milliseconds later mutter's title bar arrives and the client area becomes
+   2560x1347. Only the first of the two comes with a 'resize'. The views were
+   left 37px taller than the window, and every account but the first had its
+   composer and the bottom of its rail cut off. The root view does say
+   'bounds-changed' for both, so the views follow it (see createWindow). */
 const layoutViews = () => {
   if (!win || win.isDestroyed()) return;
-  const { width, height } = win.getContentBounds();
+  const { width, height } = win.contentView.getBounds();
   for (const page of pages.values()) if (page.view) page.view.setBounds({ x: 0, y: 0, width, height });
 };
 
@@ -3522,6 +3534,7 @@ const showAccount = (id, why) => {
   /* The rail is told before the view goes up, so the page coming forward has
      its new ring on its way rather than showing the old one first. */
   sendAccounts();
+  layoutViews();
   for (const one of pages.values()) if (one.view) one.view.setVisible(one === page);
   if (win.isFocused()) page.contents.focus();
   win.setTitle(windowTitle(page.title));
