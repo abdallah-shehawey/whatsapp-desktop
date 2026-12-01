@@ -26,7 +26,7 @@
 %global upstream whatsapp-desktop
 %global app_id io.github.abdallah_shehawey.dardasha
 Name:           dardasha
-Version:        1.10.19
+Version:        1.10.20
 Release:        1%{?dist}
 Summary:        Independent desktop client for WhatsApp Web
 # The Dardasha artwork is GPL-3.0-or-later and the AppStream metadata CC0-1.0.
@@ -101,6 +101,10 @@ grep -q '"id": "%{app_id}"' %{buildroot}%{_datadir}/%{name}/data/brand.json
 %{_mandir}/man1/%{name}.1*
 
 %changelog
+* Tue Dec 01 2026 Abdallah Shehawey <shehawey9@gmail.com> - 1.10.20-1
+- Stay quiet for chats kept in the archive, as the phone does
+- Keep the passcode field in Settings when a warning times out
+
 * Tue Dec 01 2026 Abdallah Shehawey <shehawey9@gmail.com> - 1.10.19-1
 - Count unread on the tray the way WhatsApp shows it
 - Switch the sidebar to Channels when a channel link opens
