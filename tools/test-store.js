@@ -229,10 +229,106 @@ const runArchive = async () => {
   delete require.cache[require.resolve('../src/page/store.js')];
 };
 
+/*
+ * Issue #28, the read that never left. WhatsApp's sendSeen claims the read
+ * (pendingSeenCount = unreadCount) before it sends it, and a failure that is
+ * not a server status leaves the claim behind, so every later attempt sends
+ * nothing. The open chat is looked at once, the claim is dropped and sendSeen
+ * asked again; what it answers is logged, and a failed retry restores the
+ * claim so the row looks as it did.
+ */
+const runStuckRead = async () => {
+  const wid = id => ({ _serialized: id, server: id.split('@')[1] });
+  const stuck = chat('shop@c.us', { unreadCount: 2, pendingSeenCount: 2, active: true });
+  stuck.msgs = collection([
+    { id: { fromMe: false }, type: 'chat' },
+    { id: { fromMe: true }, type: 'chat' },
+    { id: { fromMe: false }, type: 'ciphertext' },
+  ]);
+  const chats = collection([stuck]);
+  chats.getActive = () => chats.models.find(c => c.active) || null;
+  const stream = { available: true };
+  const asked = [];
+  let behaviour = 'fail';
+  const modules = {
+    WAWebChatCollection: { ChatCollection: chats },
+    WAWebMsgCollection: { MsgCollection: collection([]) },
+    WAWebStreamModel: { Stream: stream },
+    WAWebUpdateUnreadChatAction: {
+      sendSeen: async ({ chat: c, threadId, afterAvailable }) => {
+        asked.push({ pending: c.pendingSeenCount, threadId, afterAvailable });
+        if (behaviour === 'fail') {
+          c.pendingSeenCount = c.unreadCount;
+          const err = new Error('update chat table failed');
+          err.stack = 'Error: update chat table failed\n    at V (https://static.whatsapp.net/rsrc.php/v4/x/abc.js:1:2)';
+          throw err;
+        }
+        c.unreadCount = 0;
+        c.pendingSeenCount = 0;
+      },
+    },
+  };
+  global.window = { require: name => {
+    if (!(name in modules)) throw new Error('unknown ' + name);
+    return modules[name];
+  } };
+  const logs = [];
+  const store = require('../src/page/store.js').start({
+    send: () => {}, log: line => logs.push(line),
+    fetchAvatar: async () => '', faceFor: () => '', readCheckMs: 50,
+  });
+  await wait(1000);
+  check('the store comes up for the stuck read', store.ready, true);
+
+  /* Window away: WhatsApp sends no read then, and neither does this. */
+  chats.trigger('change:active', stuck, true);
+  await wait(120);
+  check('nothing is asked while the window is away', asked.length, 0);
+
+  store.setFocus(true);
+  await wait(120);
+  check('the stuck chat is asked again, with its claim dropped',
+        asked, [{ pending: 0, threadId: null, afterAvailable: false }]);
+  check('the failure is written down, with no name and no words from the chat',
+        logs.filter(l => l.startsWith('read:')),
+        ['read: a direct chat on screen still has 2 unread that WhatsApp counts as sent (ciphertext x1, chat x1); asking it again',
+         'read: WhatsApp could not mark it read: Error: update chat table failed [V (abc.js:1:2)]',
+         'read: WhatsApp still counts 2 unread after asking again']);
+  check('a failed retry leaves the row as it was', stuck.pendingSeenCount, 2);
+
+  /* Offline: the read is queued by WhatsApp itself, so it is not touched. */
+  stream.available = false;
+  behaviour = 'land';
+  store.setFocus(false);
+  store.setFocus(true);
+  await wait(120);
+  check('nothing is asked while the socket is down', asked.length, 1);
+
+  stream.available = true;
+  await wait(120);
+  check('the second retry lands once the socket is back', [asked.length, stuck.unreadCount], [2, 0]);
+  check('and says so', logs[logs.length - 1], 'read: it landed on attempt 3');
+
+  /* Marked unread by the user, and a claim WhatsApp has not made: left alone. */
+  const marked = chat('later@c.us', { unreadCount: 1, pendingSeenCount: 1, markedUnread: true, active: false });
+  const fresh = chat('new@c.us', { unreadCount: 3, pendingSeenCount: 0, active: false });
+  chats.models.push(marked, fresh);
+  for (const c of [marked, fresh]) {
+    stuck.active = false;
+    for (const o of [marked, fresh]) o.active = o === c;
+    chats.trigger('change:active', c, true);
+    await wait(120);
+  }
+  check('a chat marked unread, or one WhatsApp has not claimed, is left alone', asked.length, 2);
+
+  delete require.cache[require.resolve('../src/page/store.js')];
+};
+
 (async () => {
   await run({ withGetter: true });
   await runFallback();
   await runArchive();
+  await runStuckRead();
   delete global.window;
   if (failures) { console.log('store: ' + failures + ' failure(s)'); process.exit(1); }
   console.log('store: all passed');

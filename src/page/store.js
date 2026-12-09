@@ -99,7 +99,7 @@ const PENDING = 'ciphertext';
    `case "call_log"` among the message types it writes a body for. */
 const CALL = 'call_log';
 
-const start = ({ send, log, fetchAvatar, faceFor }) => {
+const start = ({ send, log, fetchAvatar, faceFor, readCheckMs = 12000 }) => {
   /* `window` itself is checked, not just the registry on it. This module is a
      plain CommonJS file and the test rig loads it as one, outside the sandbox it
      builds for the page -- so the first thing it meets is a world with no window
@@ -140,6 +140,8 @@ const start = ({ send, log, fetchAvatar, faceFor }) => {
     const callMod    = grab('WAWebCallLogMsgData.flow');
     const storyMod   = grab('WAWebStatusNotificationUtils');
     const storyNav   = grab('WAWebStatusNavigateTo');
+    const unreadMod  = grab('WAWebUpdateUnreadChatAction');
+    const streamMod  = grab('WAWebStreamModel');
 
     return {
       chats, msgs,
@@ -161,6 +163,9 @@ const start = ({ send, log, fetchAvatar, faceFor }) => {
          and the web client already share rather than a route invented here. */
       stories: storyMod,
       storyNav,
+      /* Marking a chat read, and whether the socket is up -- see checkRead. */
+      unread: unreadMod,
+      stream: streamMod && streamMod.Stream,
     };
   };
 
@@ -1249,6 +1254,161 @@ const start = ({ send, log, fetchAvatar, faceFor }) => {
     }, 250);
   };
 
+  /* ------------------------------------------------- a read that never left */
+
+  /*
+   * Issue #28, the half the counter above could not reach: a conversation
+   * opened here goes blank beside its name, and every reload brings its unread
+   * messages back.
+   *
+   * Read in WhatsApp's own code (WAWebUpdateUnreadChatAction.sendSeen): before
+   * it sends a read it writes `pendingSeenCount = unreadCount`, and the row
+   * shows unreadCount minus that -- nothing. If the send then fails with a
+   * server status, the pending count is put back. If it fails with anything
+   * else, it is not. The chat is left claiming a read that never went out, so
+   * the next attempt finds nothing to send and reports success: the reporter's
+   * "the first Mark as read fails, the second works, and it is back after
+   * Ctrl+R". Only a reload clears that, and the reload shows the truth.
+   *
+   * So the chat on screen is looked at once WhatsApp has had time to send its
+   * read. If it still claims one that never landed, the claim is dropped and
+   * WhatsApp's own sendSeen is asked again, twice at most a session, and what it
+   * answers goes to the log: a failure that passes on a retry is fixed, and one
+   * that does not is finally written down, where before it vanished inside
+   * WhatsApp's own promise chain. A retry that still leaves messages unread
+   * puts the claim back, so the row looks the way it did before this ran.
+   *
+   * Only the open chat, with the window in front and the socket up -- the same
+   * moment WhatsApp itself sends a read -- and never a chat the user marked
+   * unread. Nothing in the log names the chat or quotes it: the kind of chat,
+   * the counts and the kinds of message are what tell one failure from another.
+   */
+  const READ_CHECK_MS = readCheckMs;
+  const READ_RETRIES = 2;
+  const readTries = new Map();      // chat id -> retries spent this session
+  let readTimer = 0;
+
+  const kindOfChat = chat => {
+    try {
+      const server = chat && chat.id && chat.id.server;
+      if (server === 'g.us') return 'group';
+      if (server === 'broadcast') return 'broadcast';
+      if (server === 'newsletter') return 'channel';
+      if (server === 'lid') return 'direct (lid)';
+      if (server === 'c.us') return 'direct';
+      return String(server || 'unknown');
+    } catch (e) { return 'unknown'; }
+  };
+
+  /* The types of the newest messages the user did not send, as many as are
+     counted unread: "chat x1, ciphertext x1". A message that never decrypted
+     on this device is the first thing to rule out, and this rules it out. */
+  const kindsOfUnread = (chat, count) => {
+    const tally = new Map();
+    try {
+      const held = chat.msgs;
+      const all = held && (held.getModelsArray ? held.getModelsArray() : held.models);
+      if (!all) return 'messages not loaded';
+      let left = count;
+      for (let i = all.length - 1; i >= 0 && left > 0; i--) {
+        const msg = all[i];
+        if (!msg || (msg.id && msg.id.fromMe)) continue;
+        const type = String(msg.type || 'unknown');
+        tally.set(type, (tally.get(type) || 0) + 1);
+        left--;
+      }
+    } catch (e) { return 'messages unreadable'; }
+    if (!tally.size) return 'no received messages loaded';
+    return [...tally].map(([type, n]) => type + ' x' + n).join(', ');
+  };
+
+  const describe = err => {
+    if (!err) return 'no reason given';
+    let said = '';
+    try { said = (err.name || 'Error') + ': ' + (err.message || String(err)); } catch (e) { said = 'Error'; }
+    try {
+      const frames = String(err.stack || '').split('\n').slice(1, 4)
+        .map(line => line.trim().replace(/^at\s+/, '').replace(/https?:\/\/[^\s)]*\//g, ''))
+        .filter(Boolean);
+      if (frames.length) said += ' [' + frames.join(' < ') + ']';
+    } catch (e) {}
+    return said;
+  };
+
+  const counts = chat => {
+    try {
+      return {
+        raw: Number(chat.unreadCount) || 0,
+        pending: Number(chat.pendingSeenCount) || 0,
+        marked: chat.markedUnread === true,
+      };
+    } catch (e) { return null; }
+  };
+
+  const checkRead = () => {
+    readTimer = 0;
+    if (!S || !focused) return;
+    let chat = null;
+    try { chat = S.chats.getActive && S.chats.getActive(); } catch (e) { return; }
+    if (!chat) return;
+    const id = widOf(chat.id);
+    const now = counts(chat);
+    if (!id || !now) return;
+    if (now.raw <= 0) { readTries.delete(id); return; }
+    /* -1 is "marked unread", and so is the flag: the user asked for this. And a
+       pending count below the unread one is a read WhatsApp has not claimed,
+       which is not this. */
+    if (now.raw < 0 || now.marked || now.pending < now.raw) return;
+    /* Offline, WhatsApp queues the read for when the socket comes back, and
+       that is a read on its way, not one that was lost. */
+    if (S.stream && S.stream.available === false) { scheduleRead(); return; }
+
+    const spent = readTries.get(id) || 0;
+    if (spent >= READ_RETRIES) return;
+    readTries.set(id, spent + 1);
+
+    const sendSeen = S.unread && S.unread.sendSeen;
+    log('read: a ' + kindOfChat(chat) + ' chat on screen still has ' + now.raw +
+        ' unread that WhatsApp counts as sent (' + kindsOfUnread(chat, now.raw) + ')' +
+        (typeof sendSeen === 'function' ? '; asking it again' : '; WhatsApp\'s sendSeen is not where it was'));
+    if (typeof sendSeen !== 'function') return;
+
+    const putBack = () => {
+      const after = counts(chat);
+      if (!after) return;
+      if (after.raw <= 0) {
+        readTries.delete(id);
+        log('read: it landed on attempt ' + (spent + 2));
+        return;
+      }
+      log('read: WhatsApp still counts ' + after.raw + ' unread after asking again');
+      /* As it was: the row and the tray stay clear for the chat being read,
+         and the reload tells the truth, as it did before. */
+      if (!after.marked && after.pending < after.raw) {
+        try { chat.pendingSeenCount = after.raw; } catch (e) {}
+      }
+    };
+
+    try { chat.pendingSeenCount = 0; } catch (e) { return; }
+    let answer;
+    try {
+      answer = sendSeen({ chat, threadId: null, afterAvailable: false });
+    } catch (err) {
+      log('read: WhatsApp could not mark it read: ' + describe(err));
+      putBack();
+      return;
+    }
+    Promise.resolve(answer).then(putBack, err => {
+      log('read: WhatsApp could not mark it read: ' + describe(err));
+      putBack();
+    });
+  };
+
+  const scheduleRead = () => {
+    if (readTimer) clearTimeout(readTimer);
+    readTimer = setTimeout(checkRead, READ_CHECK_MS);
+  };
+
   /* ---------------------------------------------------------------- wiring */
 
   const wire = () => {
@@ -1304,6 +1464,9 @@ const start = ({ send, log, fetchAvatar, faceFor }) => {
       if (!id) return;
       send('store-read', { chat: id, unread: Number(unread) || 0 });
       recount();
+      /* Something new in the chat being read, which WhatsApp marks read as it
+         lands -- and which can be lost the same way an open's read can. */
+      try { if (focused && chat.active === true && Number(unread) > 0) scheduleRead(); } catch (e) {}
     });
     chats.on('change:unreadMentionCount', recount);
     chats.on('change:mute.expiration', recount);
@@ -1329,6 +1492,7 @@ const start = ({ send, log, fetchAvatar, faceFor }) => {
         return;
       }
       send('store-active', { chat: widOf(chat && chat.id) });
+      if (focused) scheduleRead();
     });
 
     if (reactions && typeof reactions.on === 'function') {
@@ -1493,7 +1657,7 @@ const start = ({ send, log, fetchAvatar, faceFor }) => {
     setFocus: value => {
       const was = focused;
       focused = !!value;
-      if (S && focused && !was) sayActive();
+      if (S && focused && !was) { sayActive(); scheduleRead(); }
     },
     setEnabled: value => { enabled = !!value; },
   };

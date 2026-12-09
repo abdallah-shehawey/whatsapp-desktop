@@ -254,6 +254,13 @@ const start = ({ log = () => {}, window: view = window } = {}) => {
         if (!chat || chat.hasPreloaded || chat.pendingInitialLoading || chat.isLocked) return;
         if (commands && commands.Cmd && commands.Cmd.isOfflineDeliveryEnd === false) return;
         if (chat.isNewsletter || String(chat.id && chat.id.server) === 'newsletter') return;
+        /* Nor a chat with something unread. WhatsApp opens that one at its first
+           unread message and loads around it, not back from the newest, so the
+           history fetched here is not what the open needs -- and the open is
+           also when WhatsApp sends the read, which is better left to run with
+           nothing of this client's beside it (issue #28). */
+        const unread = Number(chat.unreadCount);
+        if (unread > 0 || unread === -1 || chat.markedUnread === true) return;
         const msgs = chat.msgs;
         const state = msgs && msgs.msgLoadState;
         if (!msgs || !state || msgs.length >= enough || state.noEarlierMsgs ||

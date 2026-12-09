@@ -196,7 +196,11 @@ const rig = ({ stored = null, booted = ['WAWebVoipInit'], loader = true, refuse 
   assert.deepEqual(hover.jobs, ['b'], 'a sweep over rows fetches only the one the pointer stayed on');
   for (const [name, extra] of [['locked', { isLocked: true }], ['channel', { id: { server: 'newsletter' } }],
     ['loaded', { msgs: { length: 30, msgLoadState: {} } }], ['done', { hasPreloaded: true }],
-    ['empty', { msgs: { length: 1, msgLoadState: { noEarlierMsgs: true } } }]]) {
+    ['empty', { msgs: { length: 1, msgLoadState: { noEarlierMsgs: true } } }],
+    /* Issue #28: a chat with something unread opens at its first unread
+       message, and its read goes out on that open with nothing of ours beside it. */
+    ['unread', { unreadCount: 2 }], ['marked', { unreadCount: -1 }],
+    ['flagged', { markedUnread: true }]]) {
     action.preloadChatMessagesAction(chat(name, extra));
     await hover.advance(100);
     assert.ok(!hover.jobs.includes(name), name + ': not fetched');
