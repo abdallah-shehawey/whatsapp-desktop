@@ -296,17 +296,17 @@ const runStuckRead = async () => {
          'read: WhatsApp still counts 2 unread after asking again']);
   check('a failed retry leaves the row as it was', stuck.pendingSeenCount, 2);
 
-  /* Offline: the read is queued by WhatsApp itself, so it is not touched. */
+  /* Not counted as present: WhatsApp queues the read itself, so it is not touched. */
   stream.available = false;
   behaviour = 'land';
   store.setFocus(false);
   store.setFocus(true);
   await wait(120);
-  check('nothing is asked while the socket is down', asked.length, 1);
+  check('nothing is asked while WhatsApp counts the user away', asked.length, 1);
 
   stream.available = true;
   await wait(120);
-  check('the second retry lands once the socket is back', [asked.length, stuck.unreadCount], [2, 0]);
+  check('the second retry lands once the user is back', [asked.length, stuck.unreadCount], [2, 0]);
   check('and says so', logs[logs.length - 1], 'read: it landed on attempt 3');
 
   /* Marked unread by the user, and a claim WhatsApp has not made: left alone. */

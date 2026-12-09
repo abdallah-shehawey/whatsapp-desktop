@@ -163,7 +163,8 @@ const start = ({ send, log, fetchAvatar, faceFor, readCheckMs = 12000 }) => {
          and the web client already share rather than a route invented here. */
       stories: storyMod,
       storyNav,
-      /* Marking a chat read, and whether the socket is up -- see checkRead. */
+      /* Marking a chat read, and whether WhatsApp counts the user as present --
+         see checkRead. */
       unread: unreadMod,
       stream: streamMod && streamMod.Stream,
     };
@@ -1278,9 +1279,9 @@ const start = ({ send, log, fetchAvatar, faceFor, readCheckMs = 12000 }) => {
    * WhatsApp's own promise chain. A retry that still leaves messages unread
    * puts the claim back, so the row looks the way it did before this ran.
    *
-   * Only the open chat, with the window in front and the socket up -- the same
-   * moment WhatsApp itself sends a read -- and never a chat the user marked
-   * unread. Nothing in the log names the chat or quotes it: the kind of chat,
+   * Only the open chat, with the window in front and WhatsApp counting the
+   * user as present -- the moment WhatsApp itself sends a read -- and never a
+   * chat the user marked unread. Nothing in the log names the chat or quotes it: the kind of chat,
    * the counts and the kinds of message are what tell one failure from another.
    */
   const READ_CHECK_MS = readCheckMs;
@@ -1359,8 +1360,9 @@ const start = ({ send, log, fetchAvatar, faceFor, readCheckMs = 12000 }) => {
        pending count below the unread one is a read WhatsApp has not claimed,
        which is not this. */
     if (now.raw < 0 || now.marked || now.pending < now.raw) return;
-    /* Offline, WhatsApp queues the read for when the socket comes back, and
-       that is a read on its way, not one that was lost. */
+    /* Stream.available is presence, not the connection: WhatsApp sets it from
+       focus and activity, and while it is false sendSeen waits for it to come
+       back before sending. That is a read on its way, not one that was lost. */
     if (S.stream && S.stream.available === false) { scheduleRead(); return; }
 
     const spent = readTries.get(id) || 0;
