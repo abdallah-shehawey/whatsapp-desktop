@@ -1379,6 +1379,97 @@ const check = (label, got, want) => {
     delete sandbox.getComputedStyle;
   }
 
+  /* Closing the right-hand drawer: the width goes, then the page. A copy of
+     the page is put up where the drawer stood, on the frame the width goes,
+     and slid away to the side it came in from. */
+  {
+    const animations = [];
+    const sizes = [];
+    El.prototype.removeAttribute = function (name) { delete this.attrs[name]; };
+    El.prototype.cloneNode = function () {
+      const copy = el(this.tagName.toLowerCase(), { ...this.attrs }, this.text);
+      copy.nodeType = 1;
+      copy.animate = this.animate;
+      for (const kid of this.children) copy.append(kid.cloneNode(true));
+      return copy;
+    };
+    sandbox.Element = El;
+    sandbox.innerWidth = 1828;
+    sandbox.ResizeObserver = class { constructor(cb) { sizes.push(cb); } observe() {} };
+    sandbox.document.createElement = tag => { const node = el(tag, {}); node.style = {}; return node; };
+    let drawerShift = 0;
+    sandbox.getComputedStyle = node => ({ transform: node === drawer && drawerShift ? `matrix(1, 0, 0, 1, ${drawerShift}, 0)` : 'none' });
+    let drawerWidth = 548;
+    const drawer = el('div', { 'data-testid': 'drawer-right' });
+    drawer.getBoundingClientRect = () => ({ left: 1828 - drawerWidth + drawerShift, top: 0, width: drawerWidth, height: 980 });
+    drawer.matches = selector => drawer.closest(selector) === drawer;
+    const span = el('span', {});
+    const record = (run, frames, options) => { const a = { frames, options, cancel() {} }; animations.push(a); return a; };
+    const page = el('div', { 'data-testid': 'contact-info-drawer' }).append(el('img', { id: 'photo' }));
+    page.animate = (frames, options) => record(null, frames, options);
+    page.nodeType = 1;
+    drawer.append(span.append(page));
+    root.append(drawer);
+    Object.defineProperty(drawer, 'firstElementChild', { get() { return this.children[0] || null; } });
+    Object.defineProperty(span, 'firstElementChild', { get() { return this.children[0] || null; } });
+    const before = observers.length;
+    fire('animationstart', { target: drawer });
+    const mine = observers.slice(before);
+    const commit = records => { for (const observer of mine) observer.cb(records); };
+    const resized = () => { for (const cb of sizes) cb([]); };
+
+    drawerShift = 548; resized(); drawerShift = 0;
+    const next = el('div', { 'data-testid': 'media-links-docs' }).append(el('img', { id: 'thumb' }));
+    next.animate = page.animate;
+    next.nodeType = 1;
+    page.remove(); span.append(next);
+    commit([{ type: 'childList', target: span, removedNodes: [page], addedNodes: [next] }]);
+    resized();
+    check('a page swapped for the next inside an open drawer is no close', animations.length, 0);
+
+    drawerWidth = 0;
+    resized();
+    check('the frame the width goes, a copy of the page slides away to the right',
+          animations.length && animations[0].frames[1].transform, 'translate3d(100%, 0, 0)');
+    const host = sandbox.document.body.children.at(-1);
+    const copy = host && host.children[0];
+    check('in a box of its own where the drawer stands at rest -- read mid slide-in all the same -- outside the app',
+          !!copy && copy !== next && /left: 1280px/.test(host.style.cssText), true);
+    check('a copy that nothing looking for the drawer finds',
+          copy && [copy.getAttribute('data-testid'), copy.children[0].getAttribute('id')].join(), ',');
+    check('and no pointer reaches', /pointer-events: none/.test(host.style.cssText) && host.getAttribute('inert'), '');
+    next.remove();
+    commit([{ type: 'childList', target: span, removedNodes: [next], addedNodes: [] }]);
+    resized();
+    check('the page leaving afterwards is not a second close', animations.length, 1);
+    await sleep(700);
+    check('and the copy is gone when the slide is', host.parentNode, null);
+
+    /* A build that takes the page out first: the page it took is what slides. */
+    drawerWidth = 548;
+    const again = el('div', {});
+    again.animate = page.animate;
+    again.nodeType = 1;
+    span.append(again);
+    resized();
+    again.remove();
+    commit([{ type: 'childList', target: span, removedNodes: [again], addedNodes: [] }]);
+    drawerWidth = 0;
+    resized();
+    check('a page taken out before the width goes slides itself',
+          animations.length === 2 && sandbox.document.body.children.at(-1).children[0], again);
+    await sleep(700);
+
+    drawer.remove();
+    delete El.prototype.removeAttribute;
+    delete El.prototype.cloneNode;
+    delete sandbox.Element;
+    delete sandbox.innerWidth;
+    delete sandbox.ResizeObserver;
+    delete sandbox.document.createElement;
+    delete sandbox.getComputedStyle;
+  }
+
   console.log(failures ? '\n' + failures + ' failed' : '\nall checks pass');
   process.exit(failures ? 1 : 0);
 })();

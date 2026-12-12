@@ -2820,6 +2820,153 @@ const start = ({ send, on }) => {
 
   slideTheDrawer();
 
+  /*
+   * And out again. Closing the drawer had no motion at all. Measured on the
+   * live page 2026-12-12, frame by frame: the panel is nothing wide at +37ms,
+   * and at +49ms WhatsApp takes the page out of it -- the whole of contact
+   * info, 700 elements, out of [drawer-right] > span. The drawer was there,
+   * then it was not, and the conversation stood wider underneath.
+   *
+   * So a copy of the page is put up for the length of a slide, in a box of
+   * ours where the drawer stood -- outside the app, inert, answering to no
+   * pointer, with its ids and test ids taken off so that nothing looking for
+   * the drawer finds it -- and slid away to the side it came in from. The
+   * conversation already has its width underneath, and the slide uncovers it.
+   * Checked on the live page: the page's pictures draw in the copy, already
+   * decoded, and its colours come from variables on the root, which the box
+   * inherits as the app does.
+   *
+   * The width says when, and it has to be the width: a copy made when the
+   * page leaves stands up a frame late -- a window with no drawer, then the
+   * drawer back and sliding. The width is read by a ResizeObserver, which
+   * answers after layout and BEFORE paint, so the frame that would have shown
+   * the drawer gone shows the copy instead; the page is still mounted at that
+   * moment, in a panel nothing wide, and the copy is taken from it. Should a
+   * build take the page out first, React has let go of it for good, and the
+   * page it took is kept a moment and used itself when the width goes.
+   *
+   * A page taken out with the next put in its place -- contact info turning
+   * into "Media, links and docs" -- changes no width and is not a close.
+   */
+  const DRAWER_OUT_MS = 180;
+  const DRAWER_OUT_EASE = 'cubic-bezier(0.4, 0, 1, 1)';
+  /* How long a page taken out of a still-wide panel waits for the width. */
+  const DRAWER_TAKEN_MS = 250;
+  const slideTheDrawerOut = () => {
+    if (typeof MutationObserver !== 'function') return;
+    const watched = new WeakSet();
+    const nextFrame = fn => (typeof window.requestAnimationFrame === 'function'
+      ? window.requestAnimationFrame(fn) : setTimeout(fn, 16));
+    const leave = (box, page) => {
+      const parent = document.body || document.documentElement;
+      if (!box || !page || !parent || stillnessAsked() || document.visibilityState === 'hidden') return null;
+      if (typeof page.animate !== 'function' || typeof document.createElement !== 'function') return null;
+      const host = document.createElement('div');
+      host.setAttribute('aria-hidden', 'true');
+      host.setAttribute('inert', '');
+      host.style.cssText = 'position: fixed; pointer-events: none; overflow: hidden; contain: strict; ' +
+        `z-index: 2147483000; left: ${box.left}px; top: ${box.top}px; ` +
+        `width: ${box.width}px; height: ${box.height}px;`;
+      for (const el of [page, ...page.querySelectorAll('[data-testid], [id]')]) {
+        el.removeAttribute('data-testid');
+        el.removeAttribute('id');
+      }
+      host.append(page);
+      parent.append(host);
+      let gone = false;
+      const away = () => {
+        if (gone) return;
+        gone = true;
+        host.remove();
+      };
+      const toward = (box.left + box.width / 2 > (window.innerWidth || 0) / 2 ? 100 : -100) + '%';
+      try {
+        const run = page.animate(
+          [{ transform: 'none', opacity: 1 },
+           { transform: `translate3d(${toward}, 0, 0)`, opacity: 0.4 }],
+          { duration: DRAWER_OUT_MS, easing: DRAWER_OUT_EASE, fill: 'forwards' });
+        run.onfinish = away;
+        run.oncancel = away;
+      } catch (err) { away(); return null; }
+      setTimeout(away, DRAWER_OUT_MS + 400);
+      return away;
+    };
+    const watch = panel => {
+      if (watched.has(panel)) return;
+      watched.add(panel);
+      /* Where the drawer last stood open: by the time it is shut, it is
+         nothing wide. */
+      let stood = null;
+      let taken = null;
+      /* Where it stands at rest. The width lands while the slide in is still
+         running, and a box read then is a box a whole panel to the side --
+         measured: the copy stood at 1828 in a window 1828 wide, and slid away
+         out of sight. So the drawer's own transform is taken back out. */
+      const boxOf = () => {
+        let box = null;
+        try { box = panel.getBoundingClientRect(); } catch (err) { return null; }
+        if (!panel.isConnected || !(box.width > 0) || !(box.height > 0)) return null;
+        let dx = 0;
+        let dy = 0;
+        try {
+          const shape = getComputedStyle(panel).transform;
+          if (shape && shape.indexOf('(') > 0) {
+            const n = shape.slice(shape.indexOf('(') + 1, -1).split(',').map(parseFloat);
+            if (n.length === 6) { dx = n[4] || 0; dy = n[5] || 0; }
+            if (n.length === 16) { dx = n[12] || 0; dy = n[13] || 0; }
+          }
+        } catch (err) { /* no style to read: the box as drawn */ }
+        return { left: box.left - dx, top: box.top - dy, width: box.width, height: box.height };
+      };
+      const pageIn = () => {
+        const wrapper = panel.firstElementChild;
+        return wrapper && wrapper.firstElementChild;
+      };
+      const measured = typeof window.ResizeObserver === 'function';
+      const settle = () => {
+        const box = boxOf();
+        if (box) { stood = box; return; }
+        if (!stood) return;
+        const was = stood;
+        stood = null;
+        const page = pageIn();
+        if (page) leave(was, page.cloneNode(true));
+        else if (taken && Date.now() - taken.at <= DRAWER_TAKEN_MS) leave(was, taken.page);
+        taken = null;
+      };
+      const observer = new MutationObserver(records => {
+        for (const record of records) {
+          const wrapper = panel.firstElementChild;
+          if (record.target === panel && wrapper) observer.observe(wrapper, { childList: true });
+          if (record.target !== wrapper || !wrapper || wrapper.firstElementChild) continue;
+          for (const node of record.removedNodes || []) {
+            if (node.nodeType !== 1 || !node.querySelectorAll) continue;
+            if (measured) { taken = { page: node, at: Date.now() }; return; }
+            /* Nothing to read the width by: the page leaving is the close,
+               and a copy over a drawer still open a frame later comes down. */
+            const away = leave(stood || boxOf(), node);
+            if (away) nextFrame(() => { if (boxOf()) away(); });
+            return;
+          }
+        }
+      });
+      observer.observe(panel, { childList: true });
+      if (panel.firstElementChild) observer.observe(panel.firstElementChild, { childList: true });
+      stood = boxOf();
+      if (measured) {
+        try { new window.ResizeObserver(settle).observe(panel); }
+        catch (err) { /* no width to read: the page leaving is all there is */ }
+      }
+    };
+    addEventListener('animationstart', event => {
+      const panel = event.target;
+      if (!panel || typeof panel.matches !== 'function' || !panel.matches(DRAWER)) return;
+      watch(panel);
+    }, true);
+  };
+
+  slideTheDrawerOut();
+
   /* ------------------------------------------ the reply bar over the composer */
 
   /*
