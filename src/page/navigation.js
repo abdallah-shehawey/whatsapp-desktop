@@ -138,8 +138,14 @@ const start = ({ press, log, prepareChat = () => {}, window: view = window }) =>
    * banner, a link -- rises on what it has, and the rest fills in above the
    * last message when the database answers, which is how WhatsApp draws it.
    */
-  const RISE_PX = 12;
-  const RISE_MS = 240;
+  /* The rise, eased over its whole length. It was 12px in 240ms on an
+     ease-out so steep that half the travel was spent in the first two frames,
+     and after the long task WhatsApp's own click handler runs (80-120ms,
+     measured) those were the frames that went missing: the owner saw the
+     messages jump up rather than rise. */
+  const RISE_PX = 10;
+  const RISE_MS = 300;
+  const RISE_EASE = 'cubic-bezier(0.33, 1, 0.68, 1)';
   const reducedMotion = () => !!stillness?.matches;
   const motion = (element, frames, duration, easing = EASE) => {
     if (!element || reducedMotion() || typeof element.animate !== 'function') return null;
@@ -234,16 +240,82 @@ const start = ({ press, log, prepareChat = () => {}, window: view = window }) =>
     animate.__waQuiet = true;
     proto.animate = animate;
   };
+  /*
+   * The bottom of a conversation, kept while the rise runs.
+   *
+   * WhatsApp keeps a conversation that is at its bottom at its bottom as it
+   * grows, and decides what "at its bottom" is from where the last message
+   * stands. Any motion of the conversation moves that: measured on the live
+   * client 2026-12-12, a chat that opened at its bottom grew 17px some 50ms
+   * later, and with the messages still a few pixels into their rise WhatsApp
+   * left the scroll where it was -- the last message cut off under the
+   * composer for good. It did so with a rise of 6, 8, 10 and 12px alike, with
+   * the list inside the scroller moved instead of the scroller, and with a
+   * scale from the bottom edge; only a fade with no motion at all kept it at
+   * the bottom.
+   *
+   * So while the messages are moving, a conversation that opened at its
+   * bottom is kept there from here: a ResizeObserver answers after layout and
+   * before paint, so the frame that would have shown it short shows it at the
+   * bottom. It lets go when the rise is over, by which time WhatsApp can see
+   * the bottom again, or as soon as anything else -- the owner, or WhatsApp
+   * going to a message -- scrolls it away from there. A conversation that did
+   * not open at its bottom, on its unread messages or a message searched for,
+   * is not touched.
+   */
+  const BOTTOM_AFTER_MS = 150;
+  let bottomHold = null;
+  const fromBottom = scroller => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
+  const releaseBottom = () => {
+    const hold = bottomHold;
+    bottomHold = null;
+    if (!hold) return;
+    try { hold.observer.disconnect(); } catch (err) { /* already gone */ }
+    hold.scroller.removeEventListener?.('scroll', hold.away);
+    view.clearTimeout?.(hold.timer);
+  };
+  const holdBottom = (scroller, rise) => {
+    releaseBottom();
+    if (!rise || !scroller || typeof view.ResizeObserver !== 'function' ||
+        typeof scroller.scrollHeight !== 'number' || fromBottom(scroller) > 1) return;
+    const hold = { scroller, observer: null, away: null, timer: 0 };
+    const keep = () => {
+      if (bottomHold !== hold || fromBottom(scroller) <= 1) return;
+      scroller.scrollTop = scroller.scrollHeight;
+    };
+    hold.away = () => { if (bottomHold === hold && fromBottom(scroller) > 1) releaseBottom(); };
+    try {
+      hold.observer = new view.ResizeObserver(keep);
+      hold.observer.observe(scroller);
+      for (const child of scroller.children || []) hold.observer.observe(child);
+    } catch (err) { return; }
+    scroller.addEventListener?.('scroll', hold.away, { passive: true });
+    bottomHold = hold;
+    const done = () => {
+      if (bottomHold !== hold) return;
+      view.clearTimeout?.(hold.timer);
+      hold.timer = view.setTimeout(() => { if (bottomHold === hold) releaseBottom(); }, BOTTOM_AFTER_MS);
+    };
+    rise.addEventListener?.('finish', done);
+    rise.addEventListener?.('cancel', done);
+    /* However the rise ends, or if its frames never come. */
+    hold.timer = view.setTimeout(() => { if (bottomHold === hold) releaseBottom(); }, RISE_MS + 1500);
+  };
   const cancelChatMotion = () => {
     for (const animation of chatMotions) animation.cancel();
     chatMotions = [];
+    releaseBottom();
   };
   const animateChat = (main, switching) => {
     cancelChatMotion();
     /* The messages rise from below on every open. They already have a
        compositor layer for scrolling (src/style.js), so this moves that layer
        and never the frame or the wallpaper behind it. */
-    const rise = reveal(main.querySelector(MESSAGES) || main.querySelector(BODY), RISE_PX, 0, RISE_MS);
+    const scroller = main.querySelector(MESSAGES);
+    const rise = motion(scroller || main.querySelector(BODY),
+      [{ transform: `translate3d(0, ${RISE_PX}px, 0)`, opacity: 0 }, { transform: 'none', opacity: 1 }],
+      RISE_MS, RISE_EASE);
+    holdBottom(scroller, rise);
     if (!switching) {
       /* The header and composer slide in from the side the chat list is on,
          as the conversation takes the place of the empty panel. */

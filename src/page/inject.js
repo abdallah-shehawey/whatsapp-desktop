@@ -3842,7 +3842,7 @@ const start = ({ send, on }) => {
      *
      * Every reading is taken against the scroller's own top, not the window's.
      * The chat's entrance moves the whole conversation by a transform on the
-     * scroller -- it rises 12px into place on every open (navigation.js) --
+     * scroller -- it rises 10px into place on every open (navigation.js) --
      * and a reading taken while it ran and compared after it had settled came
      * out wrong by what was left of the rise: measured on the first message
      * sent after opening a chat, a 54.5px travel parked at 61, so the

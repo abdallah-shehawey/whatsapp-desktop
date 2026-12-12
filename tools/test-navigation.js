@@ -3,7 +3,7 @@
 const assert = require('assert');
 const { start } = require('../src/page/navigation.js');
 
-const rig = ({ reduced = false, rtl = false, registry = true, beforeHtml = false, deferRestore = false, scheduled = false, preparation = false } = {}) => {
+const rig = ({ reduced = false, rtl = false, registry = true, beforeHtml = false, deferRestore = false, scheduled = false, preparation = false, scroll = null } = {}) => {
   const handlers = {};
   let update, selected, main = null, active = '', last = 'old', cancelled = 0;
   let layers = [], covered = false, back = false;
@@ -15,6 +15,10 @@ const rig = ({ reduced = false, rtl = false, registry = true, beforeHtml = false
      rows the conversation draws. */
   let history = null, rowCount = 1;
   let animations = [], presses = 0, timers = [], frames = [], restores = 0;
+  /* A conversation that scrolls, for the rigs that ask for one: where it opens
+     (`scroll`, its metrics), clamped the way a browser clamps scrollTop. */
+  const resizeObservers = [];
+  let nextScroll = scroll;
   let clock = 1000;
   const restore = { cancelPendingLastActiveChatRestore: () => cancelled++,
     openLastActiveChatIfNotLocked: () => { restores++; return Promise.resolve(); } };
@@ -24,7 +28,8 @@ const rig = ({ reduced = false, rtl = false, registry = true, beforeHtml = false
     getAttribute(key) { return this.attributes[key] ?? null; },
     removeAttribute(key) { delete this.attributes[key]; },
     animate(frames, options) {
-      const a = { target: this, frames, options, cancel() { this.cancelled = true; this.playState = 'idle'; } };
+      const a = { target: this, frames, options, events: {}, cancel() { this.cancelled = true; this.playState = 'idle'; },
+        addEventListener(type, fn) { this.events[type] = fn; } };
       if (preparation) {
         a.playState = 'running';
         a.pause = () => { a.playState = 'paused'; };
@@ -78,6 +83,11 @@ const rig = ({ reduced = false, rtl = false, registry = true, beforeHtml = false
     addEventListener: (type, cb) => { handlers[type] = cb; },
     setTimeout: cb => timers.push(cb),
     ...(deferRestore || scheduled ? { requestAnimationFrame: cb => frames.push(cb) } : {}),
+    ...(scroll ? { ResizeObserver: class {
+      constructor(cb) { this.cb = cb; this.targets = []; resizeObservers.push(this); }
+      observe(target) { this.targets.push(target); }
+      disconnect() { this.disconnected = true; }
+    } } : {}),
     MutationObserver: class {
       constructor(cb) { update = cb; }
       observe(target) { assert.equal(target, document, 'startup observes the document before html exists'); }
@@ -113,6 +123,18 @@ const rig = ({ reduced = false, rtl = false, registry = true, beforeHtml = false
         const body = animatedElement('body'), messages = animatedElement('messages'), header = animatedElement('header'), footer = animatedElement('footer');
         messages.querySelector = () => ({ getAttribute: () => messageKey });
         messages.querySelectorAll = () => new Array(rowCount).fill({});
+        if (nextScroll) {
+          let top = 0;
+          Object.assign(messages, { scrollHeight: nextScroll.height, clientHeight: nextScroll.client,
+            children: [{ name: 'rows' }], listeners: {},
+            addEventListener(type, fn) { this.listeners[type] = fn; },
+            removeEventListener(type, fn) { if (this.listeners[type] === fn) delete this.listeners[type]; } });
+          Object.defineProperty(messages, 'scrollTop', {
+            get: () => top,
+            set: value => { top = Math.max(0, Math.min(value, messages.scrollHeight - messages.clientHeight)); },
+          });
+          messages.scrollTop = nextScroll.top;
+        }
         main = animatedElement('frame');
         main.querySelector = selector => selector.includes('conversation-panel-body') ? (bodyReady ? body : null)
           : selector.includes('conversation-panel-messages') ? (bodyReady ? messages : null)
@@ -180,7 +202,10 @@ const rig = ({ reduced = false, rtl = false, registry = true, beforeHtml = false
     setCovered: on => { covered = on; },
     setBack: on => { back = on; },
     drain: () => { const pending = timers; timers = []; pending.forEach(cb => cb()); },
-    get state() { return { last, cancelled, animations, presses, restores }; },
+    messages: () => main && main.querySelector('[data-testid="conversation-panel-messages"]'),
+    nextOpensAt: metrics => { nextScroll = metrics; },
+    resize: () => resizeObservers.forEach(o => { if (!o.disconnected) o.cb([]); }),
+    get state() { return { last, cancelled, animations, presses, restores, resizeObservers }; },
   };
 };
 
@@ -572,7 +597,7 @@ assert.ok(!rapidClose.state.last, 'closing then changing tabs before paint canno
   coming.open('a'); coming.paint();
   const [messages, ...rest] = coming.state.animations;
   assert.equal(messages.target.name, 'messages');
-  assert.deepEqual(messages.frames[0], { transform: 'translate3d(0, 12px, 0)', opacity: 0 },
+  assert.deepEqual(messages.frames[0], { transform: 'translate3d(0, 10px, 0)', opacity: 0 },
     'the messages rise into place from below');
   assert.deepEqual(rest.map(a => a.target.name), ['header', 'footer']);
   coming.paint();
@@ -586,7 +611,7 @@ assert.ok(!rapidClose.state.last, 'closing then changing tabs before paint canno
   switching.setHistory({ ...idle, length: 1, isLoadingEarlierMsgs: true }); switching.open('b'); switching.paint();
   const swap = switching.state.animations.slice(3);
   assert.deepEqual(swap.map(a => a.target.name), ['messages', 'header']);
-  assert.deepEqual(swap[0].frames[0], { transform: 'translate3d(0, 12px, 0)', opacity: 0 },
+  assert.deepEqual(swap[0].frames[0], { transform: 'translate3d(0, 10px, 0)', opacity: 0 },
     'a switch rises the same way, loaded or not');
   switching.paint();
   assert.ok(swap[0].played, 'and is never held for its history');
@@ -596,6 +621,60 @@ assert.ok(!rapidClose.state.last, 'closing then changing tabs before paint canno
   const hidden = rig({ scheduled: true, preparation: true });
   hidden.setHistory({ ...idle, length: 1 }); hidden.open('a'); hidden.paint(); hidden.hide();
   assert.ok(hidden.state.animations[0].cancelled, 'a window going away before the first frame shows the messages as they are');
+}
+
+/* WhatsApp keeps a conversation at its bottom as it grows -- the ticks under
+   the owner's own last message and a reaction under a bubble are both drawn
+   after the first frame -- but not while the conversation is moving.
+   Measured on the live client: the rise left the last message 17px short,
+   under the composer, for good. While the rise runs, a conversation that
+   opened at its bottom is kept there from here. */
+{
+  const AT_BOTTOM = { height: 2000, client: 900, top: 1100 };
+  const bottom = rig({ scroll: AT_BOTTOM });
+  bottom.open('a');
+  const messages = bottom.messages();
+  const [rise] = bottom.state.animations;
+  assert.equal(rise.target, messages, 'the rise is the scroller\'s');
+  assert.deepEqual(rise.frames[0], { transform: 'translate3d(0, 10px, 0)', opacity: 0 });
+  assert.equal(rise.options.duration, 300, 'eased over 300ms, not spent in its first two frames');
+  const [watch] = bottom.state.resizeObservers;
+  assert.ok(watch && watch.targets.includes(messages) && watch.targets.includes(messages.children[0]),
+    'a conversation that opened at its bottom has its size and its rows watched while it rises');
+  messages.scrollHeight += 17; bottom.resize();
+  assert.equal(messages.scrollTop, 1117, 'grown 17px by a reaction under the last message, it is still at its bottom');
+  messages.clientHeight -= 20; bottom.resize();
+  assert.equal(messages.scrollTop, 1137, 'and when the composer takes room from it');
+  messages.scrollTop = 700; messages.listeners.scroll();
+  assert.ok(watch.disconnected, 'scrolled away from the bottom -- the owner, or WhatsApp going to a message -- it is let go');
+  messages.scrollHeight += 40; bottom.resize();
+  assert.equal(messages.scrollTop, 700, 'and nothing pulls it back down');
+
+  const done = rig({ scroll: AT_BOTTOM });
+  done.open('a');
+  const doneMessages = done.messages();
+  done.state.animations[0].events.finish();
+  doneMessages.scrollHeight += 17; done.resize();
+  assert.equal(doneMessages.scrollTop, 1117, 'kept a moment past the end of the rise, until WhatsApp can see the bottom again');
+  done.drain();
+  assert.ok(done.state.resizeObservers[0].disconnected, 'and then left to WhatsApp');
+
+  const unread = rig({ scroll: { height: 2000, client: 900, top: 400 } });
+  unread.open('a');
+  assert.equal(unread.state.resizeObservers.length, 0, 'a conversation opened on its unread messages is not touched');
+
+  const switching = rig({ scroll: AT_BOTTOM });
+  switching.open('a');
+  const first = switching.state.resizeObservers[0];
+  switching.open('b', true);
+  assert.ok(first.disconnected, 'a switch lets go of the conversation it leaves');
+  assert.equal(switching.state.resizeObservers.length, 2, 'and keeps the one it opens');
+  switching.close();
+  assert.ok(switching.state.resizeObservers[1].disconnected, 'closing the chat lets go of it too');
+
+  const still = rig({ scroll: AT_BOTTOM, reduced: true });
+  still.open('a');
+  assert.equal(still.state.resizeObservers.length, 0, 'with no rise, WhatsApp keeps its own bottom');
 }
 
 console.log('navigation checks pass');
