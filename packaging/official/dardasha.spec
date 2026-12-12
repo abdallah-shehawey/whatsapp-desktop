@@ -26,7 +26,7 @@
 %global upstream whatsapp-desktop
 %global app_id io.github.abdallah_shehawey.dardasha
 Name:           dardasha
-Version:        1.10.22
+Version:        1.10.23
 Release:        1%{?dist}
 Summary:        Independent desktop client for WhatsApp Web
 # The Dardasha artwork is GPL-3.0-or-later and the AppStream metadata CC0-1.0.
@@ -101,6 +101,9 @@ grep -q '"id": "%{app_id}"' %{buildroot}%{_datadir}/%{name}/data/brand.json
 %{_mandir}/man1/%{name}.1*
 
 %changelog
+* Sat Dec 12 2026 Abdallah Shehawey <shehawey9@gmail.com> - 1.10.23-1
+- Choose the theme from a picker that draws each one in its own colours
+
 * Sat Dec 12 2026 Abdallah Shehawey <shehawey9@gmail.com> - 1.10.22-1
 - Let WhatsApp's other notifications through, such as its notification test
 - Ask for the passcode before it is replaced or removed
