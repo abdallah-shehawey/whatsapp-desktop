@@ -26,7 +26,7 @@
 %global upstream whatsapp-desktop
 %global app_id io.github.abdallah_shehawey.dardasha
 Name:           dardasha
-Version:        1.10.24
+Version:        1.10.25
 Release:        1%{?dist}
 Summary:        Independent desktop client for WhatsApp Web
 # The Dardasha artwork is GPL-3.0-or-later and the AppStream metadata CC0-1.0.
@@ -101,6 +101,9 @@ grep -q '"id": "%{app_id}"' %{buildroot}%{_datadir}/%{name}/data/brand.json
 %{_mandir}/man1/%{name}.1*
 
 %changelog
+* Sat Dec 12 2026 Abdallah Shehawey <shehawey9@gmail.com> - 1.10.25-1
+- Keep a chat at its last message while it opens, and ease its rise
+
 * Sat Dec 12 2026 Abdallah Shehawey <shehawey9@gmail.com> - 1.10.24-1
 - Open a chat with its messages at once instead of after its history
 - Let the Chats drawers and settings pages slide as WhatsApp slides them
