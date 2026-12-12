@@ -26,7 +26,7 @@
 %global upstream whatsapp-desktop
 %global app_id io.github.abdallah_shehawey.dardasha
 Name:           dardasha
-Version:        1.10.23
+Version:        1.10.24
 Release:        1%{?dist}
 Summary:        Independent desktop client for WhatsApp Web
 # The Dardasha artwork is GPL-3.0-or-later and the AppStream metadata CC0-1.0.
@@ -101,6 +101,13 @@ grep -q '"id": "%{app_id}"' %{buildroot}%{_datadir}/%{name}/data/brand.json
 %{_mandir}/man1/%{name}.1*
 
 %changelog
+* Sat Dec 12 2026 Abdallah Shehawey <shehawey9@gmail.com> - 1.10.24-1
+- Open a chat with its messages at once instead of after its history
+- Let the Chats drawers and settings pages slide as WhatsApp slides them
+- Raise the chat list in when a filter changes
+- Glide down to the latest message, and slide the drawer out on close
+- Ease in the connection page and the restart bar
+
 * Sat Dec 12 2026 Abdallah Shehawey <shehawey9@gmail.com> - 1.10.23-1
 - Choose the theme from a picker that draws each one in its own colours
 
