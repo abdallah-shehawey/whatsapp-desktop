@@ -3,8 +3,8 @@
  *
  * Under the Meta AI button, after a rule like the one WhatsApp draws between
  * its own groups of buttons: one round picture per account, the one on screen
- * ringed in the accent colour, the others carrying their unread count the way
- * the Chats button carries its own, and a plus at the end to add one more.
+ * ringed in the accent colour, each carrying its unread count the way the
+ * Chats button carries its own, and a plus at the end to add one more.
  * With a single account there is nothing to choose between, so the rail holds
  * the plus and nothing else.
  *
@@ -171,8 +171,10 @@ const model = (state, unread = {}) => {
       title: one.title || one.label || (state.words && state.words.adding) || '',
       picture: one.picture || '',
       current: one.id === self,
-      /* This page's own count is in WhatsApp's own Chats button. */
-      unread: one.id === self ? 0 : Math.max(0, Number(unread[one.id]) || 0),
+      /* Every account carries its count, the one on screen too: a number
+         that vanished the moment its account was opened read as messages
+         read, when nothing had been. It goes when WhatsApp says they are. */
+      unread: Math.max(0, Number(unread[one.id]) || 0),
     })) : [],
     add: state.canAdd ? { label: (state.words && state.words.add) || '' } : null,
   };

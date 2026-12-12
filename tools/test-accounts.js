@@ -143,8 +143,8 @@ try {
   const drawn = model(state, { [MAIN]: 3, [other]: 2 });
   check('the rail lists every account', drawn.accounts.map(one => one.id), [MAIN, other]);
   check('and rings the one on screen', drawn.accounts.map(one => one.current), [true, false]);
-  check('the one on screen carries no count: WhatsApp\'s own Chats button has it',
-        drawn.accounts.map(one => one.unread), [0, 2]);
+  check('every account carries its count, the one on screen too',
+        drawn.accounts.map(one => one.unread), [3, 2]);
   check('an account not yet scanned is called a new account', drawn.accounts[1].label, 'New Account');
   check('and there is a plus while there is room', drawn.add, { label: 'Add Account' });
   check('one account is a plus and nothing else',
@@ -155,8 +155,8 @@ try {
   const behind = model({ ...state, self: other, active: MAIN }, { [MAIN]: 3, [other]: 2 });
   check('a page rings its own account, which is the one on screen whenever it is',
         behind.accounts.map(one => one.current), [false, true]);
-  check('and carries the others\' counts, its own being in its Chats button',
-        behind.accounts.map(one => one.unread), [3, 0]);
+  check('and carries its own count as well as the others\'',
+        behind.accounts.map(one => one.unread), [3, 2]);
   check('a switch changes nothing a page draws',
         model({ ...state, active: other }, { [MAIN]: 3, [other]: 2 }), drawn);
   check('an app that does not say which page this is rings the one on screen',
