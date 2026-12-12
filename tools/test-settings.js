@@ -33,12 +33,18 @@ const settings = () => ({
   notifyEnabled: true, notifySound: true, outgoingSound: false,
   zoom: 1.0, fontSize: 16, font: 'PoetsenOne',
   chatCards: false,
-  /* The client sends the palettes themselves so the window can draw each swatch
-     in the colours it would apply. dark and light are deliberately NOT among
-     them -- they are two of the three modes above the row. */
+  /* The client sends every theme's colours so the picker can draw each one as
+     a small window in them -- Dark and Light as well, which are two of the
+     three modes and are drawn there, not again among the palettes. */
   palettes: {
-    oled: { name: 'OLED Black', bg: '#000000', text: '#f5f5f5', accent: '#00a884' },
-    nord: { name: 'Nord', bg: '#2e3440', text: '#eceff4', accent: '#88c0d0' },
+    dark: { name: 'Dark', bg: '#111b21', card: '#202c33', border: '#2a3942', text: '#e9edef',
+            textMuted: '#8696a0', accent: '#00a884', incomingBubble: '#202c33', outgoingBubble: '#005c4b' },
+    light: { name: 'Light', bg: '#f0f2f5', card: '#ffffff', border: '#d1d7db', text: '#111b21',
+             textMuted: '#667781', accent: '#00a884', incomingBubble: '#ffffff', outgoingBubble: '#d9fdd3' },
+    oled: { name: 'OLED Black', bg: '#000000', card: '#0c0c0c', border: '#1f1f1f', text: '#f5f5f5',
+            textMuted: '#9e9e9e', accent: '#00a884', incomingBubble: '#121212', outgoingBubble: '#003e33' },
+    nord: { name: 'Nord', bg: '#2e3440', card: '#3b4252', border: '#4c566a', text: '#eceff4',
+            textMuted: '#d8dee9', accent: '#88c0d0', incomingBubble: '#3b4252', outgoingBubble: '#434c5e' },
   },
   spellcheck: true,
   spellcheckLanguages: 'en-US',
@@ -65,7 +71,10 @@ const settings = () => ({
 const node = id => ({
   id,
   checked: false, disabled: false, value: '', textContent: '', hidden: false,
-  style: {}, dataset: {}, options: [],
+  /* The theme picker colours each tile through custom properties, which only
+     setProperty can write. */
+  style: { setProperty(name, value) { this[name] = value; } },
+  dataset: {}, options: [],
   classes: new Set(),
   selected: false,
   /* A <select multiple> answers with the options that are picked, and the
@@ -117,9 +126,18 @@ const open = async (file, answer, before = () => {}) => {
   assert.deepStrictEqual([...ids].filter(id => !used.has(id)), [],
                          file + ': in the markup but never wired');
 
+  /* What the markup hides to begin with, so the stub starts the way the page
+     does -- the theme picker is shut until its row is pressed. */
+  const hiddenIds = new Set();
+  for (const [tag] of html.matchAll(/<[a-z][^>]*>/gi)) {
+    const id = /\bid="([^"]+)"/.exec(tag);
+    if (id && /\shidden(?=[\s>=])/.test(tag)) hiddenIds.add(id[1]);
+  }
+
   const nodes = new Map([...ids].map(id => {
     const el = node(id);
     el.classList.owner = el;
+    el.hidden = hiddenIds.has(id);
     return [id, el];
   }));
 
@@ -202,54 +220,81 @@ const open = async (file, answer, before = () => {}) => {
     }
 
     /* The theme lives here and only here: it came out of the tray menu, so this
-       is the one way to it and it had better work. */
-    await w.el('themeLight').fire('click');
+       is the one way to it and it had better work. One row names what is in
+       force and opens the picker, and the picker draws every theme as a tile. */
+    assert.strictEqual(w.el('themeName').textContent, 'Dark', 'the row names the theme in force');
+    assert.strictEqual(w.el('themeSheet').hidden, true, 'and the picker starts shut');
+
+    const modes = () => w.el('themeModes').options;
+    const tiles = () => [...modes(), ...w.el('themePalettes').options];
+    const tile = key => tiles().find(b => b.dataset.theme === key);
+    const lit = () => tiles().filter(b => b.classes.has('active')).map(b => b.dataset.theme);
+
+    assert.deepStrictEqual(modes().map(b => b.dataset.theme), ['system', 'dark', 'light'],
+                           'the three modes, in their order');
+    assert.deepStrictEqual(w.el('themePalettes').options.map(b => b.dataset.theme), ['oled', 'nord'],
+                           'then the palettes the client sent, without Dark and Light a second time');
+    assert.deepStrictEqual(lit(), ['dark'], 'one tile is marked, the one in force');
+
+    /* Each tile is drawn in the colours it would apply, and System in both of
+       the looks it moves between. */
+    const layers = key => tile(key).options[0].options;
+    assert.strictEqual(layers('oled')[0].style['--p-bg'], '#000000', 'a palette in its own background');
+    assert.strictEqual(layers('nord')[0].style['--p-accent'], '#88c0d0', 'and its own accent');
+    assert.deepStrictEqual(layers('system').map(layer => layer.style['--p-bg']), ['#f0f2f5', '#111b21'],
+                           'System is Light with Dark cut across it');
+
+    await w.el('themeCurrent').fire('click');
+    assert.strictEqual(w.el('themeSheet').hidden, false, 'the row opens the picker');
+    assert.strictEqual(w.el('mainContainer').inert, true, 'and the window behind it goes inert');
+
+    await tile('light').fire('click');
     assert.deepStrictEqual(w.called.pop(), ['theme', 'light']);
-    assert.ok(w.el('themeLight').classList.contains('active'), 'and the button says so');
-    assert.ok(!w.el('themeDark').classList.contains('active'), 'one at a time');
+    assert.deepStrictEqual(lit(), ['light'], 'one at a time');
+    assert.strictEqual(w.el('themeName').textContent, 'Light', 'and the row says so');
+    assert.strictEqual(w.el('themeSheet').hidden, true, 'a choice shuts the picker');
+    assert.strictEqual(w.el('mainContainer').inert, false, 'and gives the window back');
 
     w.el('autostartToggle').checked = false;
     await w.el('autostartToggle').fire('change');
     assert.deepStrictEqual(w.called.pop(), ['autostart', false]);
 
-    /*
-     * The way back from a palette.
-     *
-     * Choosing a palette leaves all three buttons above unlit -- correctly,
-     * none of them is in force -- and that reads as "nothing is selected"
-     * rather than "a palette has taken over", so there was no visible way back
-     * to WhatsApp's own colours at all. The first swatch in the row is it.
-     */
-    const swatches = () => w.el('paletteRow').options;
-    const swatch = key => swatches().find(b => b.dataset.theme === key);
-    const lit = () => swatches().filter(b => b.classes.has('active')).map(b => b.dataset.theme);
-
-    assert.deepStrictEqual(swatches().map(b => b.dataset.theme), ['default', 'oled', 'nord'],
-                           'Default leads the row, then the palettes the client sent');
-    /* The window opened on `dark`, which is a mode and not a palette. */
-    assert.deepStrictEqual(lit(), ['default'], 'with no palette on, Default is what is lit');
-
-    await swatch('oled').fire('click');
+    /* A palette, named by its own name. */
+    await w.el('themeCurrent').fire('click');
+    await tile('oled').fire('click');
     assert.deepStrictEqual(w.called.pop(), ['theme', 'oled']);
-    assert.deepStrictEqual(lit(), ['oled'], 'and Default goes out when a palette comes on');
-    for (const id of ['themeSystem', 'themeDark', 'themeLight']) {
-      assert.ok(!w.el(id).classList.contains('active'),
-                id + ' is not in force while a palette is -- which is what Default is for');
-    }
+    assert.deepStrictEqual(lit(), ['oled']);
+    assert.strictEqual(w.el('themeName').textContent, 'OLED Black');
 
-    await swatch('default').fire('click');
-    assert.deepStrictEqual(w.called.pop(), ['theme', 'system'], 'Default takes the palette off');
-    assert.deepStrictEqual(lit(), ['default']);
-    assert.ok(w.el('themeSystem').classList.contains('active'), 'and the modes are back in force');
+    /* The way back from a palette is any of the three modes, in the same
+       picker: there is no separate "Default" to find any more. */
+    await w.el('themeCurrent').fire('click');
+    await tile('system').fire('click');
+    assert.deepStrictEqual(w.called.pop(), ['theme', 'system'], 'System takes the palette off');
+    assert.deepStrictEqual(lit(), ['system']);
 
-    /* Pressing it again does nothing. It is a way BACK and not a fourth mode:
-       an owner sitting on Dark who presses it should not be moved to System. */
-    await w.el('themeDark').fire('click');
-    assert.deepStrictEqual(w.called.pop(), ['theme', 'dark']);
+    /* Choosing what is already in force asks the client for nothing. */
+    await w.el('themeCurrent').fire('click');
     const quiet = w.called.length;
-    await swatch('default').fire('click');
-    assert.strictEqual(w.called.length, quiet, 'already default: nothing was asked of the client');
-    assert.ok(w.el('themeDark').classList.contains('active'), 'and Dark is left exactly as it was');
+    await tile('system').fire('click');
+    assert.strictEqual(w.called.length, quiet, 'already in force: nothing was asked of the client');
+    assert.strictEqual(w.el('themeSheet').hidden, true, 'and the picker shut all the same');
+
+    /* A click beside the sheet shuts it, and a click on the sheet does not;
+       Escape and the cross shut it too. */
+    const sheet = w.el('themeSheet');
+    await w.el('themeCurrent').fire('click');
+    sheet.listeners.click.forEach(fn => fn({ target: w.el('themeSheetPanel') }));
+    assert.strictEqual(sheet.hidden, false, 'a click inside the picker leaves it up');
+    sheet.listeners.click.forEach(fn => fn({ target: sheet }));
+    assert.strictEqual(sheet.hidden, true, 'a click beside it shuts it');
+    await w.el('themeCurrent').fire('click');
+    sheet.listeners.keydown.forEach(fn => fn({ key: 'Escape', preventDefault() {} }));
+    assert.strictEqual(sheet.hidden, true, 'Escape shuts it');
+    await w.el('themeCurrent').fire('click');
+    await w.el('themeSheetClose').fire('click');
+    assert.strictEqual(sheet.hidden, true, 'and so does its cross');
+    assert.strictEqual(w.called.length, quiet, 'none of which changed the theme');
 
     /* The chat list as cards. The rule is only in the sheet while this is on --
        see CHAT_CARDS in src/style.js -- so the switch has to reach the client

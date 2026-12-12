@@ -51,9 +51,9 @@ ipcMain.handle('settings:get', () => ({
   outgoingSound: false,
   zoom: 1.0,
   fontSize: 16,
-  palettes: Object.fromEntries(Object.entries(require('../src/themes.js').THEMES)
-    .filter(([k]) => k !== 'dark' && k !== 'light')
-    .map(([k, p]) => [k, { name: p.name, bg: p.bg, text: p.text, accent: p.accent }])),
+  /* Every theme's colours, as settingsPalettes in src/main.js sends them, so
+     the theme picker draws each theme in them. */
+  palettes: require('../src/themes.js').THEMES,
   followDesktopAccent: true,
   forceX11: false,
   hardwareAcceleration: true,

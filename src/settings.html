@@ -10,7 +10,7 @@
 </head>
 <body>
 
-  <div class="header">
+  <div class="header" id="mainHeader">
     <div class="header-title">
       <svg viewBox="0 0 24 24">
         <path d="M12.004 2c-5.523 0-10 4.477-10 10 0 1.766.458 3.424 1.259 4.871L2 22l5.304-1.233A9.957 9.957 0 0 0 12.004 22c5.523 0 10-4.477 10-10s-4.477-10-10-10zm0 18.2a8.163 8.163 0 0 1-4.168-1.139l-.299-.178-3.093.719.734-2.996-.195-.312A8.156 8.156 0 0 1 3.804 12c0-4.521 3.682-8.2 8.2-8.2 4.522 0 8.2 3.679 8.2 8.2 0 4.521-3.678 8.2-8.2 8.2z"/>
@@ -25,40 +25,34 @@
     </button>
   </div>
 
-  <div class="container">
+  <div class="container" id="mainContainer">
 
     <!-- Theme Section. This is where the theme lives, and the only place it
-         does: it was in the tray menu as well, two ways to the same three
-         buttons, and the one in the menu came back out. -->
+         does: it was in the tray menu as well, two ways to the same choice,
+         and the one in the menu came back out.
+
+         One row, which says what is in force and opens the picker. Every
+         choice laid out in the card at once was three buttons over a row of
+         pills, and a pill told nothing of what its palette looks like until it
+         was on. The picker (themeSheet, at the end of this page) draws each
+         theme as a small window in its own colours instead. -->
     <div class="section">
       <div class="section-title" data-i18n>Theme</div>
       <div class="card">
-        <div class="theme-grid">
-          <button class="theme-option" data-theme="system" id="themeSystem">
-            <svg viewBox="0 0 24 24">
-              <path d="M20 3H4c-1.1 0-2 .9-2 2v11c0 1.1.9 2 2 2h3l-1 2v1h12v-1l-1-2h3c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 13H4V5h16v11z"/>
+        <button class="theme-current" id="themeCurrent" type="button" aria-haspopup="dialog" aria-expanded="false">
+          <span class="theme-thumb" id="themeThumb"></span>
+          <span class="theme-current-info">
+            <span class="theme-current-name" id="themeName"></span>
+            <span class="theme-current-desc" id="themeDesc"></span>
+          </span>
+          <span class="theme-current-action">
+            <span data-i18n>Change</span>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M9.29 6.71a1 1 0 0 0 0 1.41L13.17 12l-3.88 3.88a1 1 0 1 0 1.42 1.41l4.59-4.58a1 1 0 0 0 0-1.42l-4.59-4.58a1 1 0 0 0-1.42 0z"/>
             </svg>
-            <span data-i18n>System</span>
-          </button>
-          <button class="theme-option active" data-theme="dark" id="themeDark">
-            <svg viewBox="0 0 24 24">
-              <path d="M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.389 5.389 0 0 1-4.4 2.26 5.403 5.403 0 0 1-5.4-5.4c0-1.81.89-3.42 2.26-4.4-.44-.06-.9-.1-1.36-.1z"/>
-            </svg>
-            <span data-i18n>Dark</span>
-          </button>
-          <button class="theme-option" data-theme="light" id="themeLight">
-            <svg viewBox="0 0 24 24">
-              <path d="M12 7c-2.76 0-5 2.24-5 5s2.24 5 5 5 5-2.24 5-5-2.24-5-5-5zM2 13h2c.55 0 1-.45 1-1s-.45-1-1-1H2c-.55 0-1 .45-1 1s.45 1 1 1zm18 0h2c.55 0 1-.45 1-1s-.45-1-1-1h-2c-.55 0-1 .45-1 1s.45 1 1 1zM11 2v2c0 .55.45 1 1 1s1-.45 1-1V2c0-.55-.45-1-1-1s-1 .45-1 1zm0 18v2c0 .55.45 1 1 1s1-.45 1-1v-2c0-.55-.45-1-1-1s-1 .45-1 1zM5.99 4.58a.996.996 0 0 0-1.41 0 .996.996 0 0 0 0 1.41l1.06 1.06c.39.39 1.03.39 1.41 0s.39-1.03 0-1.41L5.99 4.58zm12.37 12.37a.996.996 0 0 0-1.41 0 .996.996 0 0 0 0 1.41l1.06 1.06c.39.39 1.03.39 1.41 0s.39-1.03 0-1.41l-1.06-1.06zm1.06-10.96a.996.996 0 0 0 0-1.41.996.996 0 0 0-1.41 0l-1.06 1.06c-.39.39-.39 1.03 0 1.41s1.03.39 1.41 0l1.06-1.06zM7.05 18.36a.996.996 0 0 0 0-1.41.996.996 0 0 0-1.41 0l-1.06 1.06c-.39.39-.39 1.03 0 1.41s1.03.39 1.41 0l1.06-1.06z"/>
-            </svg>
-            <span data-i18n>Light</span>
-          </button>
-        </div>
-        <!-- The palettes, under the three modes above rather than beside them:
-             those three decide what the client's own windows look like, and a
-             palette decides what the page does. Each swatch is drawn in its own
-             colours, because a list of names tells you nothing. -->
-        <div class="palette-row" id="paletteRow"></div>
-        <div class="row" style="border:0;padding-top:4px">
+          </span>
+        </button>
+        <div class="row">
           <div class="row-info">
             <div class="row-title" data-i18n>Follow the Desktop Accent</div>
             <div class="row-desc" data-i18n>Take the accent from pywal or Hyprland, if either has written one</div>
@@ -361,13 +355,42 @@
 
   </div>
 
+  <!-- The theme picker, over the whole window while it is open. Every theme
+       is a small window drawn in its own colours, so a palette is seen before
+       it is chosen rather than after. See openThemes below. -->
+  <div class="theme-sheet-backdrop" id="themeSheet" hidden>
+    <div class="theme-sheet" id="themeSheetPanel" role="dialog" aria-modal="true">
+      <div class="theme-sheet-head">
+        <span class="theme-sheet-title" data-i18n>Choose a theme</span>
+        <button class="close-btn" id="themeSheetClose" type="button" data-i18n-title title="Close">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+      <div class="theme-sheet-body">
+        <div class="theme-group-title" data-i18n>Modes</div>
+        <div class="theme-tiles" id="themeModes" role="radiogroup"></div>
+        <div class="theme-group-title" data-i18n>Palettes</div>
+        <div class="theme-tiles" id="themePalettes" role="radiogroup"></div>
+      </div>
+    </div>
+  </div>
+
   <script src="panel-i18n.js"></script>
   <script>
-    const themeButtons = {
-      system: document.getElementById('themeSystem'),
-      dark: document.getElementById('themeDark'),
-      light: document.getElementById('themeLight'),
-    };
+    const themeCurrent = document.getElementById('themeCurrent');
+    const themeThumb = document.getElementById('themeThumb');
+    const themeName = document.getElementById('themeName');
+    const themeDesc = document.getElementById('themeDesc');
+    const themeSheet = document.getElementById('themeSheet');
+    const themeSheetPanel = document.getElementById('themeSheetPanel');
+    const themeSheetClose = document.getElementById('themeSheetClose');
+    const themeModes = document.getElementById('themeModes');
+    const themePalettes = document.getElementById('themePalettes');
+    const mainHeader = document.getElementById('mainHeader');
+    const mainContainer = document.getElementById('mainContainer');
 
     const autostartToggle = document.getElementById('autostartToggle');
     const closeToTrayToggle = document.getElementById('closeToTrayToggle');
@@ -385,7 +408,6 @@
     const chatCardsToggle = document.getElementById('chatCardsToggle');
     const mprisToggle = document.getElementById('mprisToggle');
     const lockBtn = document.getElementById('lockBtn');
-    const paletteRow = document.getElementById('paletteRow');
     const accentToggle = document.getElementById('accentToggle');
     const cacheDesc = document.getElementById('cacheDesc');
     const clearCacheBtn = document.getElementById('clearCacheBtn');
@@ -403,33 +425,32 @@
     const spellLangDesc = document.getElementById('spellLangDesc');
 
     let currentZoom = 1.0;
-    /* Which theme is in force, so the Default swatch can tell "already default,
-       do nothing" from "a palette is on, take it off". */
+    /* Which theme is in force: the row above the picker names it, the picker
+       marks it, and choosing it again only closes the picker. */
     let currentTheme = 'system';
+    /* Every theme's colours as the client sent them (settingsPalettes in
+       src/main.js): Dark and Light, and the palettes after them. */
+    let palettes = {};
 
     const MODES = ['system', 'dark', 'light'];
 
     function applyThemeToUI(theme) {
       const chosen = theme || 'system';
       currentTheme = chosen;
-      /* This window is drawn in one of three looks whatever is chosen: a
+      /* This window is drawn in one of the three looks whatever is chosen: a
          palette is for the page, and the client's own windows follow the mode
-         underneath it, which the client works out from the palette's own
-         background. Anything that is not one of the three is left to the
-         attribute the client set when the window was opened. */
-      if (MODES.includes(chosen)) {
-        document.documentElement.setAttribute('data-theme', chosen);
+         underneath it. The client works that mode out from the palette's own
+         background (themeMode in src/main.js) and hands it to Chromium as the
+         desktop's preference, so a palette puts this window on System, which
+         lands on that same mode. Left as it was, the window stayed light after
+         Light and then Nord were chosen. */
+      document.documentElement.setAttribute('data-theme', MODES.includes(chosen) ? chosen : 'system');
+      showCurrentTheme();
+      for (const tile of themeTiles()) {
+        const on = tile.dataset.theme === chosen;
+        tile.classList.toggle('active', on);
+        tile.setAttribute('aria-checked', on ? 'true' : 'false');
       }
-      Object.keys(themeButtons).forEach(t => {
-        themeButtons[t].classList.toggle('active', t === chosen);
-      });
-      paletteRow.querySelectorAll('.palette-swatch').forEach(b => {
-        /* The Default swatch stands for all three of the modes above, so it is
-           lit by any of them rather than by a name of its own. */
-        b.classList.toggle('active', b.dataset.theme === 'default'
-          ? MODES.includes(chosen)
-          : b.dataset.theme === chosen);
-      });
     }
 
     async function loadSettings() {
@@ -438,6 +459,7 @@
         const data = await window.api.getSettings();
         if (!data) return;
 
+        drawThemes(data.palettes || {});
         applyThemeToUI(data.theme);
         // The family the client draws the page in, put in front of the generic.
         if (data.font) {
@@ -451,7 +473,6 @@
         notifyToggle.checked = !!data.notifyEnabled;
         notifySoundToggle.checked = !!data.notifySound;
         outgoingSoundToggle.checked = !!data.outgoingSound;
-        drawPalettes(data.palettes || {}, data.theme);
         accentToggle.checked = !!data.followDesktopAccent;
         stealthToggle.checked = !!data.privacyStealth;
         autoBlurToggle.checked = !!data.privacyAutoBlur;
@@ -473,12 +494,90 @@
       }
     }
 
-    // Theme Handlers
-    Object.keys(themeButtons).forEach(theme => {
-      themeButtons[theme].addEventListener('click', async () => {
-        applyThemeToUI(theme);
-        if (window.api) await window.api.setTheme(theme);
-      });
+    /* The theme picker. It opens from the row and shuts on Escape, on its
+       cross, on a click beside it, or once a theme is chosen. While it is up
+       the rest of the window is inert, so Tab stays among the themes and
+       nothing behind the picker can be pressed by accident. */
+    themeSheetPanel.setAttribute('aria-label', t('Choose a theme'));
+    themeModes.setAttribute('aria-label', t('Modes'));
+    themePalettes.setAttribute('aria-label', t('Palettes'));
+
+    /* A desktop that asked for less motion gets the picker in one step, as
+       every other motion of this client's already does. */
+    const stillnessAsked = () => typeof matchMedia !== 'function'
+      || matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const SHEET_MS = 180;
+    /* Counted up on every open and close, so a close that is still fading out
+       never hides a picker that was opened again in the meantime. */
+    let sheetTurn = 0;
+
+    function openThemes() {
+      if (!themeSheet.hidden && themeSheet.classList.contains('open')) return;
+      const turn = ++sheetTurn;
+      themeSheet.hidden = false;
+      mainHeader.inert = true;
+      mainContainer.inert = true;
+      themeCurrent.setAttribute('aria-expanded', 'true');
+      const show = () => { if (turn === sheetTurn) themeSheet.classList.add('open'); };
+      /* Two frames later, so the closed picker is drawn once and opening it
+         is a transition rather than a jump. */
+      if (stillnessAsked() || typeof requestAnimationFrame !== 'function') show();
+      else requestAnimationFrame(() => requestAnimationFrame(show));
+      const tiles = themeTiles();
+      const chosen = tiles.find(tile => tile.dataset.theme === currentTheme) || tiles[0];
+      if (chosen) chosen.focus();
+    }
+
+    function closeThemes() {
+      if (themeSheet.hidden) return;
+      const turn = ++sheetTurn;
+      themeSheet.classList.remove('open');
+      themeCurrent.setAttribute('aria-expanded', 'false');
+      mainHeader.inert = false;
+      mainContainer.inert = false;
+      const hide = () => { if (turn === sheetTurn) themeSheet.hidden = true; };
+      if (stillnessAsked()) hide();
+      else setTimeout(hide, SHEET_MS);
+      themeCurrent.focus();
+    }
+
+    async function pickTheme(key) {
+      if (key === currentTheme) { closeThemes(); return; }
+      applyThemeToUI(key);
+      /* Shut a moment after the choice, so the mark is seen to move to it. */
+      if (stillnessAsked()) closeThemes();
+      else {
+        const turn = sheetTurn;
+        setTimeout(() => { if (turn === sheetTurn) closeThemes(); }, 140);
+      }
+      if (window.api) await window.api.setTheme(key);
+    }
+
+    themeCurrent.addEventListener('click', openThemes);
+    themeSheetClose.addEventListener('click', closeThemes);
+    /* A click on the dimmed window around the picker, not on the picker. */
+    themeSheet.addEventListener('click', event => {
+      if (event.target === themeSheet) closeThemes();
+    });
+    /* Escape, and the arrow keys between the tiles. A row holds three, so up
+       and down move by three. Enter and Space are the buttons' own. */
+    themeSheet.addEventListener('keydown', event => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeThemes();
+        return;
+      }
+      const tiles = themeTiles();
+      const at = tiles.indexOf(document.activeElement);
+      if (at < 0) return;
+      const step = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: 3, ArrowUp: -3 }[event.key];
+      let next = -1;
+      if (step) next = Math.min(tiles.length - 1, Math.max(0, at + step));
+      else if (event.key === 'Home') next = 0;
+      else if (event.key === 'End') next = tiles.length - 1;
+      if (next < 0) return;
+      event.preventDefault();
+      tiles[next].focus();
     });
 
     // Autostart Handler
@@ -511,54 +610,121 @@
       if (window.api) await window.api.setSetting('notifications.outgoing-sound', outgoingSoundToggle.checked);
     });
 
-    /* The palettes. Drawn from what the client sent rather than hard-coded
-       here, so adding one to src/themes/palettes.js is the whole change.
+    /*
+     * The themes, each drawn as a small window in its own colours: the chat
+     * list beside a chat, a bubble each way, and the accent on an unread badge
+     * and on the send button. A name says nothing about what a palette looks
+     * like, and the pills that stood here showed only a background and a dot.
+     * The colours are the client's own, so adding a palette to
+     * src/themes/palettes.js is still the whole change.
      *
-     * The first swatch is not a palette and is drawn like one on purpose.
-     * Choosing a palette leaves all three buttons above unlit -- which is
-     * correct, none of them is in force any more -- and that reads as "nothing
-     * is selected" rather than as "a palette has taken over", so there was no
-     * visible way back to WhatsApp's own colours. "Default" is that way back,
-     * and it sits in the row the palette was chosen from rather than in the one
-     * above it, because undoing a choice belongs beside the choice.
-     *
-     * It is only ever a way BACK: when no palette is in force it is already
-     * what is in effect, and pressing it does nothing rather than quietly
-     * moving an owner who had asked for Dark onto System.
+     * System is the two looks it moves between, light and dark, split across
+     * one tile.
      */
-    const DEFAULT_SWATCH = { name: t('Default'), bg: '#0b141a', text: '#e9edef', accent: '#00a884' };
+    const PREVIEW_COLOURS = {
+      bg: 'bg', card: 'card', border: 'border', text: 'text', muted: 'textMuted',
+      accent: 'accent', in: 'incomingBubble', out: 'outgoingBubble',
+    };
 
-    function drawPalettes(palettes, current) {
-      paletteRow.textContent = '';
-      const onAPalette = Object.prototype.hasOwnProperty.call(palettes, current);
-      const swatch = (key, p, active, onPick) => {
+    function themeLabel(key) {
+      if (key === 'system') return t('System');
+      if (key === 'dark') return t('Dark');
+      if (key === 'light') return t('Light');
+      const palette = palettes[key];
+      return palette && typeof palette.name === 'string' ? palette.name : key;
+    }
+
+    function themeAbout(key) {
+      if (key === 'system') return t('Light or dark, following the desktop');
+      if (key === 'dark') return t('WhatsApp’s dark colours');
+      if (key === 'light') return t('WhatsApp’s light colours');
+      return t('A colour palette for the chats');
+    }
+
+    function piece(parent, className) {
+      const el = document.createElement('span');
+      el.className = className;
+      parent.appendChild(el);
+      return el;
+    }
+
+    /* One window's worth of a theme. The colours go on as custom properties
+       and window.css does the drawing, scaled to whatever box holds it. */
+    function previewLayer(key) {
+      const layer = document.createElement('span');
+      layer.className = 'tp-layer';
+      const colours = palettes[key] || {};
+      for (const [name, field] of Object.entries(PREVIEW_COLOURS)) {
+        if (typeof colours[field] === 'string') layer.style.setProperty('--p-' + name, colours[field]);
+      }
+      const list = piece(layer, 'tp-list');
+      piece(list, 'tp-bar');
+      for (let i = 0; i < 3; i++) {
+        const row = piece(list, i === 0 ? 'tp-row tp-row-on' : 'tp-row');
+        piece(row, 'tp-face');
+        const lines = piece(row, 'tp-lines');
+        piece(lines, 'tp-line');
+        piece(lines, 'tp-line tp-line-short');
+        if (i === 1) piece(row, 'tp-badge');
+      }
+      const chat = piece(layer, 'tp-chat');
+      piece(chat, 'tp-bar');
+      piece(chat, 'tp-bubble tp-in');
+      piece(chat, 'tp-bubble tp-out');
+      piece(chat, 'tp-bubble tp-in tp-short');
+      const compose = piece(chat, 'tp-compose');
+      piece(compose, 'tp-field');
+      piece(compose, 'tp-send');
+      return layer;
+    }
+
+    function preview(key) {
+      const box = document.createElement('span');
+      box.className = 'theme-preview';
+      box.setAttribute('aria-hidden', 'true');
+      if (key === 'system') {
+        box.appendChild(previewLayer('light'));
+        box.appendChild(previewLayer('dark'));
+      } else {
+        box.appendChild(previewLayer(key));
+      }
+      return box;
+    }
+
+    function themeTiles() {
+      return [...themeModes.querySelectorAll('.theme-tile'),
+              ...themePalettes.querySelectorAll('.theme-tile')];
+    }
+
+    /* The row that opens the picker: the theme in force, small, by name. */
+    function showCurrentTheme() {
+      themeName.textContent = themeLabel(currentTheme);
+      themeDesc.textContent = themeAbout(currentTheme);
+      themeThumb.textContent = '';
+      themeThumb.appendChild(preview(currentTheme));
+    }
+
+    function drawThemes(given) {
+      palettes = given && typeof given === 'object' ? given : {};
+      const tile = (row, key) => {
         const b = document.createElement('button');
-        b.className = 'palette-swatch' + (active ? ' active' : '');
+        b.type = 'button';
+        b.className = 'theme-tile';
         b.dataset.theme = key;
-        b.style.backgroundColor = p.bg;
-        b.style.color = p.text;
-        const dot = document.createElement('span');
-        dot.className = 'dot';
-        dot.style.backgroundColor = p.accent;
-        b.appendChild(dot);
-        b.appendChild(document.createTextNode(p.name));
-        b.addEventListener('click', onPick);
-        paletteRow.appendChild(b);
-        return b;
+        b.setAttribute('role', 'radio');
+        b.setAttribute('aria-checked', 'false');
+        b.appendChild(preview(key));
+        const label = piece(b, 'theme-tile-label');
+        piece(label, 'theme-tile-name').textContent = themeLabel(key);
+        piece(label, 'theme-tile-check');
+        b.addEventListener('click', () => pickTheme(key));
+        row.appendChild(b);
       };
-
-      swatch('default', DEFAULT_SWATCH, !onAPalette, async () => {
-        if (!Object.prototype.hasOwnProperty.call(palettes, currentTheme)) return;
-        applyThemeToUI('system');
-        if (window.api) await window.api.setTheme('system');
-      }).title = t('WhatsApp’s own colours, and the three above back in force');
-
-      Object.keys(palettes).forEach(key => {
-        swatch(key, palettes[key], current === key, async () => {
-          applyThemeToUI(key);
-          if (window.api) await window.api.setTheme(key);
-        });
-      });
+      themeModes.textContent = '';
+      themePalettes.textContent = '';
+      MODES.forEach(key => tile(themeModes, key));
+      Object.keys(palettes).filter(key => !MODES.includes(key))
+        .forEach(key => tile(themePalettes, key));
     }
 
     /* The dictionaries, drawn from what Chromium answered rather than from a

@@ -208,85 +208,406 @@ body {
   transition: all 0.25s ease;
 }
 
-/* Theme Segmented Control */
-.theme-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
-  padding: 10px;
+/* The theme, as one row that says what is in force and opens the picker. */
+.theme-current {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 12px 14px;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--border-color);
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
 }
 
-.theme-option {
+.theme-current:hover { background-color: var(--bg-card-hover); }
+
+.theme-current:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.theme-thumb {
+  display: block;
+  flex: 0 0 auto;
+}
+
+.theme-thumb .theme-preview {
+  width: 78px;
+  height: 48px;
+  border-radius: 7px;
+}
+
+.theme-current-info {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 12px 6px;
-  background-color: var(--bg-secondary);
-  border: 2px solid transparent;
-  border-radius: 8px;
-  cursor: pointer;
-  transition: all 0.2s ease;
-  color: var(--text-secondary);
-  font-weight: 500;
-  font-size: 14.5px;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
 }
 
-.theme-option svg {
-  width: 22px;
-  height: 22px;
-  fill: currentColor;
-}
-
-.theme-option:hover {
-  background-color: var(--bg-card-hover);
+.theme-current-name {
+  font-size: 15.5px;
+  font-weight: 600;
   color: var(--text-primary);
 }
 
-.theme-option.active {
-  border-color: var(--accent);
-  background-color: var(--accent-dim);
-  color: var(--accent);
-  font-weight: 600;
+.theme-current-desc {
+  font-size: 13.5px;
+  color: var(--text-secondary);
+  line-height: 1.35;
 }
 
-/* The palettes, under the three modes. A swatch is drawn in the colours it
-   would apply, because a row of names tells a reader nothing about what they
-   are choosing. */
-.palette-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 0 10px 12px;
-}
-
-.palette-swatch {
+.theme-current-action {
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 7px 11px 7px 8px;
-  border: 2px solid transparent;
-  border-radius: 8px;
-  cursor: pointer;
-  transition: all 0.2s ease;
+  gap: 2px;
+  flex: 0 0 auto;
+  padding: 6px 6px 6px 12px;
+  border-radius: 999px;
+  background-color: var(--accent-dim);
+  color: var(--accent);
+  font-size: 14px;
+  font-weight: 600;
+  transition: background-color 0.15s ease;
+}
+
+.theme-current:hover .theme-current-action {
+  background-color: color-mix(in srgb, var(--accent) 24%, transparent);
+}
+
+.theme-current-action svg {
+  width: 18px;
+  height: 18px;
+  fill: currentColor;
+}
+
+/*
+ * The theme picker: the window dimmed, and a sheet over it with every theme
+ * drawn as a small window. It covers the header too, and takes it out of the
+ * drag region while it is up, so a click beside the sheet closes it rather
+ * than starting a move of the window.
+ */
+.theme-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  background: rgba(0, 0, 0, 0.5);
+  -webkit-app-region: no-drag;
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+
+.theme-sheet-backdrop[hidden] { display: none; }
+
+.theme-sheet-backdrop.open { opacity: 1; }
+
+.theme-sheet {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-height: 100%;
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 16px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+  transform: translateY(10px) scale(0.98);
+  transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.theme-sheet-backdrop.open .theme-sheet { transform: none; }
+
+.theme-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 12px 6px 18px;
+}
+
+.theme-sheet-title {
+  font-size: 16.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.theme-sheet-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 2px 12px 14px;
+  overflow-y: auto;
+}
+
+.theme-group-title {
+  padding: 6px 6px 0;
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.8px;
+  color: var(--text-muted);
+}
+
+.theme-tiles {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.theme-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 6px 8px;
+  background: transparent;
+  border: 0;
+  border-radius: 12px;
+  color: var(--text-primary);
   font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.theme-tile:hover { background-color: var(--bg-card-hover); }
+
+.theme-tile:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.theme-tile .theme-preview {
+  width: 100%;
+  height: 86px;
+  border-radius: 9px;
+  box-shadow: 0 0 0 1px var(--border-color);
+  transition: box-shadow 0.15s ease, transform 0.15s ease;
+}
+
+.theme-tile:hover .theme-preview {
+  box-shadow: 0 0 0 1px var(--text-muted);
+  transform: translateY(-1px);
+}
+
+.theme-tile.active .theme-preview {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.theme-tile-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 18px;
+  padding: 0 2px;
   font-size: 13.5px;
   font-weight: 500;
 }
 
-.palette-swatch .dot {
-  width: 13px;
-  height: 13px;
-  border-radius: 50%;
-  flex: 0 0 auto;
+.theme-tile-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
-.palette-swatch:hover { filter: brightness(1.15); }
-
-.palette-swatch.active {
-  border-color: var(--accent);
+.theme-tile.active .theme-tile-label {
+  color: var(--accent);
   font-weight: 600;
+}
+
+/* The mark on the theme in force: a disc in the accent with a tick cut into
+   it, drawn rather than typed so it is the same in every font. */
+.theme-tile-check {
+  position: relative;
+  display: none;
+  flex: 0 0 auto;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background-color: var(--accent);
+}
+
+.theme-tile.active .theme-tile-check { display: block; }
+
+.theme-tile-check::after {
+  content: '';
+  position: absolute;
+  left: 6px;
+  top: 3px;
+  width: 4px;
+  height: 8px;
+  border: solid var(--bg-card);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .theme-sheet-backdrop,
+  .theme-sheet,
+  .theme-tile .theme-preview {
+    transition: none;
+  }
+  .theme-sheet { transform: none; }
+  .theme-tile:hover .theme-preview { transform: none; }
+}
+
+/*
+ * One theme as a small window: the chat list on the left with a bar over it,
+ * the chat on the right with a bubble each way and the compose bar, and the
+ * accent on an unread badge and on the send button. Every size is a share of
+ * the box (cqw, cqh), so the same pieces draw the thumbnail in the row and
+ * the tiles in the picker. The colours are custom properties set on the
+ * layer from the palette, with this window's own as the fallback.
+ */
+.theme-preview {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  container-type: size;
+  isolation: isolate;
+}
+
+.tp-layer {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  background-color: var(--p-bg, var(--bg-primary));
+}
+
+/* System: the second layer is dark, cut across the first. */
+.tp-layer + .tp-layer {
+  clip-path: polygon(64% 0, 100% 0, 100% 100%, 36% 100%);
+}
+
+.tp-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5cqh;
+  width: 37cqw;
+  flex: 0 0 auto;
+  background-color: var(--p-bg, var(--bg-primary));
+  border-inline-end: 1px solid var(--p-border, var(--border-color));
+}
+
+.tp-bar {
+  flex: 0 0 auto;
+  height: 15cqh;
+  background-color: var(--p-card, var(--bg-secondary));
+}
+
+.tp-row {
+  display: flex;
+  align-items: center;
+  gap: 2.4cqw;
+  height: 17cqh;
+  margin: 0 2.5cqw;
+  padding: 0 2cqw;
+  border-radius: 3cqh;
+}
+
+.tp-row-on { background-color: var(--p-card, var(--bg-secondary)); }
+
+.tp-face {
+  flex: 0 0 auto;
+  width: 11cqh;
+  height: 11cqh;
+  border-radius: 50%;
+  background-color: color-mix(in srgb, var(--p-muted, var(--text-secondary)) 60%, transparent);
+}
+
+.tp-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 2.4cqh;
+  flex: 1;
+  min-width: 0;
+}
+
+.tp-line {
+  height: 2.8cqh;
+  border-radius: 2cqh;
+  background-color: color-mix(in srgb, var(--p-text, var(--text-primary)) 78%, transparent);
+}
+
+.tp-line-short {
+  width: 64%;
+  background-color: color-mix(in srgb, var(--p-muted, var(--text-secondary)) 65%, transparent);
+}
+
+.tp-badge {
+  flex: 0 0 auto;
+  width: 6.5cqh;
+  height: 6.5cqh;
+  border-radius: 50%;
+  background-color: var(--p-accent, var(--accent));
+}
+
+.tp-chat {
+  display: flex;
+  flex-direction: column;
+  gap: 5.5cqh;
+  flex: 1;
+  min-width: 0;
+  background-color: color-mix(in srgb, var(--p-bg, var(--bg-primary)) 86%, #000);
+}
+
+.tp-chat > .tp-bar { margin-bottom: 1cqh; }
+
+.tp-bubble {
+  flex: 0 0 auto;
+  height: 10.5cqh;
+  margin: 0 4cqw;
+  border-radius: 3cqh;
+}
+
+.tp-in {
+  align-self: flex-start;
+  width: 30cqw;
+  background-color: var(--p-in, var(--bg-secondary));
+}
+
+.tp-out {
+  align-self: flex-end;
+  width: 34cqw;
+  background-color: var(--p-out, var(--accent-dim));
+}
+
+.tp-short { width: 19cqw; }
+
+.tp-compose {
+  display: flex;
+  align-items: center;
+  gap: 2.5cqw;
+  flex: 0 0 auto;
+  height: 15cqh;
+  margin-top: auto;
+  padding: 0 3cqw;
+  background-color: var(--p-card, var(--bg-secondary));
+}
+
+.tp-field {
+  flex: 1;
+  height: 7.5cqh;
+  border-radius: 4cqh;
+  background-color: color-mix(in srgb, var(--p-bg, var(--bg-primary)) 65%, var(--p-card, var(--bg-secondary)));
+}
+
+.tp-send {
+  flex: 0 0 auto;
+  width: 8.5cqh;
+  height: 8.5cqh;
+  border-radius: 50%;
+  background-color: var(--p-accent, var(--accent));
 }
 
 /* Setting Row */

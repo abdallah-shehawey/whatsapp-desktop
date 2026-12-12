@@ -3826,6 +3826,14 @@ const quit = () => {
    pages run Meta's script with contextIsolation off (see pagePreferences), so
    a setting, the passcode and the cache answer only to the window whose
    controls they are, and not to whatever else finds its way to the channel. */
+/* What the theme picker in Settings draws each theme with: a small window in
+   its colours, the chat list beside the chat, a bubble each way and the
+   accent. Only these, by name, and nothing else of the palette's. */
+const PICKER_COLOURS = ['name', 'bg', 'card', 'border', 'text', 'textMuted',
+  'accent', 'incomingBubble', 'outgoingBubble'];
+const settingsPalettes = () => Object.fromEntries(Object.entries(themes.THEMES)
+  .map(([key, palette]) => [key, Object.fromEntries(PICKER_COLOURS.map(name => [name, palette[name]]))]));
+
 const sentBy = (event, ...owners) => !!event && owners.some(owner =>
   !!owner && !owner.isDestroyed() && owner.webContents === event.sender);
 const fromPanel = event => sentBy(event, settingsWin, fontsWin);
@@ -3935,12 +3943,11 @@ const wireIpc = () => {
       outgoingSound: !!config.get('notifications.outgoing-sound'),
       zoom: Number(config.get('view.zoom')) || 1.0,
       fontSize: Number(config.get('view.font-size')) || 16,
-      /* The palettes themselves, so the window can draw each swatch in the
-         colours it would apply rather than in a list of names. Adding one to
+      /* Every theme's colours, Dark and Light among them, so the theme picker
+         can draw each choice as a small window in the colours it would apply
+         rather than as a list of names. Adding a palette to
          src/themes/palettes.js is then the whole change. */
-      palettes: Object.fromEntries(Object.entries(themes.THEMES)
-        .filter(([key]) => key !== 'dark' && key !== 'light')
-        .map(([key, p]) => [key, { name: p.name, bg: p.bg, text: p.text, accent: p.accent }])),
+      palettes: settingsPalettes(),
       followDesktopAccent: config.get('view.follow-desktop-accent') !== false,
       forceX11: !!config.get('system.force-x11'),
       hardwareAcceleration: config.get('system.hardware-acceleration') !== false,
