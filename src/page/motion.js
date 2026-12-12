@@ -75,4 +75,32 @@ const create = ({ later = setTimeout, cancelLater = clearTimeout } = {}) => {
   return { park, letGo, shift, stop };
 };
 
-module.exports = { create };
+/* Translating the inner list down can extend scrollHeight. When WhatsApp
+ * follows that extra scroll range it cancels the rise of the bubble. Move
+ * the viewport instead. The separate translate property leaves the opening
+ * transform alone, and additive effects let a quick undo reverse in place. */
+const glideBy = (element, distance, duration, easing) => {
+  if (!distance || typeof element.animate !== 'function') return;
+  try {
+    element.animate([{ translate: `0 ${distance}px` }, { translate: '0 0' }],
+      { duration, easing, composite: 'add' });
+  } catch (err) { /* The page is already at its final layout. */ }
+};
+
+/* Move the viewport by the distance the last message travelled. Each row
+ * above an earlier reaction also moved by the change in that row's height.
+ * Walk upwards so messages below the reaction stay in place. */
+const glideReaction = (scroller, rows, changes, travel, duration, easing) => {
+  let room = 0;
+  for (const delta of changes.values()) room += Math.abs(delta);
+  if (!room || Math.abs(travel) > room + 2) return;
+  glideBy(scroller, travel, duration, easing);
+  if (changes.size === 1 && changes.has(rows[rows.length - 1])) return;
+  let above = 0;
+  for (let i = rows.length - 2; i >= 0; i--) {
+    above += changes.get(rows[i]) || 0;
+    glideBy(rows[i], above, duration, easing);
+  }
+};
+
+module.exports = { create, glideBy, glideReaction };

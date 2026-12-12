@@ -152,23 +152,40 @@ const CSS = `
 
 /* What the rail shows, from what the app said. Kept apart from the drawing so
    the rules -- who is listed, who is ringed, who carries a number -- can be
-   checked without a page. */
+   checked without a page.
+
+   Ringed is the account this page IS, which is the one on screen whenever this
+   page is, and which no switch changes. Ringing the account on screen instead
+   -- `active`, which every switch changes in every page -- had every rail
+   redrawn on every switch: the page coming forward moved its ring and its
+   counts in the very frames it was first shown, and the page going did the
+   same on its way out. `active` stands in only for an app that does not say. */
 const model = (state, unread = {}) => {
   if (!state || !Array.isArray(state.accounts)) return null;
   const many = state.accounts.length > 1;
+  const self = state.self || state.active;
   return {
     accounts: many ? state.accounts.map(one => ({
       id: one.id,
       label: one.label || (state.words && state.words.adding) || '',
       title: one.title || one.label || (state.words && state.words.adding) || '',
       picture: one.picture || '',
-      current: one.id === state.active,
-      /* The one on screen has its count in WhatsApp's own Chats button. */
-      unread: one.id === state.active ? 0 : Math.max(0, Number(unread[one.id]) || 0),
+      current: one.id === self,
+      /* This page's own count is in WhatsApp's own Chats button. */
+      unread: one.id === self ? 0 : Math.max(0, Number(unread[one.id]) || 0),
     })) : [],
     add: state.canAdd ? { label: (state.words && state.words.add) || '' } : null,
   };
 };
+
+/* What takes new elements: where the box stands and who is in it. A ring, a
+   count, a name or a picture is changed on the buttons already there. Built
+   afresh, every picture was a new <img> loading its data: URL again -- drawn
+   empty until it had, which is the rail flickering on every count that moved,
+   and on the first switches before the decoded pictures were cached -- and the
+   button under the pointer lost its hover and faded it back in. */
+const frameOf = (shape, where) =>
+  where + '\u001f' + shape.accounts.map(one => one.id).join(',') + '\u001f' + (shape.add ? '+' : '');
 
 const start = ({ send, on, log = () => {}, window: view = window }) => {
   const doc = view.document;
@@ -178,6 +195,9 @@ const start = ({ send, on, log = () => {}, window: view = window }) => {
   let unread = {};
   let node = null;
   let drawn = '';
+  /* The shape last drawn, which the buttons ask at the click: one built while
+     another account was ringed must not act on that. */
+  let latest = null;
 
   /* ------------------------------------------------------------ drawing */
 
@@ -205,6 +225,36 @@ const start = ({ send, on, log = () => {}, window: view = window }) => {
     return span;
   };
 
+  /* Everything on a button but the element itself, written only where it
+     differs: a write that changes nothing still costs a style recalculation. */
+  const dress = (button, one) => {
+    if (button.getAttribute('aria-label') !== one.label) button.setAttribute('aria-label', one.label);
+    if (button.title !== one.title) button.title = one.title;
+    if (one.current !== (button.getAttribute('aria-current') === 'true')) {
+      if (one.current) button.setAttribute('aria-current', 'true');
+      else button.removeAttribute('aria-current');
+    }
+    const shown = button.querySelector('.wa-account-face');
+    const had = shown && shown.tagName === 'IMG' ? shown.getAttribute('src') || '' : '';
+    if (!shown || had !== one.picture) {
+      const fresh = face(one.picture, one.label);
+      if (shown) shown.replaceWith(fresh);
+      else button.insertBefore(fresh, button.firstChild);
+    }
+    let badge = button.querySelector('.wa-account-badge');
+    if (!one.unread) {
+      if (badge) badge.remove();
+      return;
+    }
+    const count = one.unread > 99 ? '99+' : String(one.unread);
+    if (!badge) {
+      badge = doc.createElement('span');
+      badge.className = 'wa-account-badge';
+      button.appendChild(badge);
+    }
+    if (badge.textContent !== count) badge.textContent = count;
+  };
+
   const build = (shape, floating) => {
     const box = doc.createElement('div');
     box.setAttribute(MARK, '');
@@ -221,19 +271,12 @@ const start = ({ send, on, log = () => {}, window: view = window }) => {
       const button = doc.createElement('button');
       button.type = 'button';
       button.setAttribute('data-wa-account', one.id);
-      button.setAttribute('aria-label', one.label);
-      button.title = one.title;
-      if (one.current) button.setAttribute('aria-current', 'true');
       button.appendChild(face(one.picture, one.label));
-      if (one.unread) {
-        const badge = doc.createElement('span');
-        badge.className = 'wa-account-badge';
-        badge.textContent = one.unread > 99 ? '99+' : String(one.unread);
-        button.appendChild(badge);
-      }
+      dress(button, one);
       button.addEventListener('click', event => {
         event.preventDefault();
-        if (!one.current) send('account-switch', one.id);
+        const now = latest && latest.accounts.find(each => each.id === one.id);
+        if (now && !now.current) send('account-switch', one.id);
       });
       button.addEventListener('contextmenu', event => {
         event.preventDefault();
@@ -273,9 +316,10 @@ const start = ({ send, on, log = () => {}, window: view = window }) => {
     /* The floating copy only where it is the one way back: on a login page,
        with another account to go back to. */
     const floating = !column && shape.accounts.length > 1 && onLoginPage();
-    const wanted = (column ? 'rail' : floating ? 'float' : 'none') + JSON.stringify(shape);
+    const wanted = frameOf(shape, column ? 'rail' : floating ? 'float' : 'none');
+    latest = shape;
 
-    if (wanted !== drawn || !node || !node.isConnected) {
+    if (wanted !== drawn || !node) {
       if (node) node.remove();
       node = null;
       drawn = wanted;
@@ -285,9 +329,18 @@ const start = ({ send, on, log = () => {}, window: view = window }) => {
       (column || doc.body).appendChild(node);
       return;
     }
-    /* Still where it was put, but not last: React added a button of its own
-       after it. The accounts go back to the end. */
-    if (column && node.parentElement === column && column.lastElementChild !== node) column.appendChild(node);
+    const buttons = node.querySelectorAll('button[data-wa-account]');
+    shape.accounts.forEach((one, n) => { if (buttons[n]) dress(buttons[n], one); });
+    const plus = node.querySelector('button[data-wa-account-add]');
+    if (plus && shape.add && plus.getAttribute('aria-label') !== shape.add.label) {
+      plus.setAttribute('aria-label', shape.add.label);
+      plus.title = shape.add.label;
+    }
+    /* Dropped by a re-render of the rail, or still there but not last because
+       React added a button of its own after it: the same box goes back to the
+       end, pictures and all. */
+    const home = column || doc.body;
+    if (node.parentElement !== home || (column && column.lastElementChild !== node)) home.appendChild(node);
   };
 
   on('accounts', next => { state = next; place(); });
@@ -384,4 +437,4 @@ const start = ({ send, on, log = () => {}, window: view = window }) => {
   });
 };
 
-module.exports = { start, model, MARK };
+module.exports = { start, model, frameOf, MARK };

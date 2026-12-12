@@ -1465,6 +1465,20 @@ const panelWindow = () => onWayland
       roundedCorners: false }
   : { frame: false, backgroundColor: nativeTheme.shouldUseDarkColors ? '#111b21' : '#f0f2f5',
       show: false, roundedCorners: false };
+
+/* A GNOME rounding extension can keep the half-resolution X11 surface
+   from the opening zoom until the next repaint. The zoom ended around
+   172ms after show on the affected desktop. Allow for a late start too. */
+const REDRAW_AFTER_SHOWN_MS = [200, 320, 700];
+const redrawWhenShown = panel => {
+  panel.on('show', () => {
+    for (const delay of REDRAW_AFTER_SHOWN_MS) {
+      setTimeout(() => {
+        if (!panel.isDestroyed() && panel.isVisible()) panel.webContents.invalidate();
+      }, delay);
+    }
+  });
+};
 /* The first of the desktop's languages that the client has, not just the first
    -- see pickLocale in src/i18n.js. */
 const desktopLocale = () => pickLocale([...app.getPreferredSystemLanguages(), app.getLocale()]);
@@ -1539,6 +1553,7 @@ const openSettings = () => {
   Menu.setApplicationMenu(null);
   settingsWin.loadFile(path.join(__dirname, 'settings.html'));
 
+  redrawWhenShown(settingsWin);
   settingsWin.once('ready-to-show', () => {
     settingsWin.show();
     settingsWin.focus();
@@ -1596,6 +1611,7 @@ const openFonts = () => {
   Menu.setApplicationMenu(null);
   fontsWin.loadFile(path.join(__dirname, 'fonts.html'));
 
+  redrawWhenShown(fontsWin);
   fontsWin.once('ready-to-show', () => {
     fontsWin.show();
     fontsWin.focus();
@@ -1717,6 +1733,7 @@ const openAbout = ({ checkNow = false } = {}) => {
   Menu.setApplicationMenu(null);
   aboutWin.loadFile(path.join(__dirname, 'about.html'));
 
+  redrawWhenShown(aboutWin);
   aboutWin.once('ready-to-show', () => {
     aboutWin.show();
     aboutWin.focus();
@@ -2190,6 +2207,10 @@ const wirePage = page => {
     /* The rail first: it is the one thing on this page the owner may be about
        to reach for, and it costs nothing to draw. */
     sendAccounts(page);
+    /* An account loaded behind another is behind from the start: it has the
+       entrance to stand ready for, and the chat it would close has not been
+       opened. See leave in src/page/navigation.js. */
+    if (page !== shown) contents.send('wa:account-leave', null);
     await applyStyle(page);
     /* After the sheet, because the classes are what the sheet's rules hang off:
        put on first and they would sit on a page with nothing to apply. A reload
@@ -2955,7 +2976,7 @@ const describeThenNotify = page => setTimeout(async () => {
        wherever they already were. The page has no handler to hand this one back
        to, so it is asked for the chat by name. */
     onClick: () => {
-      showAccount(page.id, 'a banner was clicked');
+      showAccount(page.id, 'a banner was clicked', { opening: true });
       showWindowForClick('a banner was clicked');
       /* The row this banner was made from travels back with the click, because a
          chat cannot always be found again by its name: two of them can share one,
@@ -3457,7 +3478,12 @@ const configureSession = ses => {
 const layoutViews = () => {
   if (!win || win.isDestroyed()) return;
   const { width, height } = win.contentView.getBounds();
-  for (const page of pages.values()) if (page.view) page.view.setBounds({ x: 0, y: 0, width, height });
+  for (const page of pages.values()) {
+    if (!page.view) continue;
+    /* A page being given its size is drawn beside the window, not in it: see
+       openAccountPage. */
+    page.view.setBounds({ x: page.sizing ? -width - SIZING_GAP : 0, y: 0, width, height });
+  }
 };
 
 /* What the rail in one page is drawn from. */
@@ -3506,18 +3532,38 @@ const offerWhatsNew = active => {
   });
 };
 
-/* Another account's page: a view over the window's own, in its own session. */
+/*
+ * Another account's page: a view over the window's own, in its own session.
+ *
+ * Laid out at the window's size before it is hidden. A view that is hidden
+ * before it has ever been drawn is never told its size, and WhatsApp in it ran
+ * at 0x0 -- measured 2026-12-12, innerWidth 0 in both accounts behind the
+ * first -- until the owner brought it forward, when the whole client was laid
+ * out at once in the frames the switch had. So it is shown once, for long
+ * enough to be given its size, beside the window where none of it can be seen.
+ * A view that has been sized keeps its size while hidden.
+ */
+const SIZING_GAP = 64;
+const SIZING_MS = 400;
 const openAccountPage = id => {
   if (pages.has(id)) return pages.get(id);
   if (!win || win.isDestroyed() || id === MAIN) return null;
   const ses = configureSession(session.fromPartition(partitionOf(id)));
   const view = new WebContentsView({ webPreferences: { ...pagePreferences(), session: ses } });
   view.setBackgroundColor(pageBackground());
-  view.setVisible(false);
-  win.contentView.addChildView(view);
   const page = makePage(id, view.webContents, view);
+  page.sizing = true;
   pages.set(id, page);
   layoutViews();
+  view.setVisible(true);
+  win.contentView.addChildView(view);
+  setTimeout(() => {
+    if (!page.sizing) return;
+    page.sizing = false;
+    if (pages.get(id) !== page || !win || win.isDestroyed()) return;
+    view.setVisible(page === shown);
+    layoutViews();
+  }, SIZING_MS);
   attachConnection(page);
   wirePage(page);
   page.connection.start();
@@ -3531,7 +3577,7 @@ const removing = new Set();
 /* Bring an account forward. Its page was running all along; this only decides
    which one is drawn, which one has the keyboard, and which one the window and
    the rail say is on screen. */
-const showAccount = (id, why) => {
+const showAccount = (id, why, { opening = false } = {}) => {
   const page = pages.get(id);
   if (!page || page === shown || !win || win.isDestroyed()) return;
   const was = shown;
@@ -3540,8 +3586,20 @@ const showAccount = (id, why) => {
   /* The rail is told before the view goes up, so the page coming forward has
      its new ring on its way rather than showing the old one first. */
   sendAccounts();
+  /* And the page that is coming forward draws itself in, the way a section
+     does -- the list and the pane beside it rising into place under a rail that
+     stays where it was. `opening` is a banner that is about to open a chat
+     there, which brings in the conversation side itself. See arrive in
+     src/page/navigation.js. */
+  if (alive(page)) page.contents.send('wa:account-enter', { opening: !!opening });
+  if (page.sizing) page.sizing = false;
   layoutViews();
-  for (const one of pages.values()) if (one.view) one.view.setVisible(one === page);
+  for (const one of pages.values()) if (one.view) one.view.setVisible(one === page || !!one.sizing);
+  /* The account that went back closes the chat it had open. Left open behind
+     the account on screen, it was a conversation the owner was no longer
+     looking at and WhatsApp still had open -- the owner's own words: so it
+     does not count a message as read. They come back to their chat list. */
+  if (was && alive(was)) was.contents.send('wa:account-leave', null);
   if (win.isFocused()) page.contents.focus();
   win.setTitle(windowTitle(page.title));
   console.log('accounts: showing %s (%s)', id === MAIN ? 'the first account' : 'another account', why);
@@ -3759,7 +3817,7 @@ const announceStoreMessage = (page, note) => {
     onClick: () => {
       /* The account the message reached comes forward first, so the chat opens
          in the page that is on screen by the time the window is. */
-      showAccount(page.id, 'a banner was clicked');
+      showAccount(page.id, 'a banner was clicked', { opening: true });
       showWindowForClick('a banner was clicked');
       /* The message travels with the click, and a story travels with a flag
          saying so: a story mention landed in `status@broadcast` along with
@@ -4283,7 +4341,7 @@ const wireIpc = () => {
       onClick: () => {
         /* The account first, so the page WhatsApp opens the chat in is the one
            on screen by the time the window is. */
-        showAccount(page.id, 'a banner was clicked');
+        showAccount(page.id, 'a banner was clicked', { opening: true });
         showWindowForClick('a banner was clicked');
         if (alive(page)) page.contents.send('wa:notification-clicked', note.id);
       },
@@ -4423,7 +4481,7 @@ const wireIpc = () => {
       redacted: note.mark,
       icon: note.avatar,
       onClick: () => {
-        showAccount(page.id, 'a ringing banner was clicked');
+        showAccount(page.id, 'a ringing banner was clicked', { opening: true });
         showWindowForClick('a ringing banner was clicked');
         if (alive(page))
           page.contents.send('wa:store-open', { chat: note.chat, name: note.title });

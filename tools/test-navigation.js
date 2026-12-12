@@ -677,4 +677,291 @@ assert.ok(!rapidClose.state.last, 'closing then changing tabs before paint canno
   assert.equal(still.state.resizeObservers.length, 0, 'with no rise, WhatsApp keeps its own bottom');
 }
 
-console.log('navigation checks pass');
+/* ------------------------------------------- an account coming and going */
+
+const accountRig = ({ reduced = false, chats = null, sectionOpen = false } = {}) => {
+  let frames = [], timers = [], clock = 1000, update = null, main = null, active = '';
+  let opens = [], closes = 0, last = 'old', cancelled = 0;
+  const logs = [], animations = [], listeners = {};
+  const element = (name, extra = {}) => Object.assign({
+    name, isConnected: true, attrs: {},
+    getAttribute(key) { return this.attrs[key] ?? null; },
+    setAttribute(key, value) { this.attrs[key] = value; },
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 }),
+    getClientRects: () => [1],
+    animate(keyframes, options) {
+      const a = { target: this, keyframes, options, playState: 'running', events: {},
+        pause() { this.playState = 'paused'; }, play() { this.playState = 'running'; this.played = true; },
+        cancel() { this.playState = 'idle'; this.cancelled = true; },
+        addEventListener(type, fn) { this.events[type] = fn; } };
+      animations.push(a);
+      return a;
+    },
+  }, extra);
+  const chatsButton = { getAttribute: key => key === 'aria-pressed' ? (sectionOpen ? 'false' : 'true') : null,
+    querySelectorAll: () => [{ textContent: 'wds-ic-chat-filled' }], contains: x => x === chatsButton };
+  const otherButton = { getAttribute: key => key === 'aria-pressed' ? (sectionOpen ? 'true' : 'false') : null,
+    querySelectorAll: () => [{ textContent: 'wds-ic-status' }], contains: x => x === otherButton };
+  const side = element('side');
+  const rail = element('rail', { querySelectorAll: () => [chatsButton, otherButton],
+    contains: x => x === chatsButton || x === otherButton });
+  const list = element('list', { contains: x => x === side });
+  const pane = element('pane');
+  list.nextElementSibling = pane;
+  const box = element('box', { children: [rail, list, pane] });
+  rail.parentElement = box;
+  const all = chats || [
+    { id: 'contact', unreadCount: 0, msgs: { length: 1 } },
+    { id: 'self', unreadCount: 0, msgs: { length: 1 } },
+  ];
+  const conversation = () => {
+    const frame = element('frame');
+    const parts = { body: element('body'), messages: element('messages'), header: element('header'), footer: element('footer') };
+    parts.messages.querySelector = () => ({ getAttribute: () => active });
+    frame.querySelector = selector => selector.includes('conversation-panel-body') ? parts.body
+      : selector.includes('conversation-panel-messages') ? parts.messages
+      : selector === 'header > div' ? parts.header : selector === 'footer > div' ? parts.footer : null;
+    return frame;
+  };
+  const document = {
+    visibilityState: 'visible',
+    documentElement: { getAttribute: () => 'ltr' },
+    querySelector: selector => selector === '#main' ? main
+      : selector === '#side' ? side
+      : selector === '#pane-side' ? element('rows')
+      : selector === '[data-testid="chatlist-header"]' ? rail : null,
+    querySelectorAll: () => [],
+    elementFromPoint: () => chatsButton,
+    addEventListener: (type, fn) => { (listeners[type] ||= []).push(fn); },
+    removeEventListener: (type, fn) => { listeners[type] = (listeners[type] || []).filter(one => one !== fn); },
+  };
+  const paint = () => { const pending = frames; frames = []; pending.forEach(cb => cb()); };
+  const cmd = {
+    isOfflineDeliveryEnd: true,
+    openChatBottom: ({ chat }) => {
+      opens.push(chat.id.toString());
+      active = chat.id.toString();
+      main = conversation();
+      update([]);
+      return Promise.resolve(true);
+    },
+    closeActiveChat: () => { closes++; main = null; active = ''; update([]); },
+  };
+  const view = {
+    document,
+    performance: { now: () => clock },
+    matchMedia: () => ({ matches: reduced }),
+    addEventListener() {},
+    setTimeout: (cb, ms = 0) => { timers.push({ cb, due: clock + ms }); return timers.length; },
+    clearTimeout: id => { if (id && timers[id - 1]) timers[id - 1].cb = null; },
+    requestAnimationFrame: cb => frames.push(cb),
+    MutationObserver: class { constructor(cb) { update = cb; } observe() {} },
+    require: name => {
+      if (name === 'WAWebChatCollection') return { ChatCollection: {
+        getActive: () => active ? { id: { toString: () => active } } : null, get: id => all.find(chat => chat.id === id) } };
+      if (name === 'WAWebUserPrefsMeUser') return { getMaybeMePnUser: () => 'self' };
+      if (name === 'WAWebCmd') return { Cmd: cmd };
+      if (name === 'WAWebSideNavButtonsActivityModel') return { setLastActiveChat: value => { last = value; } };
+      if (name === 'WAWebOpenLastActiveChatAction') return { cancelPendingLastActiveChatRestore: () => cancelled++ };
+      return null;
+    },
+  };
+  const api = start({ window: view, log: line => logs.push(line), press() {} });
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  return {
+    api, list, pane, paint, flush, logs, animations,
+    later: ms => {
+      clock += ms;
+      for (let again = true; again;) {
+        again = false;
+        for (const timer of timers) {
+          if (timer.cb && timer.due <= clock) { const cb = timer.cb; timer.cb = null; cb(); again = true; }
+        }
+      }
+    },
+    see: state => { document.visibilityState = state; (listeners.visibilitychange || []).slice().forEach(fn => fn()); },
+    openByOwner: id => { active = id; main = conversation(); update([]); paint(); },
+    openBanner: id => { active = id; main = conversation(); update([]); paint(); },
+    posesOn: target => animations.filter(a => a.target === target),
+    box,
+    get state() { return { opens, closes, last, cancelled, main, active }; },
+  };
+};
+
+(async () => {
+  /* Behind: the chat closes, the place it would come back to is cleared, and
+     both columns stand at the entrance's first frame without moving. */
+  const away = accountRig();
+  away.openByOwner('open');
+  away.api.leave();
+  assert.equal(away.state.closes, 1, 'the account going behind closes the chat it had open');
+  assert.equal(away.state.last, null, 'and clears the chat WhatsApp would bring back');
+  assert.ok(away.state.cancelled >= 1, 'including a restore already on its way');
+  const [listPose] = away.posesOn(away.list).slice(-1);
+  const [panePose] = away.posesOn(away.pane).slice(-1);
+  assert.equal(listPose.playState, 'paused', 'the list stands at its first frame');
+  assert.equal(panePose.playState, 'paused', 'and so does the pane beside it');
+  assert.equal(listPose.keyframes[0].opacity, 0, 'out of sight');
+  assert.match(listPose.keyframes[0].transform, /8px/, 'a little below where it rests');
+  assert.equal(away.box.getAttribute('data-wa-screen'), '',
+    'and the box they stand in is marked to be clipped, not scrolled by the 8px they overhang');
+  away.see('hidden');
+  away.paint();
+  assert.equal(listPose.playState, 'paused', 'nothing moves while nobody can see it');
+
+  /* Forward: the poses play once the page is on screen, a frame in. */
+  away.api.arrive({});
+  assert.equal(listPose.playState, 'paused', 'the entrance waits for the page to be on screen');
+  away.see('visible');
+  assert.equal(listPose.playState, 'paused', 'and for its first frame there');
+  away.paint();
+  assert.ok(listPose.played && panePose.played, 'then the list and the pane rise into place');
+
+  /* A page that comes on screen without being told it came forward still
+     plays: a list left at nought opacity would be a client with no chats. */
+  const untold = accountRig();
+  untold.api.leave();
+  untold.see('hidden');
+  untold.see('visible');
+  untold.paint();
+  assert.ok(untold.posesOn(untold.list).slice(-1)[0].played, 'an entrance is never left standing');
+
+  /* A banner bringing the account forward keeps the pane until its chat is
+     drawn, and its own entrance takes over in that same frame. */
+  const banner = accountRig();
+  banner.api.leave();
+  banner.see('hidden');
+  banner.api.arrive({ opening: true });
+  banner.see('visible');
+  banner.paint();
+  const bannerPane = banner.posesOn(banner.pane).slice(-1)[0];
+  assert.ok(banner.posesOn(banner.list).slice(-1)[0].played, 'the list comes in at once');
+  assert.equal(bannerPane.playState, 'paused', 'the pane waits for the chat the banner asked for');
+  banner.openBanner('wanted');
+  assert.ok(bannerPane.cancelled, 'and gives way to the conversation as it is drawn');
+
+  const lateBanner = accountRig();
+  lateBanner.api.leave();
+  lateBanner.see('hidden');
+  lateBanner.api.arrive({ opening: true });
+  lateBanner.see('visible');
+  lateBanner.paint();
+  lateBanner.later(1300);
+  assert.ok(lateBanner.posesOn(lateBanner.pane).slice(-1)[0].played, 'a chat that never comes does not keep the pane empty');
+
+  /* Reduced motion still closes the chat, and poses nothing. */
+  const still = accountRig({ reduced: true });
+  still.openByOwner('open');
+  still.api.leave();
+  assert.equal(still.state.closes, 1, 'less motion still closes the chat');
+  assert.equal(still.posesOn(still.list).length, 0, 'and has no entrance to stand ready');
+
+  /* Only the owner's self chat can be used for warm-up. */
+  const warm = accountRig();
+  warm.api.leave();
+  warm.see('hidden');
+  warm.later(1600);
+  assert.deepEqual(warm.state.opens, ['self'], 'the existing Message yourself thread');
+  await warm.flush();
+  warm.paint();
+  warm.paint();
+  warm.later(300);
+  assert.equal(warm.state.closes, 1, 'drawn, it is closed again');
+  assert.equal(warm.state.last, null, 'without leaving WhatsApp a chat to restore');
+  assert.ok(warm.logs.some(line => /drew a first conversation out of sight/.test(line)), 'and said so');
+  warm.api.arrive({});
+  warm.api.leave();
+  warm.later(5000);
+  assert.deepEqual(warm.state.opens, ['self'], 'once per page');
+
+  const interrupted = accountRig();
+  interrupted.api.leave();
+  interrupted.see('hidden');
+  interrupted.later(1600);
+  assert.equal(interrupted.state.opens.length, 1, 'the rehearsal starts');
+  interrupted.api.arrive({});
+  assert.equal(interrupted.state.closes, 1, 'and its chat closes the moment the page comes forward');
+
+  const used = accountRig();
+  used.openByOwner('mine');
+  used.api.leave();
+  used.see('hidden');
+  used.later(5000);
+  assert.deepEqual(used.state.opens, [], 'a page that has drawn a conversation needs no rehearsal');
+
+  const elsewhere = accountRig({ sectionOpen: true });
+  elsewhere.api.leave();
+  elsewhere.see('hidden');
+  elsewhere.later(5000);
+  assert.deepEqual(elsewhere.state.opens, [], 'nor one standing on another section');
+
+  for (const extra of [{ id: 'contact' }, { unreadCount: 1 }, { markedUnread: true },
+                       { isLocked: true }, { archive: true }, { msgs: { length: 0 } }]) {
+    const skipped = accountRig({ chats: [{ id: 'self', unreadCount: 0, msgs: { length: 1 }, ...extra }] });
+    skipped.api.leave();
+    skipped.see('hidden');
+    skipped.later(1600);
+    assert.deepEqual(skipped.state.opens, [], 'no background open for ' + JSON.stringify(extra));
+  }
+
+  const replaced = accountRig();
+  replaced.api.leave();
+  replaced.see('hidden');
+  replaced.later(1600);
+  replaced.openByOwner('wanted');
+  replaced.api.arrive();
+  assert.equal(replaced.state.active, 'wanted', 'ending warm-up leaves a newly selected chat alone');
+
+  /* A window gone to the tray waits longer before rehearsing. */
+  const tray = accountRig();
+  tray.see('hidden');
+  tray.later(1600);
+  assert.deepEqual(tray.state.opens, [], 'a window hidden a moment ago is not rehearsed in yet');
+  tray.later(7000);
+  assert.deepEqual(tray.state.opens, ['self'], 'one hidden for a while is');
+
+  /* A banner's chat waits for the page to be on screen, and two frames. */
+  const shown = accountRig();
+  shown.see('hidden');
+  let ran = 0;
+  shown.api.whenShown(() => ran++, { frames: 2 });
+  shown.paint();
+  assert.equal(ran, 0, 'nothing is opened while the page is out of sight');
+  shown.see('visible');
+  shown.paint();
+  assert.equal(ran, 0, 'nor in its first frame on screen');
+  shown.paint();
+  assert.equal(ran, 1, 'but in its second');
+
+  const stale = accountRig();
+  stale.api.whenShown(() => ran++, { frames: 2 });
+  stale.paint();
+  stale.api.leave();
+  stale.see('hidden');
+  stale.api.arrive();
+  stale.see('visible');
+  stale.paint();
+  stale.later(1000);
+  assert.equal(ran, 1, 'switching away cancels the delayed click, even after switching back');
+
+  const hidden = accountRig();
+  hidden.see('hidden');
+  hidden.api.whenShown(() => ran++, { frames: 2 });
+  hidden.later(800);
+  hidden.later(300);
+  assert.equal(ran, 1, 'the timeout cannot open an invisible chat');
+
+  const fast = accountRig();
+  fast.api.leave();
+  fast.see('hidden');
+  fast.api.arrive({ opening: true });
+  fast.see('visible');
+  fast.api.leave();
+  fast.see('hidden');
+  fast.paint();
+  fast.later(1400);
+  assert.ok(fast.posesOn(fast.pane)[0].cancelled, 'an interrupted entrance releases its old pose');
+  assert.equal(fast.posesOn(fast.pane).at(-1).playState, 'paused', 'the next entrance stays ready');
+
+  console.log('navigation checks pass');
+})().catch(err => { console.error(err); process.exit(1); });

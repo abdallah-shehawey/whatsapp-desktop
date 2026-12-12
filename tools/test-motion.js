@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('assert');
-const { create } = require('../src/page/motion.js');
+const { create, glideReaction } = require('../src/page/motion.js');
 let timers = new Set();
 const motion = create({
   later: cb => { timers.add(cb); return cb; },
@@ -76,4 +76,27 @@ motion.park(unsupported, 55, true);
 motion.letGo(unsupported, 220, 'ease-out', true);
 assert.deepEqual(unsupported.style, { transform: '', transition: '', opacity: '' },
   'a missing Web Animations API leaves content visible at rest');
+/* A short conversation follows the new bottom when its last row grows.
+   Translating the list itself would extend the scroll range by another 26px,
+   making WhatsApp scroll away the entire animation. */
+const moves = [];
+const target = name => ({ animate(frames, options) {
+  assert.equal(options.composite, 'add', 'a quick removal composes with the rise already in flight');
+  assert.equal(frames[1].translate, '0 0');
+  moves.push([name, frames[0].translate]);
+} });
+const viewport = target('viewport');
+const rows = ['first', 'middle', 'last'].map(target);
+const react = (index, delta, travel) => {
+  moves.length = 0;
+  glideReaction(viewport, rows, new Map([[rows[index], delta]]), travel, 240, 'ease-out');
+  return moves;
+};
+assert.deepEqual(react(2, 26, 26), [['viewport', '0 26px']], 'the bubble rises without adding any scroll range');
+assert.deepEqual(react(2, -26, -26), [['viewport', '0 -26px']], 'removing the last reaction glides back down');
+assert.deepEqual(react(1, 26, 0), [['middle', '0 26px'], ['first', '0 26px']],
+  'a reaction above the last message leaves the following messages still');
+assert.deepEqual(react(1, -26, 0), [['middle', '0 -26px'], ['first', '0 -26px']]);
+assert.deepEqual(react(2, 26, 0), [], 'an unchanged position has nothing to animate');
+assert.deepEqual(react(2, 26, 400), [], 'a scroll is not a reaction');
 console.log('motion checks pass');

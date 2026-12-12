@@ -31,15 +31,29 @@ const SVG_MASK = /url\("?([^")]+\.svg(?:\?[^")]*)?)"?\)/;
 const CACHE = 'whatsapp-desktop-wallpaper-v1';
 const CACHE_KEY = 'https://whatsapp-desktop.invalid/doodle/';
 const KEEP = 4;
+/* How long a bitmap is painted through its probe before a chat may be drawn
+   with it: two frames for the raster to ask for it, and time for a 756x1344
+   PNG to be decoded off them. A page that draws no frames -- an account behind
+   the one on screen -- is given the time alone. */
+const RIPEN_FRAMES = 2;
+const RIPEN_MS = 160;
+const RIPEN_UNSEEN_MS = 400;
 
 const start = ({ log = () => {}, window: view = window } = {}) => {
   const doc = view.document;
   /* svg url + mask size + scale -> object URL of the bitmap */
   const drawn = new Map();
   const drawing = new Set();
+  /* The bitmaps a chat may be drawn with: painted once through a probe, so
+     the raster has decoded them. See ripen. */
+  const ripe = new Set();
   let sheet = null;
+  let publishedAt = 0;
 
   const keyOf = (url, size, scale) => `${url} ${size} @${scale}`;
+  const scaleOf = () => view.devicePixelRatio || 1;
+  const now = () => (view.performance && typeof view.performance.now === 'function'
+    ? view.performance.now() : Date.now());
 
   /* The first chat after a start came up without its doodles for its first
      two frames -- measured, the bare dark base and then the pattern, where
@@ -83,12 +97,12 @@ const start = ({ log = () => {}, window: view = window } = {}) => {
       sheet.id = 'whatsapp-desktop-wallpaper';
       head.appendChild(sheet);
     }
-    const scale = view.devicePixelRatio || 1;
+    const scale = scaleOf();
     const rules = [];
     paintAhead(scale);
     for (const [key, png] of drawn) {
       const [url, size, at] = key.split(' ');
-      if (at !== '@' + scale) continue;
+      if (at !== '@' + scale || !ripe.has(key)) continue;
       /* The size is WhatsApp's, still inline: the bitmap is drawn at that
          size times the screen's scale, so it lands one pixel per pixel. */
       if (!size) continue;
@@ -97,7 +111,46 @@ const start = ({ log = () => {}, window: view = window } = {}) => {
   -webkit-mask-image: url("${png}") !important;
 }`);
     }
-    sheet.textContent = rules.join('\n');
+    const text = rules.join('\n');
+    if (sheet.textContent !== text) sheet.textContent = text;
+    publishedAt = scale;
+    ripen(scale);
+  };
+
+  /*
+   * A bitmap goes under a chat only once it has been painted through its
+   * probe. A rule that hands the overlay a bitmap the raster has never seen is
+   * a mask with nothing in it for the frames the decode takes, and a mask with
+   * nothing in it hides the whole pattern: measured 2026-12-12, a bitmap drawn
+   * while the first chat of an account was opening blanked the doodles for
+   * three frames a third of a second into its entrance. Kept back until its
+   * probe has been on screen, the switch from the SVG to the bitmap is the
+   * same pixels from one frame to the next.
+   */
+  let ripening = 0;
+  let generations = 0;
+  const ripen = scale => {
+    if (ripening) return;
+    const waiting = [...drawn.keys()].filter(key => key.endsWith(' @' + scale) && !ripe.has(key));
+    if (!waiting.length) return;
+    const generation = ripening = ++generations;
+    const began = now();
+    let frames = 0;
+    let unseen = 0;
+    const done = () => {
+      if (ripening !== generation) return;
+      ripening = 0;
+      view.clearTimeout?.(unseen);
+      for (const key of waiting) if (drawn.has(key)) ripe.add(key);
+      publish();
+    };
+    const frame = () => {
+      if (ripening !== generation) return;
+      if (++frames < RIPEN_FRAMES || now() - began < RIPEN_MS) view.requestAnimationFrame(frame);
+      else done();
+    };
+    if (typeof view.requestAnimationFrame === 'function') view.requestAnimationFrame(frame);
+    unseen = view.setTimeout(done, RIPEN_UNSEEN_MS);
   };
 
   /* One file, once per scale, off the path of anything moving: fetched from
@@ -126,10 +179,11 @@ const start = ({ log = () => {}, window: view = window } = {}) => {
     ? view.requestIdleCallback(fn, { timeout: 1000 }) : view.setTimeout(fn, 200);
 
   const scan = () => {
-    const scale = view.devicePixelRatio || 1;
+    const scale = scaleOf();
     /* A rule restored at document start may have had no head to go in, or
-       gone with the html element the parser replaced. */
-    if (drawn.size && (!sheet || !sheet.isConnected)) publish();
+       gone with the html element the parser replaced -- or have been written
+       for a scale the page has since left. */
+    if (drawn.size && (!sheet || !sheet.isConnected || publishedAt !== scale)) publish();
     else if (drawn.size) paintAhead(scale);
     for (const overlay of doc.querySelectorAll(OVERLAY)) {
       const inline = overlay.getAttribute('style') || '';
@@ -143,6 +197,8 @@ const start = ({ log = () => {}, window: view = window } = {}) => {
       drawing.add(key);
       idle(() => {
         draw(match[1], width, height, scale).then(png => {
+          /* Painted through its probe first; the rule follows once it has
+             been -- see ripen. */
           drawn.set(key, view.URL.createObjectURL(png));
           publish();
           keep(key, png);
@@ -166,18 +222,40 @@ const start = ({ log = () => {}, window: view = window } = {}) => {
     for (const request of old.slice(0, Math.max(0, old.length - KEEP))) await cache.delete(request);
   }).catch(() => {});
 
-  /* Whatever this screen's scale has already been drawn at, back before the
-     first chat opens. */
+  /* Everything already drawn, back before the first chat opens -- at every
+     scale, not only the one the page has at document start. The zoom is put
+     on once the page has loaded, after this has run, so an account's page read
+     its scale as 1 here, found nothing for it, and drew its doodles again in
+     the middle of its first chat: every launch, in every account but the
+     first. publish() picks the ones for the scale the page is drawn at. */
   const restored = store().then(async cache => {
-    const scale = view.devicePixelRatio || 1;
     for (const request of await cache.keys()) {
       const key = decodeURIComponent(request.url.slice(CACHE_KEY.length));
-      if (!key.endsWith(' @' + scale) || drawn.has(key)) continue;
+      if (drawn.has(key)) continue;
       const res = await cache.match(request);
       if (res) drawn.set(key, view.URL.createObjectURL(await res.blob()));
     }
     if (drawn.size) publish();
   }).catch(() => {});
+
+  /* And the scale followed when it changes: the zoom arriving after load, or
+     changed in Settings. */
+  if (typeof view.matchMedia === 'function') {
+    let query = null;
+    const changed = () => {
+      arm();
+      if (drawn.size) publish();
+      scan();
+    };
+    const arm = () => {
+      try {
+        query?.removeEventListener?.('change', changed);
+        query = view.matchMedia(`(resolution: ${scaleOf()}dppx)`);
+        query.addEventListener?.('change', changed);
+      } catch (err) { /* the next scan still notices the scale */ }
+    };
+    arm();
+  }
 
   return { scan, restored };
 };

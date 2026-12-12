@@ -700,6 +700,15 @@ const RAIL_ANCHOR = `
   margin-block-start: -4px !important;
 }`;
 
+/* Posing the columns 8px below their final position adds scroll range.
+   Even overflow:hidden allows focus() to scroll the whole client, including
+   the rail. Clip it and preserve the previous flex minimum explicitly. */
+const SCREEN_CLIP = `
+[data-wa-screen] {
+  overflow: clip !important;
+  min-height: 0 !important;
+}`;
+
 /*
  * The right-hand drawer -- Message info, contact info, in-chat search -- and
  * why opening one stutters.
@@ -1139,7 +1148,7 @@ html {
  */
 const build = ({ fontSize, chatCards }, before) => {
   const rules = [CONVERSATION_SCROLL, DRAWER_MOTION, PANEL_MOUNT, SETTINGS_PANEL, TOOLTIP,
-    ARABIC_CLIP, MESSAGE_BIDI, BUBBLE_MIN, ICON_FIT, RAIL_ANCHOR];
+    ARABIC_CLIP, MESSAGE_BIDI, BUBBLE_MIN, ICON_FIT, RAIL_ANCHOR, SCREEN_CLIP];
 
   /* Switched off is switched OUT, not overridden: see the note on CHAT_CARDS.
      This is also why the sheet still takes what the last one said -- turning

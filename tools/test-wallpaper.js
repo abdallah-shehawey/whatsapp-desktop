@@ -65,7 +65,16 @@ const rig = ({ scale = 1.4, fetchFails = false, cached = [] } = {}) => {
     wallpaper, overlays, idle, logs, fetched, drawnSizes, store,
     sheet: () => head.children.find(el => el.id === 'whatsapp-desktop-wallpaper'),
     probes: () => head.children.filter(el => el.tag === 'div'),
-    runIdle: async () => { while (idle.length) idle.shift()(); for (let i = 0; i < 5; i++) await settle(); },
+    /* Idle callbacks and timers alike, until nothing is left: a bitmap's rule
+       follows its probe on a timer of its own. */
+    runIdle: async () => {
+      for (let round = 0; round < 10; round++) {
+        while (idle.length) idle.shift()();
+        for (let i = 0; i < 5; i++) await settle();
+        if (!idle.length) break;
+      }
+    },
+    view,
     settle,
   };
 };
@@ -119,8 +128,11 @@ const rig = ({ scale = 1.4, fetchFails = false, cached = [] } = {}) => {
   const key = scale => 'https://whatsapp-desktop.invalid/doodle/' + encodeURIComponent(`${SVG} 540x960 @${scale}`);
   const relaunch = rig({ cached: [[key(1.4), { png: true }], [key(2), { png: true }]] });
   await relaunch.wallpaper.restored;
+  assert.equal(relaunch.sheet().textContent, '', 'no rule before the bitmap has been painted through its probe');
+  assert.equal(relaunch.probes().length, 1, 'the probe goes up at once');
+  await relaunch.runIdle();
   const restoredRule = relaunch.sheet().textContent;
-  assert.equal((restoredRule.match(/\[style\*=/g) || []).length, 1, 'only the bitmap drawn at this screen\'s scale is restored');
+  assert.equal((restoredRule.match(/\[style\*=/g) || []).length, 1, 'only the bitmap drawn at this screen\'s scale is used');
   /* And painted once at the corner, so the raster has it decoded before the
      first chat: without it that chat's first two frames came up bare. One
      pixel, at the size the chat draws it, out of the pointer's way. */
@@ -139,6 +151,35 @@ const rig = ({ scale = 1.4, fetchFails = false, cached = [] } = {}) => {
   relaunch.wallpaper.scan();
   await relaunch.runIdle();
   assert.equal(relaunch.fetched.length, 0, 'the first chat after a launch draws nothing at all');
+
+  /* An account's page reads its scale before the zoom is put on: 1 at
+     document start, 1.4 once loaded. Every scale is restored, and the one the
+     page is drawn at by the first chat is the one used -- nothing is drawn
+     again in the middle of that chat. */
+  const early = rig({ scale: 1, cached: [[key(1.4), { png: true }]] });
+  await early.wallpaper.restored;
+  await early.runIdle();
+  assert.equal(early.sheet().textContent, '', 'nothing at 1x: nothing was drawn at 1x');
+  early.view.devicePixelRatio = 1.4;
+  early.overlays.push({ getAttribute: () => doodleStyle(SVG) });
+  early.wallpaper.scan();
+  await early.runIdle();
+  assert.equal(early.fetched.length, 0, 'the bitmap drawn at 1.4x in an earlier launch is used, not drawn again');
+  assert.equal((early.sheet().textContent.match(/\[style\*=/g) || []).length, 1, 'and its rule is up for the 1.4x page');
+
+  /* A bitmap drawn while a chat is open goes under it only once its probe has
+     been painted: never a frame of the chat with a mask the raster has not
+     decoded, which is a frame with no doodles at all. */
+  const fresh = rig();
+  fresh.overlays.push({ getAttribute: () => doodleStyle(SVG) });
+  fresh.wallpaper.scan();
+  while (fresh.idle.length) fresh.idle.shift()();
+  for (let i = 0; i < 5; i++) await fresh.settle();
+  assert.equal(fresh.fetched.length, 1);
+  assert.equal(fresh.probes().length, 1, 'the new bitmap is painted through its probe at once');
+  assert.equal(fresh.sheet().textContent, '', 'and is not yet under the chat');
+  await fresh.runIdle();
+  assert.match(fresh.sheet().textContent, /mask-image: url\("blob:/, 'it is, once the probe has had its frames');
 
   /* The cache keeps the newest few files, not every one ever drawn. */
   const many = rig();

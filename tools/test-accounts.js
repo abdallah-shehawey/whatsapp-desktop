@@ -14,7 +14,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { Accounts, MAIN, LIMIT, partitionOf, tagged, untagged, clean } = require('../src/accounts.js');
-const { model } = require('../src/page/accounts.js');
+const { model, frameOf } = require('../src/page/accounts.js');
 
 let failures = 0;
 const check = (label, got, want) => {
@@ -152,6 +152,24 @@ try {
   check('a full rail has no plus', model({ ...state, canAdd: false }).add, null);
   check('a count that is not a number is none', model(state, { [other]: 'x' }).accounts[1].unread, 0);
   check('nothing said yet is nothing drawn', model(null), null);
+  const behind = model({ ...state, self: other, active: MAIN }, { [MAIN]: 3, [other]: 2 });
+  check('a page rings its own account, which is the one on screen whenever it is',
+        behind.accounts.map(one => one.current), [false, true]);
+  check('and carries the others\' counts, its own being in its Chats button',
+        behind.accounts.map(one => one.unread), [3, 0]);
+  check('a switch changes nothing a page draws',
+        model({ ...state, active: other }, { [MAIN]: 3, [other]: 2 }), drawn);
+  check('an app that does not say which page this is rings the one on screen',
+        model({ ...state, self: undefined, active: other }).accounts.map(one => one.current), [false, true]);
+  const frame = frameOf(drawn, 'rail');
+  check('a count moving keeps the buttons that are drawn',
+        frameOf(model(state, { [other]: 9 }), 'rail'), frame);
+  check('and so does a new name or picture',
+        frameOf(model({ ...state, accounts: [state.accounts[0], { id: other, label: 'Work', title: 'Work', picture: picture }] }), 'rail'), frame);
+  check('another account takes new buttons',
+        frameOf(model({ ...state, accounts: [...state.accounts, { id: 'bbbbbbbbbbbbbbbb', label: 'X' }] }), 'rail') === frame, false);
+  check('and so does the plus going', frameOf(model({ ...state, canAdd: false }), 'rail') === frame, false);
+  check('and the rail giving way to the login page\'s card', frameOf(drawn, 'float') === frame, false);
 } finally {
   console.warn = quiet;
   fs.rmSync(dir, { recursive: true, force: true });

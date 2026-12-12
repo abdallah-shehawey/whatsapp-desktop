@@ -8,6 +8,9 @@ const registry = require('./registry.js');
 const start = ({ press, log, prepareChat = () => {}, window: view = window }) => {
   const doc = view.document;
   const RAIL = '[data-testid="chatlist-header"]';
+  /* The box the rail, the list and the pane stand in, marked for SCREEN_CLIP
+     in src/style.js. */
+  const SCREEN = 'data-wa-screen';
   const LEFT = '[data-testid="drawer-left"] > div > span > div';
   const PANELS = LEFT + ', [data-testid="drawer-middle"] > div > span > div';
   /* Placeholders beside a tab stay steady: a full-size welcome surface is
@@ -56,6 +59,16 @@ const start = ({ press, log, prepareChat = () => {}, window: view = window }) =>
   let filterAsked = -Infinity;
   let filterLanded = false;
   let updateQueued = false;
+  /* The accounts: see arrive and leave below. */
+  let poses = [];
+  let behind = false;
+  let accountTurn = 0;
+  let openingNext = false;
+  let paneHeld = null;
+  let opened = false;
+  let rehearsal = null;
+  let rehearseTimer = 0;
+  let rehearseTries = 0;
   let owning = false;
   /* When the owner last pressed something: a page that changes within this
      of a click or a key is one they asked for. Account opens about 65ms after
@@ -561,9 +574,17 @@ const start = ({ press, log, prepareChat = () => {}, window: view = window }) =>
     if (pendingChat?.main === main && main?.querySelector(BODY) &&
         (!pendingChat.switching || !pendingChat.fromKey || contentKey !== pendingChat.fromKey)) {
       prepareChat(main);
+      /* A banner's chat has come: its own entrance takes the pane over in this
+         same frame. */
+      if (paneHeld) releasePane(false);
       animateChat(main, pendingChat.switching);
       pendingChat = null;
     }
+    if (main && main.querySelector(BODY)) {
+      if (rehearsal) rehearsalDrawn();
+      else opened = true;
+    }
+    if (behind) pose();
     if (!main) { cancelChatMotion(); pendingChat = null; }
     if (!chats) leavingChats = false;
     previous = { chats, main, id, contentKey };
@@ -656,6 +677,300 @@ const start = ({ press, log, prepareChat = () => {}, window: view = window }) =>
        an animation in each microtask while the new page is still being built. */
     scheduleUpdate();
   });
+  /*
+   * On screen, and a frame into it.
+   *
+   * A page whose account is brought forward, or whose window comes back from
+   * the tray, is told so after the fact (inject.js answers visibilityState
+   * from what the app says), and whatever is to move on it waits for that: an
+   * animation started while the page is out of sight is cancelled at its first
+   * frame. A chat asked for from a banner waits `frames` more, so that the
+   * page's first frames -- and an entrance that then runs on the compositor --
+   * are under way before WhatsApp's render of the conversation holds the main
+   * thread. Drop a stale click if the user has already switched away, even
+   * if this page has come back by the time the callback runs.
+   */
+  const SHOWN_LIMIT_MS = 700;
+  const whenShown = (fn, { frames = 0, limit = SHOWN_LIMIT_MS } = {}) => {
+    let started = false;
+    let ran = false;
+    let timer = 0;
+    const turn = accountTurn;
+    const run = () => {
+      if (ran) return;
+      ran = true;
+      if (turn === accountTurn && !behind && doc.visibilityState !== 'hidden') fn();
+    };
+    const go = () => {
+      if (started) return;
+      started = true;
+      doc.removeEventListener?.('visibilitychange', check);
+      view.clearTimeout?.(timer);
+      if (!frames || typeof view.requestAnimationFrame !== 'function') { run(); return; }
+      let left = frames;
+      const frame = () => { if (--left > 0) view.requestAnimationFrame(frame); else run(); };
+      view.requestAnimationFrame(frame);
+      /* A page that draws no frames still gets its turn. */
+      view.setTimeout(run, 50 * frames + 100);
+    };
+    const check = () => { if (doc.visibilityState !== 'hidden') go(); };
+    doc.addEventListener?.('visibilitychange', check);
+    timer = view.setTimeout(go, limit);
+    check();
+  };
+
+  /*
+   * An account coming forward draws itself in.
+   *
+   * Each account is a page of its own, and the app swaps which one is on
+   * screen in a single frame: measured 2026-12-12, the rail's ring moved three
+   * frames ahead and then the whole client was another client from one frame
+   * to the next. The rail is the same in every page, so it stays where it is;
+   * the chat list and the pane beside it rise into place, the way a section
+   * does when it is asked for, so the change reads as one account coming
+   * forward rather than a flash of another client.
+   *
+   * POSED while the page is behind, and only played once it is in front. The
+   * page that comes forward is first shown as the last frame it drew, so an
+   * entrance started when it hears it is on screen begins a frame or more
+   * after that picture is up: the list at rest, then gone, then rising. So the
+   * columns are put at the entrance's first frame as soon as the page goes
+   * behind -- nobody is looking at it -- and kept there, on whatever WhatsApp
+   * draws in them meanwhile, until the page is on screen again.
+   *
+   * A banner that brings an account forward to open a chat there (`opening`)
+   * keeps the pane at that first frame until the conversation is drawn in it:
+   * the conversation has its own entrance, and the pane under it showing the
+   * empty panel for the moment WhatsApp takes to draw it would be a flash of
+   * the wrong thing.
+   */
+  const ARRIVE_MS = 260;
+  const ARRIVE_PX = 8;
+  const PANE_WAIT_MS = 1200;
+  const columns = () => {
+    const header = doc.querySelector(RAIL);
+    const box = header && header.parentElement;
+    const side = doc.querySelector('#side');
+    if (!box || !side) return [];
+    const list = [...box.children].find(kid => kid !== header && kid.contains(side));
+    if (!list) return [];
+    /* Posed, the list and the pane stand 8px below the box they are in, and
+       that box only clips: it can still be scrolled, and was -- see
+       SCREEN_CLIP in src/style.js. Marked before the first pose is made. */
+    if (box.getAttribute?.(SCREEN) === null) box.setAttribute(SCREEN, '');
+    const out = [{ element: list, kind: 'list' }];
+    /* A section open over the list -- Status, Calls, Settings -- is what shows
+       there, and comes in with it. */
+    const drawer = doc.querySelector(LEFT);
+    if (drawer && !list.contains(drawer) && visible(drawer)) out.push({ element: drawer, kind: 'list' });
+    const pane = list.nextElementSibling;
+    if (pane && !pane.getAttribute('data-testid')) out.push({ element: pane, kind: 'pane' });
+    return out;
+  };
+  const poseOf = element => {
+    if (!element || reducedMotion() || typeof element.animate !== 'function') return null;
+    try {
+      owning = true;
+      const animation = element.animate(
+        [{ transform: `translate3d(0, ${ARRIVE_PX}px, 0)`, opacity: 0 }, { transform: 'none', opacity: 1 }],
+        { duration: ARRIVE_MS, easing: EASE });
+      owning = false;
+      animation.pause();
+      return animation;
+    } catch (err) { owning = false; return null; }
+  };
+  const unpose = () => {
+    for (const one of poses) one.animation.cancel();
+    poses = [];
+  };
+  const pose = () => {
+    const wanted = columns();
+    if (poses.length === wanted.length && poses.every((one, n) =>
+      one.element === wanted[n].element && one.animation.playState === 'paused')) return;
+    unpose();
+    for (const one of wanted) {
+      const animation = poseOf(one.element);
+      if (animation) poses.push({ ...one, animation });
+    }
+  };
+  const releasePane = play => {
+    const held = paneHeld;
+    paneHeld = null;
+    if (!held) return;
+    view.clearTimeout?.(held.timer);
+    if (play && held.animation.playState === 'paused') held.animation.play();
+    else held.animation.cancel();
+  };
+  const comeForward = () => {
+    if (doc.visibilityState === 'hidden' || !poses.length) return;
+    behind = false;
+    const turn = accountTurn;
+    const held = poses;
+    poses = [];
+    const banner = openingNext;
+    openingNext = false;
+    let ran = false;
+    const run = () => {
+      if (ran) return;
+      ran = true;
+      for (const one of held) {
+        if (turn !== accountTurn || reducedMotion() || !one.element.isConnected ||
+            one.animation.playState !== 'paused') { one.animation.cancel(); continue; }
+        if (one.kind === 'pane' && banner && !doc.querySelector('#main')) {
+          releasePane(false);
+          paneHeld = { animation: one.animation, timer: view.setTimeout(() => releasePane(true), PANE_WAIT_MS) };
+          continue;
+        }
+        one.animation.play();
+      }
+    };
+    /* One frame on screen at the pose first, so the clock does not start in
+       the frame that has to draw the whole page. */
+    if (typeof view.requestAnimationFrame === 'function') view.requestAnimationFrame(run);
+    view.setTimeout(run, 100);
+  };
+
+  /* The first conversation pays for compiling the composer and shaping
+     its fonts. Only warm it on an existing, read Message yourself thread.
+     Even a quiet contact could receive a message during a background open.
+     With no eligible self chat, warmup.js still preloads the components. */
+  const REHEARSE_AFTER_MS = 1500;
+  const REHEARSE_RETRY_MS = 3000;
+  const REHEARSE_TRIES = 60;
+  const REHEARSE_LIMIT_MS = 4000;
+  const REHEARSE_SETTLE_MS = 250;
+  const pickRehearsal = () => {
+    const collection = grab('WAWebChatCollection')?.ChatCollection;
+    const me = grab('WAWebUserPrefsMeUser');
+    for (const get of ['getMaybeMeLidUser', 'getMaybeMePnUser']) {
+      try {
+        const id = me?.[get]?.();
+        const chat = id && collection?.get?.(id);
+        if (!chat?.id || chat.archive || chat.isLocked || chat.markedUnread ||
+            chat.unreadCount !== 0 || !chat.msgs?.length) continue;
+        return chat;
+      } catch (err) { /* The other form of this account's ID may be available. */ }
+    }
+    return null;
+  };
+  /* A window gone to the tray waits longer than an account gone behind: an
+     account behind another is posed out of sight (see pose), while a window
+     brought back during the rehearsal would show it for the frame its close
+     takes, and a window hidden for a few seconds is usually coming back. */
+  const REHEARSE_HIDDEN_MS = 8000;
+  const scheduleRehearsal = (ms = REHEARSE_AFTER_MS, retry = false) => {
+    if (opened || rehearsal) return;
+    if (!retry) rehearseTries = 0;
+    view.clearTimeout?.(rehearseTimer);
+    rehearseTimer = view.setTimeout(rehearse, ms);
+  };
+  const endRehearsal = why => {
+    const run = rehearsal;
+    if (!run) return;
+    rehearsal = null;
+    view.clearTimeout?.(run.timer);
+    const cmd = grab('WAWebCmd')?.Cmd;
+    try {
+      if (activeId() === String(run.chat.id)) {
+        cmd?.closeActiveChat?.();
+        forgetClosedChat();
+      }
+    } catch (err) { log('warm-up: could not close the rehearsed chat: ' + err.message); }
+    if (run.drawn) opened = true;
+    log('warm-up: ' + (why || 'drew a first conversation out of sight in ' + Math.round(now() - run.started) + 'ms'));
+  };
+  const stopRehearsal = () => {
+    view.clearTimeout?.(rehearseTimer);
+    rehearseTimer = 0;
+    if (rehearsal) endRehearsal('stopped the first-conversation rehearsal: the page came on screen');
+  };
+  const rehearse = () => {
+    rehearseTimer = 0;
+    if (opened || rehearsal || doc.visibilityState !== 'hidden') return;
+    const state = rail();
+    const cmd = grab('WAWebCmd')?.Cmd;
+    const drawer = doc.querySelector(LEFT);
+    const ready = state && state.selected === state.chats && doc.querySelector('#pane-side') &&
+      !doc.querySelector('#main') && !activeId() && !(drawer && visible(drawer)) &&
+      cmd && cmd.isOfflineDeliveryEnd !== false &&
+      typeof cmd.openChatBottom === 'function' && typeof cmd.closeActiveChat === 'function';
+    if (!ready) {
+      if (++rehearseTries < REHEARSE_TRIES) scheduleRehearsal(REHEARSE_RETRY_MS, true);
+      return;
+    }
+    const chat = pickRehearsal();
+    if (!chat) return;
+    const run = { chat, started: now(), timer: 0, drawn: false, opened: false };
+    rehearsal = run;
+    run.timer = view.setTimeout(() => { if (rehearsal === run) endRehearsal('gave up on the first-conversation rehearsal: it was not drawn in time'); }, REHEARSE_LIMIT_MS);
+    try {
+      Promise.resolve(cmd.openChatBottom({ chat })).then(() => {
+        if (rehearsal !== run) return;
+        run.opened = true;
+        rehearsalDrawn();
+      }, () => { if (rehearsal === run) endRehearsal('the first-conversation rehearsal could not open its chat'); });
+    } catch (err) { endRehearsal('the first-conversation rehearsal could not open its chat: ' + err.message); }
+  };
+  /* Opened and on the page: two frames for it to be drawn and its history to
+     follow, then closed. */
+  const rehearsalDrawn = () => {
+    const run = rehearsal;
+    if (!run || !run.opened || run.drawn) return;
+    const main = doc.querySelector('#main');
+    if (!main || !main.querySelector(BODY) || activeId() !== String(run.chat.id)) return;
+    run.drawn = true;
+    const close = () => view.setTimeout(() => { if (rehearsal === run) endRehearsal(); }, REHEARSE_SETTLE_MS);
+    if (typeof view.requestAnimationFrame === 'function')
+      view.requestAnimationFrame(() => view.requestAnimationFrame(close));
+    else close();
+  };
+
+  /*
+   * And the account that goes behind closes its chat.
+   *
+   * The page keeps running behind the one on screen -- it has to, for its
+   * banners -- and so did whatever conversation was open in it: a chat the
+   * owner had left, still open, with messages landing in it. The owner asked
+   * for it closed, so that nothing arriving there is taken as read, and to
+   * come back to the chat list. Closed through WhatsApp's own command, the one
+   * its Close chat item calls; the place it would restore on the way back to
+   * Chats is cleared with it.
+   */
+  const leave = () => {
+    accountTurn++;
+    behind = true;
+    openingNext = false;
+    releasePane(false);
+    if (rehearsal) endRehearsal('stopped the first-conversation rehearsal: the account went behind');
+    if (doc.querySelector('#main') || activeId()) {
+      const cmd = grab('WAWebCmd')?.Cmd;
+      try {
+        if (typeof cmd?.closeActiveChat !== 'function') throw new Error('WhatsApp\'s close command is not where it was');
+        cmd.closeActiveChat();
+        log('closed the chat of the account that went behind another');
+      } catch (err) { log('could not close the chat of the account that went behind another: ' + err.message); }
+    }
+    forgetClosedChat();
+    pose();
+    scheduleRehearsal();
+  };
+  const arrive = ({ opening = false } = {}) => {
+    behind = false;
+    openingNext = !!opening;
+    stopRehearsal();
+    releasePane(false);
+    comeForward();
+  };
+  doc.addEventListener?.('visibilitychange', () => {
+    if (doc.visibilityState === 'hidden') {
+      /* A window gone to the tray is out of sight as well. */
+      if (!opened && !behind) scheduleRehearsal(REHEARSE_HIDDEN_MS);
+      return;
+    }
+    stopRehearsal();
+    comeForward();
+  });
+
   /* The parser can replace the document-start html element. Watching the
      document also covers that replacement and the first conversation mount. */
   observer.observe(doc, {
@@ -680,7 +995,7 @@ const start = ({ press, log, prepareChat = () => {}, window: view = window }) =>
     askFor(button, state);
     return true;
   };
-  return { requestSection };
+  return { requestSection, arrive, leave, whenShown };
 };
 
 module.exports = { start };

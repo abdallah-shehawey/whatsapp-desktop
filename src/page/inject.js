@@ -1282,19 +1282,19 @@ const start = ({ send, on }) => {
     const name = wanted.name || (held && held.name) || '';
     const preview = wanted.preview || (held && held.preview) || '';
 
-    /* The row it was actually made from, while it is still on the page. Then the
-       row carrying that same message, which tells two chats of one name apart.
-       Then, and only then, the first row with the name. */
-    const row = (held && held.row && held.row.isConnected ? held.row : null) ||
-                findRow(name, preview) ||
-                rowFor(name);
-    if (!row) { log('cannot open "' + name + '": no row for it in the rendered list'); return; }
-    if (wanted.token) openable.delete(wanted.token);
-    pressRow(row);
-    /* Said as soon as the page has drawn it rather than waited for: which chat
-       is on screen is what takes the banner down, and the observer that would
-       report it on its own fires a beat later than the click does. */
-    setTimeout(refreshOpen, 400);
+    whenShown(() => {
+      /* WhatsApp may recycle a row while the account is coming forward.
+         Resolve it at click time, using the preview to distinguish namesakes. */
+      const row = (held?.row?.isConnected && nameOf(held.row) === name ? held.row : null) ||
+                  findRow(name, preview) || rowFor(name);
+      if (!row) { log('cannot open "' + name + '": no row for it in the rendered list'); return; }
+      if (wanted.token) openable.delete(wanted.token);
+      pressRow(row);
+      /* Said as soon as the page has drawn it rather than waited for: which chat
+         is on screen is what takes the banner down, and the observer that would
+         report it on its own fires a beat later than the click does. */
+      setTimeout(refreshOpen, 400);
+    });
   });
 
   /*
@@ -2197,6 +2197,13 @@ const start = ({ send, on }) => {
   let adoptConversation = () => {};
   const doodles = wallpaper.start({ log, window });
   sections = navigation.start({ press, log, window, prepareChat: () => { adoptConversation(); doodles.scan(); } });
+  /* The app bringing this account forward, and sending it behind another: the
+     entrance, and the chat that closes. See arrive and leave in navigation.js. */
+  on('account-enter', state => { sections.arrive(state || {}); });
+  on('account-leave', () => { sections.leave(); });
+  /* A chat a banner asked for, opened once this page is on screen and has
+     drawn its first frames there -- see whenShown in navigation.js. */
+  const whenShown = fn => sections.whenShown(fn, { frames: 2 });
   warmup.start({ log, window });
   find.start({ press, log, window });
 
@@ -3070,11 +3077,9 @@ const start = ({ send, on }) => {
   /* The conversation is the other half of this motion, and the half the eye is
      actually on.
 
-     What is moved is the list INSIDE the scroller and never the scroller
-     itself. A transform on the scroller moves its top edge too and opens a
-     gap under the header; a transform on the list is clipped by the
-     scroller's own overflow. Nothing about scrolling changes -- a transform is
-     not layout, so scrollTop and scrollHeight are what they were.
+     Move the list inside the scroller while the bar rises. The scroller
+     clips the moving list at the header. Short chats need special handling
+     on send, when the list would extend the scroll range (see answer).
 
      It is looked up from the panel outwards rather than from #main, because a
      community thread draws its own conversation in a panel outside #main and a
@@ -3094,13 +3099,18 @@ const start = ({ send, on }) => {
     return null;
   };
 
-  /* The spacer that holds the bar's room: the footer's elder sibling, a
-     childless box. A footer that has none -- a layout this has not seen -- has
-     its room answered as it comes instead of held. */
+  /* WhatsApp can insert a second empty box between the footer and its
+     spacer. Prefer the sibling with an inline height so we hold the real
+     67px once, even when the reply and the dismissal share a frame. */
   const spacerOf = panel => {
     const foot = panel.closest('footer');
-    const spacer = foot && foot.previousElementSibling;
-    return spacer && spacer.tagName === 'DIV' && !spacer.firstElementChild ? spacer : null;
+    let nearest = null;
+    for (let box = foot && foot.previousElementSibling; box; box = box.previousElementSibling) {
+      if (box.tagName !== 'DIV' || box.firstElementChild) break;
+      if (box.style.height) return box;
+      nearest = nearest || box;
+    }
+    return nearest;
   };
 
   /* The spacer held at a height of ours, which outranks the inline one
@@ -3684,6 +3694,14 @@ const start = ({ send, on }) => {
   const ARRIVAL_FIRST_ROWS = 2;
   const ARRIVAL_PIN_SLACK = 3;
   const ARRIVAL_ADOPT_MS = 600;
+  /* The placeholder for a reaction can claim its 26px before the emoji
+     arrives, and keep them a frame after it disappears. Track the add-on
+     until the row actually resizes. WhatsApp animates the emoji itself. */
+  const REACTION = '[data-testid="reaction-bubble"]';
+  const ADDON = '[data-testid="addon-bubble-container"]';
+  const REACTION_GLIDE_MS = 240;
+  const REACTION_ROOM_MAX = 64;
+  const REACTION_WAIT_MS = 400;
 
   /* GNOME's "Reduce animation" reaches Chromium as this query, and a desktop
      that has asked for less motion is not asking for a client with its own.
@@ -3853,6 +3871,12 @@ const start = ({ send, on }) => {
     let marks = [];
     let scrolledFrom = 0;
     let heightWas = -1;
+    let pinnedWas = false;
+    /* Rows a reaction has just come to or gone from, waiting for the frame
+       that changes their height. */
+    let pills = [];
+    /* WhatsApp can replace the reacting row while keeping its message ID. */
+    const heights = new Map();
     const topIn = row => row.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
     const marksOn = lift => {
       const rows = list.querySelectorAll('[role="row"]');
@@ -3864,8 +3888,14 @@ const start = ({ send, on }) => {
         const row = rows[rows.length - back];
         if (row) marks.push({ row: row, name: nameOf(row), top: topIn(row) - lift });
       }
+      heights.clear();
+      for (const row of rows) {
+        const name = nameOf(row);
+        if (name) heights.set(name, row.getBoundingClientRect().height);
+      }
       scrolledFrom = scroller.scrollTop;
       heightWas = scroller.clientHeight;
+      pinnedWas = pinnedAt(scroller);
     };
 
     /* How far the messages the eye is on have moved since the last reading,
@@ -3952,6 +3982,7 @@ const start = ({ send, on }) => {
        the tail is an arrival, so filling older history never starts a glide. */
     const watch = new MutationObserver(records => {
       const candidates = new Set();
+      const fresh = new Set();
       for (const record of records) {
         if (record.type === 'attributes') {
           const row = record.target.closest('[role="row"]');
@@ -3960,11 +3991,41 @@ const start = ({ send, on }) => {
         }
         for (const node of record.addedNodes) {
           if (node.nodeType !== 1) continue;
-          if (node.matches('[role="row"]')) candidates.add(node);
-          for (const row of node.querySelectorAll('[role="row"]')) candidates.add(row);
+          if (node.matches('[role="row"]')) fresh.add(node);
+          for (const row of node.querySelectorAll('[role="row"]')) fresh.add(row);
           const row = node.closest('[role="row"]');
           if (row) candidates.add(row);
         }
+      }
+      for (const row of fresh) candidates.add(row);
+      /* A history fill brings complete rows with their existing reactions.
+         Only a change inside an already displayed message can move it. */
+      let reacted = false;
+      if (performance.now() - since >= ARRIVAL_SETTLE_MS && !stillnessAsked() &&
+          document.visibilityState === 'visible') {
+        for (const record of records) {
+          if (record.type !== 'childList') continue;
+          const inside = record.target.nodeType === 1 && !!record.target.closest(ADDON);
+          const nodes = [...record.addedNodes, ...record.removedNodes];
+          if (!inside && !nodes.some(node => node.nodeType === 1 &&
+              (node.matches(ADDON) || node.matches(REACTION) || node.querySelector(`${ADDON}, ${REACTION}`)))) continue;
+          const row = record.target.closest && record.target.closest('[role="row"]');
+          if (!row || fresh.has(row) || !list.contains(row)) continue;
+          const name = nameOf(row);
+          if (!heights.has(name)) continue;
+          const prior = pills.find(one => one.row === row);
+          if (prior) prior.at = performance.now();
+          else pills.push({ row, name, at: performance.now() });
+          reacted = true;
+        }
+      }
+      if (reacted) {
+        while (pills.length > 8) {
+          const dropped = pills.shift();
+          if (!pending.some(one => one.row === dropped.row)) sizes?.unobserve(dropped.row);
+        }
+        if (sizes) for (const one of pills) sizes.observe(one.row);
+        backstop();
       }
       if (!candidates.size) return;
       const rows = list.querySelectorAll('[role="row"]');
@@ -4050,7 +4111,7 @@ const start = ({ send, on }) => {
      * is read rather than forced and the offset lands in the very frame the
      * room changes.
      */
-    const answer = (lift, seen, scrolled, handed) => {
+    const answer = (lift, seen, scrolled, handed, reaction) => {
       const rows = pending;
       pending = [];
       if (sizes) for (const one of rows) sizes.unobserve(one.row);
@@ -4065,6 +4126,9 @@ const start = ({ send, on }) => {
       /* A reply bar's room changing hands, and nothing landing with it: the
          bar's own business, told how far the messages went. */
       if (!landed.length) {
+        if (reaction && !stillnessAsked() && document.visibilityState === 'visible')
+          motion.glideReaction(scroller, reaction.rows, reaction.changes, seen ?? scrolled,
+            REACTION_GLIDE_MS, ARRIVAL_EASE);
         if (handed) handed.then(seen === null ? null : seen);
         return;
       }
@@ -4132,21 +4196,23 @@ const start = ({ send, on }) => {
          just handed back, most often, since sending a reply dismisses the bar
          and lands the message in the same breath. A travel bigger than the
          viewport is a render rather than a message, and is left alone. */
+      const travel = handed ? seen : pinned && moved > 0 ? moved : 0;
       let parked = false;
-      if (handed) {
-        /* The room and a message in the same frame. The reading is the net of
-           the two, and either way round -- a short message into a big room
-           moves the conversation DOWN -- it is what the eye last saw, so it is
-           answered once, here, whatever its sign. */
-        if (seen !== null && seen && Math.abs(seen) < scroller.clientHeight) {
-          park(list, lift + seen);
+      if (travel && Math.abs(travel) < scroller.clientHeight) {
+        const offset = lift + travel;
+        /* In a short chat the list ends at the viewport's edge. Translating
+           it down creates scroll range that WhatsApp immediately consumes.
+           A reply can have a negative lift here from the outgoing card. */
+        if (offset > 0 && scroller.scrollHeight <= scroller.clientHeight &&
+            (handed || !holds.get(list)?.room)) {
+          stopMotion(list);
+          motion.glideBy(scroller, offset, ARRIVAL_GLIDE_MS, ARRIVAL_EASE);
+        } else {
+          park(list, offset);
           parked = true;
         }
-        handed.then(null);
-      } else if (pinned && moved > 0 && moved < scroller.clientHeight) {
-        park(list, lift + moved);
-        parked = true;
       }
+      if (handed) handed.then(null);
       /* And let go now, unless the list is waiting on a bar that is leaving --
          see the holds by the reply bar, which turn the message and the room
          the bar gives up into one glide by the net of the two. A message that
@@ -4181,9 +4247,43 @@ const start = ({ send, on }) => {
         scroller.scrollTop = scroller.scrollHeight;
         if (seen !== null) seen += Math.round(scroller.scrollTop - before);
       }
+      const reaction = resizedReactions();
+      /* Keep a pinned view at its bottom. Never drag someone reading history
+         down to a new reaction, even if scrollend has not fired yet. */
+      if (reaction && !handed && !pending.length && pinnedWas && !pinnedAt(scroller)) {
+        const before = scroller.scrollTop;
+        const gap = scroller.scrollHeight - scroller.clientHeight - before;
+        if (gap <= reaction.growth + ARRIVAL_PIN_SLACK) {
+          scroller.scrollTop = scroller.scrollHeight;
+          if (seen !== null) seen += Math.round(scroller.scrollTop - before);
+        }
+      }
       const scrolled = Math.round(scroller.scrollTop - scrolledFrom);
       marksOn(lift);
-      answer(lift, seen, scrolled, handed);
+      answer(lift, seen, scrolled, handed, !handed && reaction);
+    };
+
+    const resizedReactions = () => {
+      if (!pills.length) return null;
+      const now = performance.now();
+      const rows = [...list.querySelectorAll('[role="row"]')];
+      const changes = new Map();
+      const waiting = [];
+      let growth = 0;
+      for (const one of pills) {
+        const row = markedRow(one);
+        if (row && heights.has(one.name) && now - one.at <= REACTION_WAIT_MS) {
+          const delta = Math.round(row.getBoundingClientRect().height - heights.get(one.name));
+          if (!delta && one.row === row) { waiting.push(one); continue; }
+          if (delta && Math.abs(delta) <= REACTION_ROOM_MAX && !changes.has(row)) {
+            changes.set(row, delta);
+            growth += delta;
+          }
+        }
+        if (!pending.some(p => p.row === one.row)) sizes?.unobserve(one.row);
+      }
+      pills = waiting;
+      return changes.size ? { rows, changes, growth } : null;
     };
 
     /*
@@ -4208,7 +4308,7 @@ const start = ({ send, on }) => {
       armed = true;
       requestAnimationFrame(() => requestAnimationFrame(() => {
         armed = false;
-        if (pending.length) settled();
+        if (pending.length || pills.length) settled();
       }));
     };
 
@@ -4247,7 +4347,8 @@ const start = ({ send, on }) => {
        dropped 67px with the message held invisible behind it until the hold
        gave up 350ms later. */
     const rest = () => {
-      if (pending.length || roomWatches.has(list)) return;
+      if (pending.length || roomWatches.has(list) ||
+          pills.some(one => performance.now() - one.at <= REACTION_WAIT_MS)) return;
       try {
         if (scroller.clientHeight !== heightWas) return;
         marksOn(liftOf(list));
@@ -4281,7 +4382,10 @@ const start = ({ send, on }) => {
 
   /* A community thread draws its conversation, and its wallpaper, in a dialog
      outside #main; the same poll that adopts its messages finds its doodles. */
-  setInterval(() => { smoothTheArrivals(); doodles.scan(); }, ARRIVAL_ADOPT_MS);
+  /* The pop's keyframes go in while the page is still small. Added at the first
+     chat open, as they were, a new sheet is a style pass over the whole client
+     in the frames that open already has the most to do in. */
+  setInterval(() => { keyframesReady(); smoothTheArrivals(); doodles.scan(); }, ARRIVAL_ADOPT_MS);
   adoptConversation = smoothTheArrivals;
   smoothTheArrivals();
 
@@ -4867,7 +4971,7 @@ const start = ({ send, on }) => {
        the tray is the app's half. */
     on('notification-clicked', id => {
       const note = raised.get(id);
-      if (note) note.__fire('click');
+      if (note) whenShown(() => note.__fire('click'));
     });
     on('notification-closed', id => {
       const note = raised.get(id);
@@ -4909,17 +5013,19 @@ const start = ({ send, on }) => {
       log('could not open the story; falling back to the chat it arrived in');
     }
 
-    const chatId = request && request.chat;
-    if (chatId && waStore && waStore.open(chatId)) {
-      setTimeout(() => { if (waStore) send('store-active', { chat: waStore.activeChat() }); }, 300);
-      return;
-    }
-    if (request && request.name) {
-      log('opening "' + request.name + '" by name: the store could not place ' + chatId);
-      /* The same path a banner raised by the watcher takes. */
-      const row = findRow(request.name, request.preview) || rowFor(request.name);
-      if (row) pressRow(row);
-    }
+    whenShown(() => {
+      const chatId = request && request.chat;
+      if (chatId && waStore && waStore.open(chatId)) {
+        setTimeout(() => { if (waStore) send('store-active', { chat: waStore.activeChat() }); }, 300);
+        return;
+      }
+      if (request && request.name) {
+        log('opening "' + request.name + '" by name: the store could not place ' + chatId);
+        /* The same path a banner raised by the watcher takes. */
+        const row = findRow(request.name, request.preview) || rowFor(request.name);
+        if (row) pressRow(row);
+      }
+    });
   });
 
   on('config', config => {
