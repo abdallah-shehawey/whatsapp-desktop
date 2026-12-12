@@ -157,6 +157,26 @@ const start = ({ press, log, prepareChat = () => {}, window: view = window }) =>
   const reveal = (element, offset, opacity, duration) => motion(element,
     [{ transform: `translate3d(0, ${offset}px, 0)`, opacity },
      { transform: 'none', opacity: 1 }], duration);
+  /* WhatsApp slides the pages of a drawer itself: Account, Privacy, Chats,
+     Notifications and Help come in from the side inside the You panel, and
+     Back sends them out again -- two 300ms transforms on the page wrappers,
+     measured on every one of them 2026-12-12. A reveal of the panel on top of
+     that put the whole panel at opacity 0 in the frame the page changed, and a
+     filmstrip of Account opening shows exactly that: the settings list, then
+     a blank drawer, then the slide fading in. A page WhatsApp is already
+     moving is left to WhatsApp. A finite motion only -- a spinner turning
+     somewhere in the page, or a placeholder shimmering, is not a slide. */
+  const slidingItself = panel => {
+    try {
+      return (panel.getAnimations?.({ subtree: true }) || []).some(animation => {
+        const effect = animation.effect;
+        if (!effect || effect.target === panel || animation.playState !== 'running') return false;
+        const timing = effect.getTiming?.() || {};
+        if (timing.iterations !== 1 || !(Number(timing.duration) <= 600)) return false;
+        return (effect.getKeyframes?.() || []).some(frame => frame.transform && frame.transform !== 'none');
+      });
+    } catch (err) { return false; }
+  };
   /* WhatsApp animates some panels itself -- a fade from 0.5 over 50ms on most,
      a slide in from the left over 300ms on Channels -- and the reveal below
      owns that same panel's opacity and transform. Two animations of one
@@ -166,7 +186,21 @@ const start = ({ press, log, prepareChat = () => {}, window: view = window }) =>
      ones down with an !important style instead pinned THEM to the main thread,
      drawing nothing, 50-300ms per tab. The native motion of a panel goes
      through with no duration and no fill: it finishes on the spot, its promise
-     still resolves, and it leaves no value behind. */
+     still resolves, and it leaves no value behind.
+
+     Only where the reveal is coming, though: in a section. The Chats tab's own
+     drawers -- New chat, Archived, Starred messages, a new group -- are panels
+     of the same drawer, and nothing in this file moves them; WhatsApp's slide
+     is all the motion they have. Measured 2026-12-12 with every animate()
+     call logged: New chat slides in by translateX(-100%) -> 0% and back out by
+     the reverse, 300ms each way -- and quieted with the rest, it came up and
+     went in a single frame. The section asked for decides, not the one still
+     pressed: a click on Status from Chats mounts Status's panel before
+     aria-pressed moves. */
+  const chatsAhead = () => {
+    const state = rail();
+    return !!state && (requestedSection || state.selected) === state.chats;
+  };
   const quietNativeMotion = () => {
     const proto = view.Element && view.Element.prototype;
     const native = proto && proto.animate;
@@ -180,7 +214,7 @@ const start = ({ press, log, prepareChat = () => {}, window: view = window }) =>
     };
     const animate = function (frames, options) {
       try {
-        if (!owning && panelMotion(frames) && this.matches?.(PANELS))
+        if (!owning && panelMotion(frames) && this.matches?.(PANELS) && !chatsAhead())
           options = typeof options === 'object' && options
             ? { ...options, duration: 0, delay: 0, endDelay: 0, fill: 'none' }
             : { duration: 0, fill: 'none' };
@@ -378,7 +412,7 @@ const start = ({ press, log, prepareChat = () => {}, window: view = window }) =>
       if (!first && !afterLoading) {
         const running = record.animation &&
           !['finished', 'idle'].includes(record.animation.playState);
-        if (running || now() - lastInput > ASKED_MS) continue;
+        if (running || now() - lastInput > ASKED_MS || slidingItself(panel)) continue;
       }
       record.animation?.cancel();
       record.animation = page.matches?.(PLACEHOLDER) ? null : reveal(panel, 8, 0, 220);

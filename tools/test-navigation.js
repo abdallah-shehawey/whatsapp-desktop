@@ -270,6 +270,29 @@ assert.equal(sections.state.animations.length, 2, 'a page filling in under the s
 sections.settle(); sections.later(500); sections.key({ key: 'Tab' }); sections.later(70);
 sections.showPage(firstPanel, 'section-drawer');
 assert.equal(sections.state.animations.length, 3, 'Back from a key is a page change too');
+/* Where WhatsApp slides the page in itself -- measured on Account, Privacy
+   and the rest -- a reveal on top put the panel at opacity 0 for a frame. */
+{
+  const slide = (target, transform = 'translateX(100%)', iterations = 1, duration = 300) => ({
+    playState: 'running',
+    effect: { target, getTiming: () => ({ iterations, duration }),
+      getKeyframes: () => [{ transform }, { transform: 'translateX(0%)' }] },
+  });
+  const page = {};
+  sections.settle(); sections.pointer(); sections.later(40);
+  firstPanel.getAnimations = () => [slide(page)];
+  sections.showPage(firstPanel, 'privacy-settings-drawer');
+  assert.equal(sections.state.animations.length, 3, 'a page WhatsApp is already sliding in gets no reveal of ours over it');
+  sections.pointer(); sections.later(40);
+  firstPanel.getAnimations = () => [slide(page, 'rotate(360deg)', Infinity, 2000)];
+  sections.showPage(firstPanel, 'chats-settings-drawer');
+  assert.equal(sections.state.animations.length, 4, 'a spinner turning in the page is not a slide');
+  sections.settle(); sections.pointer(); sections.later(40);
+  firstPanel.getAnimations = () => [slide(firstPanel)];
+  sections.showPage(firstPanel, 'section-drawer');
+  assert.equal(sections.state.animations.length, 5, 'and neither is a motion of the panel itself');
+  delete firstPanel.getAnimations;
+}
 const profilePanel = sections.addPanel();
 assert.equal(firstPanel.attributes['data-wa-navigation-panel'], 'inactive', 'a nested page retires the prior wrapper even with the same rail selection');
 assert.equal(profilePanel.attributes['data-wa-navigation-panel'], 'active', 'the nested page gets its own reveal');
@@ -380,6 +403,51 @@ assert.ok(!rapidClose.state.last, 'closing then changing tabs before paint canno
   assert.equal(calls[3].options.duration, 120, 'an animation of anything but motion is not the panel transition, and is left alone');
   panel.animate({ opacity: [0.5, 1] }, 50);
   assert.deepEqual(calls[4].options, { duration: 0, fill: 'none' }, 'the property-indexed form with a bare duration is the same fade');
+}
+
+/* The Chats tab's own drawers -- New chat, Archived, Starred messages -- are
+   panels of the same drawer, and nothing of navigation.js moves them:
+   WhatsApp's slide is all the motion they have, and it goes through as given.
+   Measured 2026-12-12: quieted with the sections', New chat came up and went
+   in a single frame. */
+{
+  const calls = [];
+  const handlers = {};
+  class FakeElement { matches() { return true; } }
+  FakeElement.prototype.animate = function (frames, options) {
+    calls.push({ frames, options });
+    return { cancel() {}, playState: 'running' };
+  };
+  let selected = null;
+  const button = icon => {
+    const b = { getAttribute: () => selected === b ? 'true' : 'false',
+      querySelectorAll: () => [{ textContent: icon }],
+      closest: selector => selector === 'button[aria-pressed]' ? b : null };
+    return b;
+  };
+  const chatsButton = button('wds-ic-chat-filled'), statusButton = button('wds-ic-status');
+  selected = chatsButton;
+  const root = { querySelectorAll: () => [chatsButton, statusButton],
+    contains: el => el === chatsButton || el === statusButton };
+  start({ log() {}, press() {}, window: {
+    Element: FakeElement,
+    document: { documentElement: null, querySelectorAll: () => [],
+      querySelector: selector => selector === '[data-testid="chatlist-header"]' ? root : null },
+    matchMedia: () => ({ matches: false }),
+    addEventListener: (type, cb) => { handlers[type] = cb; }, setTimeout() {},
+    MutationObserver: class { observe() {} },
+  } });
+  const drawer = new FakeElement();
+  const slide = [{ transform: 'translateX(-100%)' }, { transform: 'translateX(0%)' }];
+  const native = { duration: 300, delay: 0, easing: 'cubic-bezier(0.1, 0.82, 0.25, 1)', fill: 'forwards' };
+  drawer.animate(slide, native);
+  assert.deepEqual(calls[0].options, native, 'New chat slides in as WhatsApp slides it');
+  drawer.animate([...slide].reverse(), native);
+  assert.deepEqual(calls[1].options, native, 'and slides back out the same way');
+  handlers.click({ target: statusButton });
+  drawer.animate(slide, native);
+  assert.deepEqual([calls[2].options.duration, calls[2].options.fill], [0, 'none'],
+    'a section asked for from Chats is quieted from the click, before aria-pressed moves');
 }
 
 /* A section's first visit. WhatsApp stands its loading drawer in for a
