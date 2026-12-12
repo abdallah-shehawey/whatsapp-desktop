@@ -4138,6 +4138,78 @@ const start = ({ send, on }) => {
   adoptConversation = smoothTheArrivals;
   smoothTheArrivals();
 
+  /* ------------------------------------------- the way down to the latest */
+
+  /*
+   * The round button over a conversation that has been scrolled back -- "Scroll
+   * to bottom", a chevron -- and the jump it makes.
+   *
+   * MEASURED on the live page 2026-12-12, the scroller read every frame: one
+   * frame. 691 -> 2119 between two frames with nothing in between; on a second
+   * try 1157 -> 3592, and 2119 a few frames later as WhatsApp let go of the
+   * history it had read on the way up -- rows above the screen going, the room
+   * standing still through it. WhatsApp raises no command of its own for the
+   * jump, only the click and then conversation_near_bottom_changed, so the
+   * click is what is listened for and the jump is answered on the scroll it
+   * makes.
+   *
+   * The scroll stays exactly as WhatsApp made it: everything that reads the
+   * position -- the button itself, the unread count, the next arrival's pin --
+   * sees the bottom at once. What is added is the picture of the way there.
+   * The rows are parked back where the eye last saw them, as far as
+   * DOWN_REACH_PX allows, and let go up into place: the compositor glide the
+   * reply bar and arriving messages already use, on the same element through
+   * the same owner, so a message landing mid-glide composes with it instead of
+   * fighting it. A jump longer than the reach starts that much nearer the end,
+   * which reads as the same motion, only fast. */
+  const DOWN_REACH_PX = 480;
+  const DOWN_MS = 320;
+  const DOWN_EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
+  /* The scroll belongs to the click if it comes within this. WhatsApp scrolls
+     in the click itself; the margin is for a busy frame. */
+  const DOWN_WAIT_MS = 300;
+  const DOWN_ICON = /^(?:wds-)?(?:ic-)?chevron-down$/;
+  const BODY_OF_ROOM = '[data-testid="conversation-panel-body"]';
+  /* The button by its icon and where it sits, not by its label, which is in
+     the owner's language: a button in the room's body, over the conversation
+     rather than in it -- the chevron that opens a message's menu is in it. */
+  const downButton = target => {
+    const button = target && target.closest ? target.closest('button') : null;
+    if (!button || button.closest(CONVERSATION_LIST) || !button.closest(BODY_OF_ROOM)) return null;
+    for (const title of button.querySelectorAll('svg title'))
+      if (DOWN_ICON.test(title.textContent.trim())) return button;
+    return null;
+  };
+  window.addEventListener('click', event => {
+    if (stillnessAsked()) return;
+    const button = downButton(event.target);
+    const scroller = button && button.closest(BODY_OF_ROOM).querySelector(CONVERSATION_LIST);
+    const list = scroller && rowsInside(scroller);
+    if (!list) return;
+    const from = scroller.scrollTop;
+    let done = false;
+    let timer = 0;
+    const finish = () => {
+      done = true;
+      clearTimeout(timer);
+      scroller.removeEventListener('scroll', answer);
+    };
+    /* On the scroll event, which comes before the frame is drawn: the frame
+       that would have shown the bottom shows the rows parked instead. */
+    const answer = () => {
+      if (done) return;
+      finish();
+      const moved = scroller.scrollTop - from;
+      if (!(moved > 0) || rowsInside(scroller) !== list) return;
+      try {
+        park(list, liftOf(list) + Math.min(moved, DOWN_REACH_PX));
+        letGo(list, DOWN_MS, DOWN_EASE);
+      } catch (err) { stopMotion(list); }
+    };
+    timer = setTimeout(finish, DOWN_WAIT_MS);
+    scroller.addEventListener('scroll', answer, { passive: true });
+  }, true);
+
   /* --------------------------------------------------- the jump to a message */
 
   /*

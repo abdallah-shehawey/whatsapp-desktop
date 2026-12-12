@@ -1316,6 +1316,69 @@ const check = (label, got, want) => {
   chatGrid.remove();
   openConversation();
 
+  /* "Scroll to bottom": WhatsApp jumps there in one frame. The rows are drawn
+     back to where the eye last saw them -- a reach of a few hundred pixels at
+     most -- and let go up into place, on the scroll the click makes. */
+  {
+    const animations = [];
+    const room = el('div', { 'data-testid': 'conversation-panel-body' });
+    const scroller = el('div', { 'data-testid': 'conversation-panel-messages' });
+    const scrolls = [];
+    scroller.scrollTop = 1157;
+    scroller.addEventListener = (type, fn) => { if (type === 'scroll') scrolls.push(fn); };
+    scroller.removeEventListener = (type, fn) => {
+      const at = scrolls.indexOf(fn);
+      if (at >= 0) scrolls.splice(at, 1);
+    };
+    const rows = el('div', {});
+    rows.style = {};
+    rows.animate = (frames, options) => {
+      const animation = { frames, options, cancel() { this.cancelled = true; } };
+      animations.push(animation);
+      return animation;
+    };
+    rows.append(el('div', { role: 'row' }));
+    scroller.append(rows);
+    const chevron = el('title', {}, 'ic-chevron-down');
+    const button = el('button', { 'aria-label': 'Scroll to bottom' })
+      .append(el('span', {}).append(el('svg', {}).append(chevron)));
+    room.append(scroller, button);
+    root.append(room);
+    sandbox.getComputedStyle = node => ({ transform: (node.style && node.style.transform) || 'none' });
+    const scrollTo = top => { scroller.scrollTop = top; for (const fn of [...scrolls]) fn(); };
+
+    fire('click', { target: chevron });
+    scrollTo(3592);
+    check('a long jump to the latest message starts a reach short of the end',
+          animations.length && animations[0].frames[0].transform, 'translate3d(0, 480px, 0)');
+    check('and glides up into place', animations.length && animations[0].frames[1].transform, 'none');
+    scrollTo(2119);
+    check('the history WhatsApp lets go of afterwards is not a second jump', animations.length, 1);
+
+    scroller.scrollTop = 1800;
+    fire('click', { target: chevron });
+    scrollTo(2119);
+    check('a short one starts from exactly where the eye was',
+          animations.length === 2 && animations[1].frames[0].transform, 'translate3d(0, 319px, 0)');
+
+    const quoted = el('button', {}).append(el('svg', {}).append(el('title', {}, 'ic-chevron-down')));
+    rows.append(quoted);
+    scroller.scrollTop = 500;
+    fire('click', { target: quoted });
+    scrollTo(900);
+    check('the chevron that opens a message\'s menu, inside the conversation, is not the button',
+          animations.length, 2);
+    quoted.remove();
+
+    scroller.scrollTop = 900;
+    fire('click', { target: el('button', {}) });
+    scrollTo(2000);
+    check('nor is any other button', animations.length, 2);
+
+    room.remove();
+    delete sandbox.getComputedStyle;
+  }
+
   console.log(failures ? '\n' + failures + ' failed' : '\nall checks pass');
   process.exit(failures ? 1 : 0);
 })();
