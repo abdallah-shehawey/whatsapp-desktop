@@ -462,6 +462,12 @@ input:checked + .slider:before {
   font-size: 14px;
   padding: 6px 28px 6px 10px;
   max-width: 200px;
+  /* A family name longer than the box ends in an ellipsis instead of being
+     cut off mid-letter -- "System (Noto Sans Arab" read as a typo. The whole
+     name is the box's tooltip; see fonts.html. */
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   cursor: pointer;
   flex-shrink: 0;
 }
