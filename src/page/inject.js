@@ -2735,15 +2735,18 @@ const start = ({ send, on }) => {
   const SLIDE_MS = 200;
   let drawerSlide = null;
 
-  /* Where the slide starts, in pixels, or 0 while the panel is still collapsed.
+  /* Which side the slide starts from, as the panel's width with a sign, or 0
+   * while the panel is still collapsed.
    *
-   * Never a percentage. This began as `translateX(100%)` applied on the event
-   * itself, and a percentage is resolved against the box on every frame it is
-   * sampled: when the event arrives while WhatsApp's own animation is still on
-   * its first frame -- flex-basis 0%, no width -- the offset starts at nothing
-   * and GROWS to a panel-width while the slide plays. The panel appears in
-   * place, jumps sideways and comes back. That is the glitch that shipped, and
-   * it is why the drawer looked as though it had opened from the wrong side.
+   * Never started while it is collapsed. This began as `translateX(100%)`
+   * applied on the event itself, and a percentage is resolved against the box
+   * on every frame it is sampled: when the event arrives while WhatsApp's own
+   * animation is still on its first frame -- flex-basis 0%, no width -- the
+   * offset starts at nothing and GROWS to a panel-width while the slide plays.
+   * The panel appears in place, jumps sideways and comes back. That is the
+   * glitch that shipped, and it is why the drawer looked as though it had
+   * opened from the wrong side. So the slide waits for a width to measure, and
+   * only then is it given one (see the percentage in slideTheDrawer).
    *
    * The side is measured rather than assumed: an Arabic interface puts this
    * panel on the left of the window, and sliding in from the far side of the
@@ -2791,10 +2794,19 @@ const start = ({ send, on }) => {
           if (--tries > 0) requestAnimationFrame(start);
           return;
         }
+        /* By the drawer's own width, as a percentage, rather than by the width
+           just measured. On a wide window the event can land while the drawer
+           still stands at its 380px min-width, a frame before WhatsApp's 30%
+           arrives -- measured on a window 1828 CSS pixels wide: 380 at the
+           event, 548 a frame later -- and a slide sized from the first number
+           set off a third of the way in. A percentage is resolved against the
+           box as it is drawn, so the drawer starts wholly beyond its edge
+           whatever width it settles at. */
+        const from = (offset > 0 ? 100 : -100) + '%';
         try {
           if (drawerSlide) drawerSlide.cancel();
           drawerSlide = panel.animate(
-            [{ transform: 'translate3d(' + offset + 'px, 0, 0)', opacity: 0 },
+            [{ transform: 'translate3d(' + from + ', 0, 0)', opacity: 0 },
              { transform: 'none', opacity: 1 }],
             { duration: SLIDE_MS, easing: 'cubic-bezier(0.16, 0.84, 0.44, 1)' });
         } catch (err) { /* an older engine: the drawer simply appears */ }
