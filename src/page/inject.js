@@ -2768,6 +2768,9 @@ const start = ({ send, on }) => {
          and the same keyframes start on the panel for all three. */
       if (!(panel instanceof Element) || !panel.matches || !panel.matches(DRAWER)) return;
       if (typeof panel.animate !== 'function') return;
+      /* A desktop that asked for less motion gets the drawer in one step, as
+         every other motion of this client's already gives it. */
+      if (stillnessAsked()) return;
 
       /* A frame later, so the width is settled and can be measured once.
        *

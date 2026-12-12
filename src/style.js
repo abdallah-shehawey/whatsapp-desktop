@@ -885,8 +885,10 @@ const SETTINGS_PANEL = `
  * came out on; growing from 94% does not.
  */
 const TOOLTIP = `
-[role="tooltip"] {
-  animation: whatsapp-desktop-tooltip 120ms cubic-bezier(0.16, 1, 0.3, 1) !important;
+@media (prefers-reduced-motion: no-preference) {
+  [role="tooltip"] {
+    animation: whatsapp-desktop-tooltip 120ms cubic-bezier(0.16, 1, 0.3, 1) !important;
+  }
 }
 @keyframes whatsapp-desktop-tooltip {
   from { opacity: 0; transform: scale(0.94); }

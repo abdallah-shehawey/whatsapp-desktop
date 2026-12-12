@@ -278,7 +278,10 @@ assert.match(shipped, /\[data-testid="media-hub-modal"\] \{\n    animation: what
 
    `[role="tooltip"]` and not the class it is drawn with: that class is
    generated (.xpip370 today) and the role is in the HTML specification. */
-assert.match(shipped, /\[role="tooltip"\] \{\n  animation: whatsapp-desktop-tooltip 120ms/);
+assert.match(shipped, /\[role="tooltip"\] \{\n    animation: whatsapp-desktop-tooltip 120ms/);
+/* And only for a desktop that has not asked for less motion, like the media
+   hub's rise and every motion the page script makes. */
+assert.match(shipped, /@media \(prefers-reduced-motion: no-preference\) \{\n  \[role="tooltip"\] \{/);
 assert.match(shipped, /@keyframes whatsapp-desktop-tooltip \{\n  from \{ opacity: 0; transform: scale\(0\.94\)/);
 assert.doesNotMatch(shipped, /\.xpip370/);
 /* Scale, never a slide: the box is positioned by a popper that writes its own
