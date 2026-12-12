@@ -34,6 +34,8 @@
  */
 'use strict';
 
+const registry = require('./registry.js');
+
 const FLAG = 'enable_web_calling';
 const MODULE = 'WAWebABProps';
 const MARK = '__waDesktopCalling';
@@ -115,8 +117,7 @@ const install = (view, log = () => {}) => {
 const late = (view, log = () => {}) => {
   if (!view || typeof view.require !== 'function') return false;
   if (view[MARK] && view[MARK].seen) return false;
-  let exports = null;
-  try { exports = view.require(MODULE); } catch (err) { return false; }
+  const exports = registry.grab(view, MODULE);
   const said = (view[MARK] && view[MARK].said) || (() => {});
   if (!patch(exports, said)) return false;
   log('calls: the calling flag was answered late; the rail may show Calls only after it is redrawn');

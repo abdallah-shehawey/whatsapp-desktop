@@ -33,6 +33,7 @@ const wallpaper = require('./wallpaper.js');
 const warmup = require('./warmup.js');
 const find = require('./find.js');
 const calling = require('./calling.js');
+const registry = require('./registry.js');
 
 const SEP = '\u001f';   // joins the parts of an answer; occurs in no chat name
 
@@ -1331,11 +1332,10 @@ const start = ({ send, on }) => {
 
   /* WhatsApp's own module registry, asked for one name, and never trusted to
      answer: contextIsolation is off so `window.require` is Meta's, and it is
-     private -- see src/page/store.js for the same guard around the same idea. */
-  const grab = name => {
-    try { return typeof window.require === 'function' ? window.require(name) : null; }
-    catch (err) { return null; }
-  };
+     private -- see src/page/store.js for the same guard around the same idea,
+     and src/page/registry.js for why a module is never asked for before it is
+     there. */
+  const grab = name => registry.grab(window, name);
 
   const modalManager = () => (grab('WAWebModalManager') || {}).ModalManager || null;
 
@@ -2100,7 +2100,7 @@ const start = ({ send, on }) => {
      menu below stays as what happens when it is gone. */
   const closeByCommand = () => {
     try {
-      const module = typeof window.require === 'function' && window.require('WAWebCmd');
+      const module = registry.grab(window, 'WAWebCmd');
       const Cmd = module && module.Cmd;
       if (!Cmd || typeof Cmd.closeActiveChat !== 'function') return false;
       Cmd.closeActiveChat();
@@ -4704,11 +4704,7 @@ const start = ({ send, on }) => {
     if (!waPictures) {
       waPictures = pictures.start({
         log,
-        grab: name => {
-          try {
-            return typeof window.require === 'function' ? window.require(name) : null;
-          } catch (err) { return null; }
-        },
+        grab: name => registry.grab(window, name),
       });
     }
     /* And calls, in case WhatsApp's modules were defined some way the early

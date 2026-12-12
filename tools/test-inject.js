@@ -381,6 +381,9 @@ const sandbox = {
     /* The calls hook goes onto this sandbox's window like any other: nothing
        here assigns a module runtime, so it waits and changes nothing. */
     if (name === './calling.js') return require('../src/page/calling.js');
+    /* The registry helper asks this require for '__debug', finds no table and
+       falls back to asking for each name the way the page always did. */
+    if (name === './registry.js') return require('../src/page/registry.js');
     /* Anything else is a name out of WhatsApp's own registry, which the page
        reaches for through this same require -- contextIsolation is off, so
        window.require IS Meta's. The rig answers for a name only once a check has

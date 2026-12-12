@@ -26,6 +26,8 @@
  */
 'use strict';
 
+const registry = require('./registry.js');
+
 const COLUMN = '[data-testid="navbar-primary-section"] > div';
 const MARK = 'data-wa-accounts';
 const STYLE_ID = 'wa-accounts-style';
@@ -170,10 +172,7 @@ const model = (state, unread = {}) => {
 
 const start = ({ send, on, log = () => {}, window: view = window }) => {
   const doc = view.document;
-  const grab = name => {
-    try { return typeof view.require === 'function' ? view.require(name) : null; }
-    catch (e) { return null; }
-  };
+  const grab = name => registry.grab(view, name);
 
   let state = null;
   let unread = {};

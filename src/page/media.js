@@ -27,6 +27,8 @@
  */
 'use strict';
 
+const registry = require('./registry.js');
+
 /* Big enough for an animated sticker and far below anything that could be a
    photo in disguise; the largest seen on this account was 741 KB. A cap at all
    is here because size is the one property of a sticker that is not fixed by
@@ -46,10 +48,7 @@ const WAIT_MS = 120000;
 const POLL_MS = 500;
 
 const start = ({ log }) => {
-  const grab = name => {
-    if (typeof window === 'undefined' || typeof window.require !== 'function') return null;
-    try { return window.require(name); } catch (e) { return null; }
-  };
+  const grab = name => registry.grab(typeof window === 'undefined' ? null : window, name);
 
   let msgs = null;
   let chats = null;

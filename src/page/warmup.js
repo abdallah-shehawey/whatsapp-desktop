@@ -48,6 +48,8 @@
  */
 'use strict';
 
+const registry = require('./registry.js');
+
 /* Each as [component, the module that wraps it for React]. */
 const SEED = [
   /* The rail. */
@@ -96,10 +98,7 @@ const start = ({ log = () => {}, window: view = window } = {}) => {
   const now = () => (view.performance && typeof view.performance.now === 'function'
     ? view.performance.now() : Date.now());
   const today = () => Math.floor(Date.now() / 86400000);
-  const grab = name => {
-    try { return typeof view.require === 'function' ? view.require(name) : null; }
-    catch (err) { return null; }
-  };
+  const grab = name => registry.grab(view, name);
 
   const read = () => {
     try {

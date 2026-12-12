@@ -1,5 +1,7 @@
 'use strict';
 
+const registry = require('./registry.js');
+
 /*
  * Ctrl+F, which a browser answers with its find bar and which this client
  * answered with nothing at all (issue #11). It searches whatever is on screen:
@@ -42,10 +44,7 @@ const start = ({ press, log, window: view = window }) => {
   const COMMAND_MS = 300;
   let opening = 0;
 
-  const grab = name => {
-    try { return typeof view.require === 'function' ? view.require(name) : null; }
-    catch (err) { return null; }
-  };
+  const grab = name => registry.grab(view, name);
   const titles = el => [...el.querySelectorAll('svg title')].map(title => title.textContent.trim());
   const onTop = el => {
     const rect = el.getBoundingClientRect();

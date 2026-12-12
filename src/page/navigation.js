@@ -1,5 +1,7 @@
 'use strict';
 
+const registry = require('./registry.js');
+
 /* The rail and the conversation have separate lifetimes. Closing a chat must
  * also clear the rail's restore target; hiding it behind another tab must not.
  * Read the selected rail button rather than inferring a tab from #main. */
@@ -57,10 +59,7 @@ const start = ({ press, log, prepareChat = () => {}, window: view = window }) =>
     ? view.matchMedia('(prefers-reduced-motion: reduce)') : null;
   const panels = new Map();
   const preparing = new Set();
-  const grab = name => {
-    try { return typeof view.require === 'function' ? view.require(name) : null; }
-    catch (err) { return null; }
-  };
+  const grab = name => registry.grab(view, name);
   const rail = () => {
     const root = doc.querySelector(RAIL);
     if (!root) return null;

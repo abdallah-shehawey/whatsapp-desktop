@@ -45,6 +45,7 @@
 const wording = require('../wording.js');
 const bidi = require('../bidi.js');
 const placeholder = require('./avatar.js');
+const registry = require('./registry.js');
 
 /* How old a message may be and still be news. WhatsApp adds history to the
    collection as it syncs, with isNewMsg set on all of it, so the timestamp is
@@ -105,9 +106,7 @@ const start = ({ send, log, fetchAvatar, faceFor, readCheckMs = 12000 }) => {
      builds for the page -- so the first thing it meets is a world with no window
      at all, which is the same shape as a WhatsApp build that has taken the
      registry away. Both answer "no store", which is the right answer to both. */
-  const R = () => (typeof window !== 'undefined' && typeof window.require === 'function'
-                   ? window.require : null);
-  const grab = name => { const r = R(); if (!r) return null; try { return r(name); } catch (e) { return null; } };
+  const grab = name => registry.grab(typeof window !== 'undefined' ? window : null, name);
 
   /* The circle a chat with no photograph wears, drawn once per colour. */
   const placeholders = placeholder.make({ grab });
