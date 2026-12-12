@@ -26,7 +26,7 @@
 %global upstream whatsapp-desktop
 %global app_id io.github.abdallah_shehawey.dardasha
 Name:           dardasha
-Version:        1.10.25
+Version:        1.10.26
 Release:        1%{?dist}
 Summary:        Independent desktop client for WhatsApp Web
 # The Dardasha artwork is GPL-3.0-or-later and the AppStream metadata CC0-1.0.
@@ -101,6 +101,11 @@ grep -q '"id": "%{app_id}"' %{buildroot}%{_datadir}/%{name}/data/brand.json
 %{_mandir}/man1/%{name}.1*
 
 %changelog
+* Sat Dec 12 2026 Abdallah Shehawey <shehawey9@gmail.com> - 1.10.26-1
+- Smooth account changes and close the conversation when switching away
+- Keep messages steady as replies and reactions appear or disappear
+- Refresh About, Settings and Fonts after the desktop opening animation
+
 * Sat Dec 12 2026 Abdallah Shehawey <shehawey9@gmail.com> - 1.10.25-1
 - Keep a chat at its last message while it opens, and ease its rise
 
