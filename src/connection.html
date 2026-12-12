@@ -19,6 +19,18 @@
     button:hover { background: var(--accent-hover); }
     button:focus-visible { outline: 2px solid var(--text-primary); outline-offset: 4px; }
     button:disabled { opacity: .65; cursor: default; }
+    /* The page an offline start opens on -- which is most starts at login,
+       before the network has come up -- arrived in one frame. It rises in
+       now, and its button eases between its colours and into its disabled
+       look while a retry runs. */
+    @media (prefers-reduced-motion: no-preference) {
+      section { animation: connection-in 0.32s cubic-bezier(0.22, 1, 0.36, 1); }
+      button { transition: background-color 0.15s ease, opacity 0.15s ease; }
+    }
+    @keyframes connection-in {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: none; }
+    }
   </style>
 </head>
 <body>

@@ -907,6 +907,23 @@ input:checked + .slider:before {
   background-color: var(--accent-hover);
 }
 
+/* It used to arrive in one frame, a box appearing under the font list the
+   moment the change was saved. It rises in now, the way the rest of the
+   client's surfaces arrive, and its button eases between its two colours. */
+@media (prefers-reduced-motion: no-preference) {
+  .restart-bar:not([hidden]) {
+    animation: restart-bar-in 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .restart-bar button {
+    transition: background-color 0.15s ease;
+  }
+}
+
+@keyframes restart-bar-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+
 .footer-note {
   text-align: center;
   font-size: 12.5px;
