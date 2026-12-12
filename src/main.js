@@ -4626,11 +4626,20 @@ const wireDownloads = ses => {
 /* WhatsApp asks for notifications, for the microphone and camera when a call
    starts, and for the clipboard when something is pasted. Nothing else is
    granted: this window shows one site and has no address bar to explain a
-   prompt from anywhere else. */
+   prompt from anywhere else.
+
+   And for persistent storage, on every load, which no browser asks the user
+   about. Without it the profile is "best effort": Chromium may clear it when the
+   disk runs short of space, and everything this client is lives in it -- the
+   linked-device keys and the local copy of every chat. Clearing it is a sign-out
+   nobody asked for. Chrome grants it silently to a site the user allowed
+   notifications, which WhatsApp always is here; refused, WhatsApp also reports
+   "storage bucket persistence denied" as an error of its own on every start. */
 const ALLOWED_PERMISSIONS = new Set([
   'notifications', 'media', 'audioCapture', 'videoCapture',
   'clipboard-read', 'clipboard-sanitized-write', 'fullscreen', 'display-capture',
   'speaker-selection', 'mediaKeySystem', 'idle-detection', 'window-management',
+  'persistent-storage',
 ]);
 
 const wirePermissions = ses => {
