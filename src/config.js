@@ -475,4 +475,24 @@ class Config {
   }
 }
 
-module.exports = { Config, CONFIG_PATH, CONFIG_DIR, CUSTOM_CSS_PATH };
+/* Whether the client's own windows may write this, through the settings bridge
+   (settings:set in src/main.js): a key the client knows, holding a value of the
+   type its default has. Anything else is not a setting this file would read
+   back, and save() would write it all the same.
+
+   lock.enabled is the passcode's own, written as one is set or taken off (see
+   src/lock.js); turned off from here, it would open the lock without the
+   passcode ever being asked for. And a string stays on one line, because
+   save() writes each value after "key = " and a newline inside one would be a
+   line of the file of its own. */
+const settable = (key, value) => {
+  if (typeof key !== 'string' || !Object.prototype.hasOwnProperty.call(DEFAULTS, key)) return false;
+  if (key === 'lock.enabled') return false;
+  const kind = typeof DEFAULTS[key];
+  if (typeof value !== kind) return false;
+  if (kind === 'number') return Number.isFinite(value);
+  if (kind === 'string') return !/[\r\n]/.test(value);
+  return true;
+};
+
+module.exports = { Config, CONFIG_PATH, CONFIG_DIR, CUSTOM_CSS_PATH, settable };

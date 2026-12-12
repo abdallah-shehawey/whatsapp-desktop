@@ -26,7 +26,7 @@ const path = require('path');
 const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'wa-config-'));
 process.env.XDG_CONFIG_HOME = sandbox;
 
-const { Config, CONFIG_PATH, CUSTOM_CSS_PATH } = require('../src/config.js');
+const { Config, CONFIG_PATH, CUSTOM_CSS_PATH, settable } = require('../src/config.js');
 
 let failures = 0;
 const check = (label, got, want) => {
@@ -110,6 +110,35 @@ check('and a number that is one is a number', typed.get('lock.timeout'), 5);
         fs.readdirSync(sandbox).filter(name => name.endsWith('.tmp')), []);
   fs.rmSync(CONFIG_PATH);
   fs.renameSync(kept, CONFIG_PATH);
+}
+
+/* What the settings bridge may write. Every value the Settings and Fonts
+   windows send is the type of the key's default -- a switch is a boolean, a
+   zoom or a size a number, a family or a language list a string -- and
+   nothing else is a setting at all. */
+{
+  const sent = [
+    ['notifications.enabled', false], ['view.zoom', 1.2], ['fonts.latin-size', 110],
+    ['fonts.arabic-family', 'Noto Naskh Arabic'], ['behaviour.spellcheck-languages', 'en-US,ar'],
+    ['system.force-x11', true], ['privacy.stealth', true], ['view.custom-css', true],
+  ];
+  check('everything the client\'s own windows send is accepted',
+        sent.filter(([key, value]) => !settable(key, value)), []);
+  check('a key the client does not know is refused', settable('nonsense.key', true), false);
+  check('so is one off Object.prototype', settable('constructor', true), false);
+  check('a value of the wrong type is refused',
+        [settable('notifications.enabled', 'false'), settable('view.zoom', '1.5'),
+         settable('fonts.latin-family', 12)], [false, false, false]);
+  check('a number that is no number is refused',
+        [settable('view.zoom', NaN), settable('fonts.latin-size', Infinity)], [false, false]);
+  /* save() writes "key = value" per line, so this would have been a second
+     line of the file -- a [lock] section of its own, read back on the next
+     start as if somebody had written it. */
+  check('a string with a line break in it is refused',
+        settable('fonts.latin-family', 'Sans\n[lock]\nenabled = false'), false);
+  check('and the lock\'s own switch is not a setting the bridge may change',
+        [settable('lock.enabled', false), settable('lock.enabled', true)], [false, false]);
+  check('while its timeout still is', settable('lock.timeout', 5), true);
 }
 
 /* The stylesheet lives beside the config file, not somewhere else. */

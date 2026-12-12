@@ -14,7 +14,7 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 
-const { Config, CUSTOM_CSS_PATH } = require('./config.js');
+const { Config, CUSTOM_CSS_PATH, settable } = require('./config.js');
 const desktop = require('./desktop.js');
 const style = require('./style.js');
 const { TrayIcon } = require('./tray.js');
@@ -3814,6 +3814,16 @@ const quit = () => {
   app.quit();
 };
 
+/* Whose request this is, for the channels that change something. Each of the
+   client's own windows has a preload and a bridge of its own. The WhatsApp
+   pages have theirs too, and it sends nothing but wa: channels -- but those
+   pages run Meta's script with contextIsolation off (see pagePreferences), so
+   a setting, the passcode and the cache answer only to the window whose
+   controls they are, and not to whatever else finds its way to the channel. */
+const sentBy = (event, ...owners) => !!event && owners.some(owner =>
+  !!owner && !owner.isDestroyed() && owner.webContents === event.sender);
+const fromPanel = event => sentBy(event, settingsWin, fontsWin);
+
 const wireIpc = () => {
   ipcMain.on('wa:log', (event, message) => console.log('page: %s', message));
 
@@ -3860,6 +3870,7 @@ const wireIpc = () => {
 
   /* The lock screen's own window, which is the only thing that can ask. */
   ipcMain.handle('lock:unlock', (event, passcode) => {
+    if (!sentBy(event, lockWin)) return { ok: false };
     try {
       if (!lock.verify(passcode)) return { ok: false };
       unlockApp();
@@ -3884,20 +3895,27 @@ const wireIpc = () => {
   }));
 
   ipcMain.handle('lock:set-passcode', (event, passcode) => {
+    if (!fromPanel(event)) return { ok: false, why: 'That did not work' };
     try { lock.setPasscode(passcode); return { ok: true }; }
     catch (err) { return { ok: false, why: err.message }; }
   });
 
   ipcMain.handle('lock:remove-passcode', (event, passcode) => {
+    if (!fromPanel(event)) return { ok: false, why: 'That did not work' };
     try { lock.removePasscode(passcode); return { ok: true }; }
     catch (err) { return { ok: false, why: err.message }; }
   });
 
-  ipcMain.on('lock:now', () => {
+  ipcMain.on('lock:now', event => {
+    if (!fromPanel(event)) return;
     if (!lockApp('the settings window')) console.log('lock: no passcode set, so nothing to lock');
   });
 
-  ipcMain.handle('custom-css:open', async () => { await openCustomCss(); return true; });
+  ipcMain.handle('custom-css:open', async event => {
+    if (!fromPanel(event)) return false;
+    await openCustomCss();
+    return true;
+  });
 
   ipcMain.handle('settings:get', () => {
     return {
@@ -3971,17 +3989,32 @@ const wireIpc = () => {
     };
   });
 
-  ipcMain.handle('settings:set-theme', (_, theme) => {
+  /* System, or a palette by its name, and nothing else: the name is written
+     into the config file and handed to the stylesheet as it is. */
+  ipcMain.handle('settings:set-theme', (event, theme) => {
+    const known = theme === 'system' ||
+      (typeof theme === 'string' && Object.prototype.hasOwnProperty.call(themes.THEMES, theme));
+    if (!fromPanel(event) || !known) return false;
     setTheme(theme);
     return true;
   });
 
-  ipcMain.handle('settings:set-autostart', (_, enable) => {
-    setAutostart(enable);
+  ipcMain.handle('settings:set-autostart', (event, enable) => {
+    if (!fromPanel(event)) return false;
+    setAutostart(!!enable);
     return true;
   });
 
-  ipcMain.handle('settings:set', (_, key, value) => changeSetting(key, value));
+  /* Only a setting the client knows, with a value of its type -- see settable
+     in src/config.js, which also keeps the lock's own switch out of reach. */
+  ipcMain.handle('settings:set', (event, key, value) => {
+    if (!fromPanel(event)) return { ok: false };
+    if (!settable(key, value)) {
+      console.warn('settings: refused to write %s', typeof key === 'string' ? key : typeof key);
+      return { ok: false };
+    }
+    return changeSetting(key, value);
+  });
 
   /*
    * What the cache is holding, and a way to drop it.
@@ -4001,7 +4034,8 @@ const wireIpc = () => {
   });
 
   /* Every account's, because the row in Settings is one row. */
-  ipcMain.handle('storage:clear', async () => {
+  ipcMain.handle('storage:clear', async event => {
+    if (!fromPanel(event)) return { ok: false };
     let before = 0;
     try {
       for (const ses of allSessions()) {
@@ -4030,7 +4064,8 @@ const wireIpc = () => {
      inherits FONTCONFIG_FILE and reads the document that was just rewritten;
      the file is the same path, so the retry guard at the top of this file sees
      nothing to do and the client comes back once, not twice. */
-  ipcMain.on('settings:restart', () => {
+  ipcMain.on('settings:restart', event => {
+    if (!fromPanel(event)) return;
     console.log('restarting at the settings window\'s request');
     quitting = true;
     relaunch();
