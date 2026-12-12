@@ -23,6 +23,11 @@ const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'wa-lock-'));
 process.env.XDG_CONFIG_HOME = sandbox;
 
 const { LockManager } = require('../src/lock.js');
+const { removeSecurityFile } = require('../src/lock/storage.js');
+
+/* One security file for the whole process, so a manager that has to start
+   with no passcode starts from no file. */
+const fresh = () => { removeSecurityFile(); return new LockManager(fake()); };
 
 let failures = 0;
 const check = (label, got, want) => {
@@ -83,7 +88,7 @@ check('and the hash that is stored is what the right passcode derives to',
       deriveHash('open sesame', onDisk.salt), onDisk.hash);
 
 /* Wrong answers, and the wait that follows enough of them. */
-const guessed = new LockManager(fake());
+const guessed = fresh();
 guessed.setPasscode('1234');
 for (let i = 0; i < 5; i++) guessed.verify('0000');
 check('five wrong answers buy a wait', (() => {
@@ -91,13 +96,36 @@ check('five wrong answers buy a wait', (() => {
 })().startsWith('Too many failed attempts'), true);
 
 /* Taking it off again. */
-const removing = new LockManager(fake());
+const removing = fresh();
 removing.setPasscode('1234');
 check('the passcode cannot be removed by someone who does not know it', (() => {
   try { removing.removePasscode('9999'); return 'removed'; } catch (e) { return 'refused'; }
 })(), 'refused');
+/* An empty answer used to skip the question altogether. */
+check('nor by someone who gives no passcode at all', [undefined, null, ''].map(given => {
+  try { removing.removePasscode(given); return 'removed'; } catch (e) { return 'refused'; }
+}), ['refused', 'refused', 'refused']);
+check('and a passcode that is set is not written over by a new one', (() => {
+  try { removing.setPasscode('5678'); return 'replaced'; } catch (e) { return 'refused'; }
+})(), 'refused');
+/* Four wrong answers so far; a fifth would buy the wait tested above. */
+check('so the old one is still the one that opens it', removing.verify('1234'), true);
 removing.removePasscode('1234');
 check('and it can by someone who does', removing.hasPasscode(), false);
+
+/* The file is written beside itself and renamed into place: nothing is left
+   behind, and a file that had been opened up to others comes back 0600. */
+const securityFile = path.join(sandbox, 'whatsapp-desktop', 'security.json');
+const resaved = fresh();
+resaved.setPasscode('2468');
+fs.chmodSync(securityFile, 0o644);
+resaved.removePasscode('2468');
+resaved.setPasscode('1357');
+check('a rewritten security file is readable by nobody else again',
+      (fs.statSync(securityFile).mode & 0o777).toString(8), '600');
+check('and no half-written copy is left beside it',
+      fs.readdirSync(path.dirname(securityFile)).filter(name => name.includes('.tmp')), []);
+removeSecurityFile();
 
 /*
  * The banner, which is the half this is really for.

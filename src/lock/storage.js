@@ -27,7 +27,13 @@ function loadSecurityState() {
   return { salt: null, hash: null };
 }
 
+/* Written beside itself and renamed over, as the config is (see save() in
+   src/config.js). A file cut short by a session going down mid-write reads as
+   no passcode at all, and that is a lock that comes back open. A fresh file
+   also takes 0600 every time: writeFileSync's mode only applies to a file it
+   creates, so a security.json that had been made readable stayed readable. */
 function saveSecurityState(salt, hash) {
+  const temp = `${SECURITY_PATH}.${process.pid}.tmp`;
   try {
     fs.mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
     const data = {
@@ -35,9 +41,18 @@ function saveSecurityState(salt, hash) {
       hash,
       updatedAt: new Date().toISOString(),
     };
-    fs.writeFileSync(SECURITY_PATH, JSON.stringify(data, null, 2), { mode: 0o600 });
+    fs.rmSync(temp, { force: true });
+    const fd = fs.openSync(temp, 'w', 0o600);
+    try {
+      fs.writeSync(fd, JSON.stringify(data, null, 2));
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    fs.renameSync(temp, SECURITY_PATH);
   } catch (e) {
     console.warn('Could not write security.json:', e.message);
+    fs.rmSync(temp, { force: true });
   }
 }
 

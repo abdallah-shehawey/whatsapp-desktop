@@ -56,6 +56,10 @@ class LockManager {
   }
 
   setPasscode(pin) {
+    /* A passcode is never written over: whoever reaches this while one is set
+       would otherwise choose the next one and walk through the lock with it.
+       Settings takes the old one off first, which asks for it. */
+    if (this.hasPasscode()) throw new Error('Remove the current passcode first');
     if (!pin || typeof pin !== 'string' || pin.trim().length < 4) {
       throw new Error('Passcode must be at least 4 characters long');
     }
@@ -72,7 +76,9 @@ class LockManager {
 
   removePasscode(currentPin) {
     if (!this.hasPasscode()) return true;
-    if (currentPin && !this.verify(currentPin)) {
+    /* Asked every time. This used to skip the check when no passcode came
+       with the request at all, so an empty one took the lock off. */
+    if (!this.verify(currentPin)) {
       throw new Error('Incorrect passcode');
     }
     this.salt = null;

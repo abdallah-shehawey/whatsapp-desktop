@@ -87,6 +87,7 @@ const spanish = {
   "That did not work": "No se pudo cambiar el código.",
   "Passcode must be at least 4 characters long": "El código debe tener al menos cuatro caracteres.",
   "Incorrect passcode": "Código incorrecto.",
+  "Remove the current passcode first": "Quita primero el código actual.",
   "Too many failed attempts. Try again in {{seconds}}s.": "Demasiados intentos fallidos. Inténtalo de nuevo en {{seconds}} s.",
   "Fonts": "Fuentes",
   "Latin & English": "Alfabeto latino",
