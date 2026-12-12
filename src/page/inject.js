@@ -34,6 +34,7 @@ const warmup = require('./warmup.js');
 const find = require('./find.js');
 const calling = require('./calling.js');
 const registry = require('./registry.js');
+const notificationKinds = require('./notification-kinds.js');
 
 const SEP = '\u001f';   // joins the parts of an answer; occurs in no chat name
 
@@ -4523,6 +4524,11 @@ const start = ({ send, on }) => {
 
   /* --------------------------------------------- the notifications WA raises */
 
+  /* Which of WhatsApp's own notifications the store has already announced:
+     see src/page/notification-kinds.js. */
+  const storeCovers = options =>
+    notificationKinds.storeCovers(options, (grab('WAWebNotificationController') || {}).WANotificationController);
+
   /* While the window is away WhatsApp Web raises its own notification, and it is
      the better judge by far: it knows the sender, the text, whether the chat is
      muted, and that what just landed is a message rather than a typing indicator
@@ -4560,16 +4566,25 @@ const start = ({ send, on }) => {
            title, because the title is WhatsApp's wording of who wrote and the
            withdrawals all speak in chat-list names. A notification keyed on
            anything else is one nothing can take down again. */
-        const chat = chatNameFor(this.title);
+        /* Not about a chat at all -- WhatsApp's test is the one in front of
+           people -- so the title is no chat's name: nothing is looked up or
+           remembered by it, and the banner wears the client's own icon. */
+        const aside = options.doNotOpenChat === true;
+        const chat = aside ? '' : chatNameFor(this.title);
         /* Swallowed rather than dressed. The shim stays installed either way --
            taking it out would let Chromium raise WhatsApp's own notification,
            which is the one with the wrong picture and no way to withdraw it --
-           but while the store is answering, this message has already been
-           announced from it, with a message id on it and a chat id to open. */
-        if (storeLive()) return;
-        log('WhatsApp raised a notification of its own');
+           but while the store is answering, a message, a reaction, a story
+           mention or a call has already been announced from it, with a message
+           id on it and a chat id to open. The rest the store never hears
+           about. */
+        const beyondStore = storeLive() && !storeCovers(options);
+        if (storeLive() && !beyondStore) return;
+        log(beyondStore ? 'WhatsApp raised a notification the store does not cover'
+                        : 'WhatsApp raised a notification of its own');
         Promise.resolve()
           .then(() => {
+            if (aside) return '';
             if (!this.icon) return avatarFor(this.title);
             rememberName(this.title);
             return withTimeout(fetchAvatar(this.icon));
@@ -4578,8 +4593,9 @@ const start = ({ send, on }) => {
           .then(avatar => send('page-notification', {
             id: this.__id, title: this.title, body: this.body,
             chat: chat,
-            group: chatKindFor(this.title),
+            group: aside ? false : chatKindFor(this.title),
             avatar: avatar || '', silent: this.silent,
+            beyondStore,
           }));
       }
 

@@ -33,7 +33,7 @@ a passcode lock and proper Arabic text.
 ## Features
 
 - **Runs in the tray.** Closing the window doesn't disconnect you, and it can start hidden at login. GNOME needs the [AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/) to show the icon.
-- **Notifications.** One per message, with the sender, the text and their picture. Clicking one opens the chat, and it disappears once you read the message on any device. Muted chats stay silent unless someone mentions you.
+- **Notifications.** One per message, with the sender, the text and their picture. Clicking one opens the chat, and it disappears once you read the message on any device. Muted chats stay silent unless someone mentions you. WhatsApp's other notifications come through too, such as poll votes, a call answered on another device and the **Send test notification** button in WhatsApp's notification settings.
 - **Several accounts.** The plus under Meta AI in WhatsApp's left bar adds another account, each in a session of its own. Every account stays connected and notifies; clicking a banner switches to the account it came to and opens the chat. Right-click an account's picture to remove it.
 - **Arabic and RTL text.** Each line follows the direction of its own text, so Arabic and English can share one message. Line spacing and timestamps are fixed too.
 - **Themes.** System, dark, light, OLED Black, Nord, Catppuccin, Dracula or Tokyo Night. It can also take its accent color from pywal or Hyprland.

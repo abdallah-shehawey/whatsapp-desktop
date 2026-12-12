@@ -4195,8 +4195,14 @@ const wireIpc = () => {
      back to the page, whose own handler opens the conversation. */
   ipcMain.on('wa:page-notification', (event, note) => {
     const page = pageFor(event.sender);
-    if (!page || page.storeLive) return;
-    if (!note || !config.get('notifications.enabled')) return;
+    if (!page || !note) return;
+    /* While the store answers it announces messages, reactions, story mentions
+       and calls itself, and the page's own copy of one of those is a duplicate.
+       What the page marks as beyond the store -- WhatsApp's notification test,
+       a poll vote, a call answered elsewhere -- has no other way out. See
+       storeCovers in src/page/inject.js. */
+    if (page.storeLive && note.beyondStore !== true) return;
+    if (!config.get('notifications.enabled')) return;
     /* The page says whether this chat is a group, because WhatsApp's own body
        reads "Sender: message" for one and the bare message for the other, and
        nothing in the text tells them apart. */
@@ -4211,7 +4217,11 @@ const wireIpc = () => {
     const message = mediaFromWords(said) || said;
 
     const banner = banners.show({
-      identity: tagged(page, [note.chat || note.title, sender, message].join(SEP)),
+      /* One beyond the store is announced by nothing else, so it is never the
+         same message reported twice -- and "Send again" pressed a few seconds
+         after "Send" has to raise a second banner, not be taken for a repeat. */
+      identity: tagged(page, [note.chat || note.title, sender, message]
+        .concat(note.beyondStore === true ? [String(note.id)] : []).join(SEP)),
       /* Keyed on the chat the page found in its list rather than on the title
          WhatsApp wrote, so this path and the watcher's agree on what a chat is
          called. The withdrawal side speaks chat-list names and nothing else: a

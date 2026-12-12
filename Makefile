@@ -241,6 +241,7 @@ test:
 	@node tools/test-accounts.js
 	@node tools/test-calling.js
 	@node tools/test-notify.js
+	@node tools/test-notification-kinds.js
 	@node tools/test-whats-new.js
 	@node tools/test-privacy.js
 	@node tools/test-lock.js
