@@ -2380,6 +2380,13 @@ const start = ({ send, on }) => {
      only ever interested in one. */
   const USER_MEDIA = /^blob:|mmg\.whatsapp\.net|pps\.whatsapp\.net|media[\w-]*\.cdn\.whatsapp\.net/i;
   let sentAt = 0;
+  /* The same moment, but only for a send that had something in it: an Enter
+     in a composer with words or an emoji in it, or a press of the send button.
+     The reply bar below asks this one, because an Enter in an empty composer
+     sends nothing and does not dismiss the bar -- and a bar dismissed a moment
+     later by Escape must not be taken for a reply going out. The tone asks
+     `sentAt`, as it always has. */
+  let sendingAt = 0;
   let muteSendTone = false;
   let mutePageTone = false;
   let hideControlsWhenPaused = true;
@@ -2402,16 +2409,23 @@ const start = ({ send, on }) => {
   };
 
   const noteSend = () => { sentAt = Date.now(); };
+  /* Read at the keypress, before WhatsApp empties the box. Emoji are pictures
+     in WhatsApp's composer, with no text of their own. */
+  const holdsSomething = box =>
+    /\S/.test(box.textContent || '') || !!box.querySelector('img, [data-plain-text]');
 
   const watchForSends = () => {
     addEventListener('keydown', event => {
       if (event.key !== 'Enter' || event.shiftKey || event.ctrlKey || event.altKey) return;
       if (event.isComposing || event.keyCode === 229) return;
       const target = event.target;
-      if (target && target.closest && target.closest('[contenteditable="true"]')) noteSend();
+      const box = target && target.closest && target.closest('[contenteditable="true"]');
+      if (!box) return;
+      noteSend();
+      try { if (holdsSomething(box)) sendingAt = sentAt; } catch (err) { sendingAt = sentAt; }
     }, true);
     addEventListener('pointerdown', event => {
-      if (isSendClick(event.target)) noteSend();
+      if (isSendClick(event.target)) { noteSend(); sendingAt = sentAt; }
     }, true);
   };
 
@@ -3070,9 +3084,23 @@ const start = ({ send, on }) => {
      and how long the conversation then waits for the message before moving
      without it. Measured: the bar is dismissed 20ms after Enter, and the
      message lands 35-80ms after that, the longer while WhatsApp's main thread
-     is busiest. */
-  const SEND_FRESH_MS = 250;
-  const SEND_LANDS_MS = 220;
+     is busiest.
+
+     Those are the ordinary sends. The first reply of a session is not one:
+     WhatsApp draws a quoted message in an outgoing bubble for the first time,
+     and its work on the send can hold the main thread for a few hundred
+     milliseconds. With 250 and 220 here, that send outran both. A bar
+     dismissed 260ms after the Enter was not taken for a reply at all -- the
+     conversation followed the card down into the room, and then the message
+     came and pushed it back up -- and a message landing 230ms after the bar
+     went found the conversation already gliding down without it: down, then
+     up, for one send. The owner saw it as a stutter on the first reply that
+     never came back when they tried again. Waiting longer costs nothing on an
+     ordinary send, which lands well inside either, and `sendingAt` only counts
+     a send that had something in it, so an Escape after an empty Enter is not
+     held up. */
+  const SEND_FRESH_MS = 800;
+  const SEND_LANDS_MS = 600;
 
   /* The conversation is the other half of this motion, and the half the eye is
      actually on.
@@ -3097,6 +3125,17 @@ const start = ({ send, on }) => {
       if (scroller) return { scroller: scroller, list: rowsInside(scroller) };
     }
     return null;
+  };
+
+  /* Whether a reply bar still stands over this conversation: one in the page
+     and not yet on its way out. */
+  const barStandsOver = list => {
+    for (const panel of document.querySelectorAll(PANEL)) {
+      if (panel.getAttribute('data-wa-reply-bar') === 'going') continue;
+      const room = roomBehind(panel);
+      if (room && room.list === list) return true;
+    }
+    return false;
   };
 
   /* WhatsApp can insert a second empty box between the footer and its
@@ -3147,7 +3186,7 @@ const start = ({ send, on }) => {
     return true;
   };
 
-  const { park, letGo, shift, stop: stopMotion } = motion.create();
+  const { park, letGo, shift, stop: stopMotion, active: inMotion } = motion.create();
 
   /* How far down a thing is at this instant, mid-motion and all: a transition
      resolves to a matrix, and the vertical of one is its 6th number in two
@@ -3166,6 +3205,108 @@ const start = ({ send, on }) => {
     scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= ARRIVAL_PIN_SLACK;
 
   /*
+   * The scroll range a list parked below its place adds to its scroller, kept
+   * out of WhatsApp's sight.
+   *
+   * A transform moves nothing in layout, but Chromium counts where it DRAWS a
+   * box in its scroller's scrollable overflow. Measured in a rig: a list
+   * parked 60px down took a 1016px scrollHeight to 1076, and no containment,
+   * clip or overflow setting on the list changed that. Parked is where every
+   * arrival starts -- the conversation put back where the eye last saw it and
+   * let go up into place -- so for the length of each glide the scroller had
+   * room below its last message with nothing drawn in it. WhatsApp keeps a
+   * conversation at its bottom by scrolling it to its scrollHeight, and does
+   * that again whenever something changes under it: a second message, the
+   * reply bar's room coming back, a row drawn again. Each time it scrolled
+   * into that room. The conversation went up by what was left of the glide in
+   * one frame, and the rest of the glide was spent against the scroll being
+   * clamped back as the room closed, so nothing moved. Caught frame by frame:
+   * a reply whose message landed before its bar had gone jumped 19.5px and
+   * then stood still, and three messages sent in a burst jumped 20px and then
+   * 12px. WhatsApp also reads the same number to decide whether the
+   * conversation is at its bottom at all.
+   *
+   * So while the list is away from its place, its scroller gives the page's own
+   * answers: scrollHeight without the overhang, and a scrollTop set past the
+   * page's own bottom stops at that bottom. A scroll into the overhang that
+   * does not come through here, such as a wheel or a scrollIntoView, is put
+   * back on its scroll event, before the frame is drawn. With the list at rest
+   * both are the browser's own, untouched, and the owner's own scrolling never
+   * comes through here at all. */
+  const nativeOf = name => (typeof Element === 'function'
+    ? Object.getOwnPropertyDescriptor(Element.prototype, name) : null);
+  const SCROLL_TOP = nativeOf('scrollTop');
+  const SCROLL_HEIGHT = nativeOf('scrollHeight');
+  const overhangs = new WeakMap();
+  const keepOverhangOut = (scroller, list) => {
+    const known = overhangs.get(scroller);
+    if (known) { known.list = list; return; }
+    if (!SCROLL_TOP?.set || !SCROLL_HEIGHT?.get) return;
+    /* What the scroller holds below the list's box with nothing parked: its
+       padding, the list's margin, anything after the list. A list drawn lower
+       than its place eats into that before it adds any range. Read again at
+       every reading taken at rest (see marksOn). */
+    const state = { list, slack: 0 };
+    try {
+      state.slack = (parseFloat(getComputedStyle(scroller).paddingBottom) || 0) +
+        (parseFloat(getComputedStyle(list).marginBottom) || 0);
+    } catch (err) { /* none */ }
+    const over = () => {
+      if (!inMotion(state.list) || !state.list.isConnected) return 0;
+      const lift = liftOf(state.list);
+      return lift > state.slack + 0.5 ? lift - state.slack : 0;
+    };
+    const bottomOf = (element, extra) =>
+      Math.max(0, SCROLL_HEIGHT.get.call(element) - extra - element.clientHeight);
+    try {
+      Object.defineProperty(scroller, 'scrollHeight', {
+        configurable: true,
+        get() {
+          const height = SCROLL_HEIGHT.get.call(this);
+          const extra = over();
+          return extra ? Math.max(this.clientHeight, height - extra) : height;
+        },
+      });
+      Object.defineProperty(scroller, 'scrollTop', {
+        configurable: true,
+        get() { return SCROLL_TOP.get.call(this); },
+        set(value) {
+          const extra = over();
+          const bottom = extra ? bottomOf(this, extra) : Infinity;
+          SCROLL_TOP.set.call(this, Number(value) > bottom ? bottom : value);
+        },
+      });
+    } catch (err) { return; }
+    /* Back to the page's own bottom, if the scroll is past it. A list that
+       loses a row while parked leaves the scroll where it was with room still
+       under it, so nothing clamps it, and the rows under the change rise into
+       the overhang with nobody easing them. */
+    state.pull = () => {
+      const extra = over();
+      if (!extra) return;
+      const bottom = bottomOf(scroller, extra);
+      if (SCROLL_TOP.get.call(scroller) > bottom + 0.5) SCROLL_TOP.set.call(scroller, bottom);
+    };
+    overhangs.set(scroller, state);
+    scroller.addEventListener('scroll', state.pull, { passive: true });
+  };
+  const pullBackIn = scroller => { overhangs.get(scroller)?.pull(); };
+  /* The slack, read off the page while nothing of ours is moving the list. */
+  const measureSlack = (scroller, list) => {
+    const state = overhangs.get(scroller);
+    if (!state) return;
+    state.list = list;
+    if (inMotion(list)) return;
+    const height = SCROLL_HEIGHT.get.call(scroller);
+    if (height <= scroller.clientHeight + 1) return;
+    const room = scroller.getBoundingClientRect();
+    const bottom = list.getBoundingClientRect().bottom - room.top - scroller.clientTop +
+      SCROLL_TOP.get.call(scroller);
+    const slack = height - bottom;
+    if (slack >= 0 && slack < scroller.clientHeight) state.slack = slack;
+  };
+
+  /*
    * What a conversation is still waiting for before it moves: the room a
    * departing bar is about to hand back, and the message a send is about to
    * land.
@@ -3182,14 +3323,21 @@ const start = ({ send, on }) => {
    * and the conversation then moves without it.
    */
   const holds = new WeakMap();
-  /* When a message last landed in each list, in the clock `sentAt` keeps. */
+  /* When a message last landed in each list, in the clock `sendingAt` keeps. */
   const landedAt = new WeakMap();
+  /* The room the bar of a reply being sent is giving back, until its message
+     lands: see the growth the landing waits for in answer. */
+  const replyRooms = new WeakMap();
+  /* How long a reply's message that landed shorter than its own bar waits to
+     be drawn whole before the conversation moves without it. */
+  const REPLY_GROWS_MS = 200;
   const settleHold = (list, hold) => {
     const now = performance.now();
     if (hold.room && hold.room <= now) hold.room = 0;
     if (hold.message && hold.message <= now) hold.message = 0;
+    if (hold.grown && hold.grown <= now) hold.grown = 0;
     clearTimeout(hold.timer);
-    const due = Math.min(hold.room || Infinity, hold.message || Infinity);
+    const due = Math.min(hold.room || Infinity, hold.message || Infinity, hold.grown || Infinity);
     if (due !== Infinity) {
       hold.timer = setTimeout(() => settleHold(list, hold), due - now + 1);
       return;
@@ -3201,7 +3349,7 @@ const start = ({ send, on }) => {
   const awaitOn = (list, what, ms) => {
     let hold = holds.get(list);
     if (!hold) {
-      hold = { room: 0, message: 0, timer: 0, glide: null, byMessage: false, then: [] };
+      hold = { room: 0, message: 0, grown: 0, timer: 0, glide: null, byMessage: false, then: [] };
       holds.set(list, hold);
     }
     hold[what] = performance.now() + ms;
@@ -3213,9 +3361,9 @@ const start = ({ send, on }) => {
     const hold = holds.get(list);
     if (!hold) { if (ms) letGo(list, ms, easing); return; }
     hold[what] = 0;
-    if (ms && (what === 'message' || !hold.byMessage)) {
+    if (ms && (what !== 'room' || !hold.byMessage)) {
       hold.glide = { ms: ms, easing: easing };
-      hold.byMessage = what === 'message';
+      hold.byMessage = what !== 'room';
     }
     settleHold(list, hold);
   };
@@ -3435,8 +3583,11 @@ const start = ({ send, on }) => {
     /* A reply going out: the conversation waits for its message rather than
        following the card down, so the card has nobody to wait for and goes at
        once. Unless the message is already in. */
-    const sending = Date.now() - sentAt <= SEND_FRESH_MS;
-    if (sending && (landedAt.get(list) || 0) < sentAt) awaitOn(list, 'message', SEND_LANDS_MS);
+    const sending = Date.now() - sendingAt <= SEND_FRESH_MS;
+    if (sending && (landedAt.get(list) || 0) < sendingAt) {
+      awaitOn(list, 'message', SEND_LANDS_MS);
+      replyRooms.set(list, { height, at: Date.now() });
+    }
     if (sending) leave(true);
     else setTimeout(() => leave(false), BAR_GHOST_WAIT_MS);
     if (!given) {
@@ -3808,6 +3959,13 @@ const start = ({ send, on }) => {
      is about. It is also what times out the rows that piled up while the window
      was behind another one, whose entrance was over before anyone could look. */
   const ARRIVAL_PENDING_MS = 180;
+  /* Unless the window has the focus. A window in front that draws its next
+     frame late is held up by a long task -- WhatsApp's own work on a send,
+     which on the first send of a session runs past 180ms -- and that frame is
+     still the first one to show the message. Dropped, the message landed with
+     the conversation jumping and no entrance at all, now and then and never
+     twice in a row. */
+  const ARRIVAL_PENDING_FOCUSED_MS = 1000;
 
   const adoptArrivals = (scroller, list) => {
     const since = performance.now();
@@ -3871,13 +4029,20 @@ const start = ({ send, on }) => {
     let marks = [];
     let scrolledFrom = 0;
     let heightWas = -1;
+    let listHeightWas = -1;
     let pinnedWas = false;
     /* Rows a reaction has just come to or gone from, waiting for the frame
        that changes their height. */
     let pills = [];
     /* WhatsApp can replace the reacting row while keeping its message ID. */
     const heights = new Map();
-    const topIn = row => row.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    /* Where each row on screen or near it was at the last reading, by its
+       message (or, for a row with none, by itself) -- see strays. */
+    const tops = new Map();
+    /* A row's place in the page's own layout: its glide, if one of ours is on
+       it, and the list's lift both taken back out. */
+    const topIn = row => row.getBoundingClientRect().top - scroller.getBoundingClientRect().top -
+      motion.glideAt(row);
     const marksOn = lift => {
       const rows = list.querySelectorAll('[role="row"]');
       marks = [];
@@ -3889,13 +4054,20 @@ const start = ({ send, on }) => {
         if (row) marks.push({ row: row, name: nameOf(row), top: topIn(row) - lift });
       }
       heights.clear();
+      tops.clear();
+      const room = scroller.getBoundingClientRect();
       for (const row of rows) {
         const name = nameOf(row);
-        if (name) heights.set(name, row.getBoundingClientRect().height);
+        const box = row.getBoundingClientRect();
+        if (name) heights.set(name, box.height);
+        if (box.bottom >= room.top - room.height && box.top <= room.bottom + room.height)
+          tops.set(name || row, box.top - room.top - lift - motion.glideAt(row));
       }
       scrolledFrom = scroller.scrollTop;
       heightWas = scroller.clientHeight;
+      listHeightWas = list.offsetHeight;
       pinnedWas = pinnedAt(scroller);
+      measureSlack(scroller, list);
     };
 
     /* How far the messages the eye is on have moved since the last reading,
@@ -3937,6 +4109,7 @@ const start = ({ send, on }) => {
        It is the list and not the scroller: src/style.js already promotes the
        scroller for scrolling, and this is the box inside it that moves. */
     list.style.willChange = 'transform';
+    keepOverhangOut(scroller, list);
 
     /*
      * Which messages have already had their entrance -- by the id WhatsApp
@@ -3961,9 +4134,17 @@ const start = ({ send, on }) => {
       const tag = row.matches('[data-id]') ? row : row.querySelector('[data-id]');
       return tag ? tag.getAttribute('data-id') : '';
     };
+    /* And the rows that carry no message at all -- the day's date over the
+       first message of a day, the unread divider -- by themselves, since
+       there is no id to know them by. One of those landing over a message is
+       part of the room the message takes: counted without it, the first
+       message of a new day glided by its own height and the conversation
+       jumped the rest. */
+    const quiet = new WeakSet();
     for (const row of list.querySelectorAll('[role="row"]')) {
       const name = nameOf(row);
       if (name) shown.add(name);
+      else quiet.add(row);
     }
 
     /* The rows this has recognised, waiting for the frame's own layout to say
@@ -4061,7 +4242,14 @@ const start = ({ send, on }) => {
       for (const row of candidates) {
         if (!row.isConnected || !list.contains(row)) continue;
         const name = nameOf(row);
-        if (!name || shown.has(name)) continue;
+        if (!name) {
+          if (!quiet.has(row)) {
+            quiet.add(row);
+            if (canPlay && landing.has(row)) pending.push({ row, at: now, quiet: true });
+          }
+          continue;
+        }
+        if (shown.has(name)) continue;
         shown.add(name);
         if (shown.size > 400) shown.delete(shown.values().next().value);
         /* Remember hidden and opening messages too, so an acknowledgement or
@@ -4111,7 +4299,75 @@ const start = ({ send, on }) => {
      * is read rather than forced and the offset lands in the very frame the
      * room changes.
      */
-    const answer = (lift, seen, scrolled, handed, reaction) => {
+    /* The conversation put back where the eye last saw it, `offset` from where
+       WhatsApp has it now. True when the list itself is parked and waits to be
+       let go; false when it is in hand already.
+
+       In a short chat the list ends at the viewport's edge. Translating it
+       down creates scroll range that WhatsApp immediately consumes, so the
+       viewport glides instead -- unless a bar's room is on its way, which the
+       list has to wait for. A reply can have a negative lift here from the
+       outgoing card. */
+    const carry = (offset, handed) => {
+      if (offset > 0 && scroller.scrollHeight <= scroller.clientHeight &&
+          (handed || !holds.get(list)?.room)) {
+        stopMotion(list);
+        motion.glideBy(scroller, offset, ARRIVAL_GLIDE_MS, ARRIVAL_EASE);
+        return false;
+      }
+      park(list, offset);
+      return true;
+    };
+
+    /*
+     * A message that has landed growing a moment later, with nothing new
+     * landing: the conversation moved again, and with nobody easing it.
+     *
+     * WhatsApp draws some messages in two goes. The first reply of a session
+     * is the plainest case -- the quoted message inside the bubble is a part
+     * WhatsApp has not drawn yet, so the row lands short and takes its full
+     * height when that part comes, a few frames on -- and a link preview, a
+     * picture's frame, a poll do the same. The row's entrance was over by
+     * then, and a conversation held at its bottom was scrolled by the growth
+     * in one frame: a jump just after a send, the stutter that came and went.
+     * The second reply drew its bubble in one go, which is why it never came
+     * twice.
+     *
+     * So a list that changes height within a moment of a message landing,
+     * while held at its bottom, glides by what it moved, exactly as a message
+     * landing does. Only while held at its bottom -- one read from further up
+     * is not scrolled and nothing moves -- and only for a change of the list,
+     * never of the viewport: a bar's room and the composer growing are
+     * answered elsewhere, or not at all.
+     */
+    const LATE_MS = 1200;
+    const LATE_MAX_PX = 480;
+    const grewLate = (lift, travel) => {
+      if (!travel || Math.abs(travel) > LATE_MAX_PX || Math.abs(travel) >= scroller.clientHeight) return;
+      if (Date.now() - (landedAt.get(list) || 0) > LATE_MS) return;
+      if (!pinnedAt(scroller) || stillnessAsked() || document.visibilityState !== 'visible') return;
+      if (!carry(lift + travel, false)) return;
+      const hold = holds.get(list);
+      if (!hold) { letGo(list, ARRIVAL_GLIDE_MS, ARRIVAL_EASE); return; }
+      /* Waiting on a bar, or for this very growth: it joins the glide the
+         hold lets go. */
+      if (hold.grown) { cameOn(list, 'grown', ARRIVAL_GLIDE_MS, ARRIVAL_EASE); return; }
+      if (!hold.glide) hold.glide = { ms: ARRIVAL_GLIDE_MS, easing: ARRIVAL_EASE };
+    };
+
+    /* Which rows a reaction's glide is worth starting on: those on screen at
+       either end of it. Read in the observer's frame, after layout. */
+    const onScreen = () => {
+      const view = scroller.getBoundingClientRect();
+      return (row, offset) => {
+        const box = row.getBoundingClientRect();
+        const reach = Math.abs(offset);
+        if (box.bottom + reach < view.top) return 'above';
+        return box.top - reach > view.bottom ? 'below' : 'on';
+      };
+    };
+
+    const answer = (lift, seen, scrolled, handed, reaction, reshaped) => {
       const rows = pending;
       pending = [];
       if (sizes) for (const one of rows) sizes.unobserve(one.row);
@@ -4120,16 +4376,20 @@ const start = ({ send, on }) => {
          one, where the mutations went on arriving and no frame was drawn. Their
          entrance is over -- it was over before anyone could have looked. */
       const landed = [];
+      let fresh = ARRIVAL_PENDING_MS;
+      try { if (document.hasFocus()) fresh = ARRIVAL_PENDING_FOCUSED_MS; } catch (err) { /* the shorter wait */ }
       for (const one of rows) {
-        if (one.row.isConnected && now - one.at <= ARRIVAL_PENDING_MS) landed.push(one);
+        if (one.row.isConnected && now - one.at <= fresh) landed.push(one);
       }
       /* A reply bar's room changing hands, and nothing landing with it: the
-         bar's own business, told how far the messages went. */
-      if (!landed.length) {
+         bar's own business, told how far the messages went. A date or a
+         divider with no message under it is not a landing either. */
+      if (!landed.some(one => !one.quiet)) {
         if (reaction && !stillnessAsked() && document.visibilityState === 'visible')
           motion.glideReaction(scroller, reaction.rows, reaction.changes, seen ?? scrolled,
-            REACTION_GLIDE_MS, ARRIVAL_EASE);
+            REACTION_GLIDE_MS, ARRIVAL_EASE, onScreen());
         if (handed) handed.then(seen === null ? null : seen);
+        else if (!reaction && !reshaped) grewLate(lift, seen === null ? scrolled : seen);
         return;
       }
 
@@ -4170,7 +4430,8 @@ const start = ({ send, on }) => {
       let cost = 0;
       for (const one of landed) cost += Math.round(one.row.getBoundingClientRect().height);
       const roomBox = scroller.getBoundingClientRect();
-      const bubbles = landed.map(one => one.row.querySelector('[data-testid="msg-container"]'))
+      const bubbles = landed.filter(one => !one.quiet)
+        .map(one => one.row.querySelector('[data-testid="msg-container"]'))
         .filter(Boolean).map(bubble => ({ bubble, box: bubble.getBoundingClientRect() }));
 
       /* The rows the eye is on first, and the scroller's own scrolling only
@@ -4190,6 +4451,33 @@ const start = ({ send, on }) => {
       const pinned = pinnedAt(scroller);
       landedAt.set(list, Date.now());
 
+      /* A reply whose message lands before its bar has gone. The bar goes
+         first on an ordinary send, 20ms after the Enter against 35-80 for the
+         message; the first reply of a session can turn that round, while
+         WhatsApp is busy drawing its first quoted bubble. The message then
+         rose into view over a bar still standing, and the room the bar gave
+         back a frame or two later dropped the conversation again: up, then
+         down. So the room is waited for here as it would have been had the bar
+         gone first, and the two are one glide by the net of them, the
+         message's entrance held until it can be seen. */
+      if (!handed && Date.now() - sendingAt <= SEND_FRESH_MS && !holds.get(list)?.room &&
+          barStandsOver(list)) awaitOn(list, 'room', BAR_ROOM_MS);
+
+      /* A reply's message that lands shorter than the bar it replaces is one
+         WhatsApp has not finished drawing. A reply carries the message it
+         quotes, so it is never shorter than the bar that showed that quote
+         (measured: a 106px row for a 67px bar). The first reply of a session
+         lands without its quote and grows into it a few frames later (see
+         grewLate). Let go at once, the conversation went DOWN into the bar's
+         room by the difference, and the quote arriving then pushed it back
+         UP: a bounce, on exactly the send the owner kept seeing go wrong. So
+         the glide waits a moment for the rest of the row, and the two are one
+         motion by the net of them. */
+      const reply = replyRooms.get(list);
+      replyRooms.delete(list);
+      if (reply && reply.at >= sendingAt && cost + 2 < reply.height && pinned)
+        awaitOn(list, 'grown', REPLY_GROWS_MS);
+
       /* Back where the eye last saw the conversation, then let go to where
          WhatsApp has already scrolled it. The lift is carried, so this composes
          with whatever is already moving the list -- the room a reply bar has
@@ -4197,21 +4485,8 @@ const start = ({ send, on }) => {
          and lands the message in the same breath. A travel bigger than the
          viewport is a render rather than a message, and is left alone. */
       const travel = handed ? seen : pinned && moved > 0 ? moved : 0;
-      let parked = false;
-      if (travel && Math.abs(travel) < scroller.clientHeight) {
-        const offset = lift + travel;
-        /* In a short chat the list ends at the viewport's edge. Translating
-           it down creates scroll range that WhatsApp immediately consumes.
-           A reply can have a negative lift here from the outgoing card. */
-        if (offset > 0 && scroller.scrollHeight <= scroller.clientHeight &&
-            (handed || !holds.get(list)?.room)) {
-          stopMotion(list);
-          motion.glideBy(scroller, offset, ARRIVAL_GLIDE_MS, ARRIVAL_EASE);
-        } else {
-          park(list, offset);
-          parked = true;
-        }
-      }
+      const parked = !!travel && Math.abs(travel) < scroller.clientHeight &&
+        carry(lift + travel, !!handed);
       if (handed) handed.then(null);
       /* And let go now, unless the list is waiting on a bar that is leaving --
          see the holds by the reply bar, which turn the message and the room
@@ -4229,6 +4504,55 @@ const start = ({ send, on }) => {
       }
     };
 
+    /*
+     * The rows that did not move with the rest, and how far each has to be
+     * put back to stay where the eye last saw it.
+     *
+     * Everything above answers ONE distance, the one the messages at the bottom
+     * travelled, and moves the whole list by it. That is right while the
+     * conversation moves as one piece, and it does not on the first message
+     * sent after the client has sat for a while: messages that came in
+     * meanwhile sit under WhatsApp's "unread messages" divider, and the send
+     * takes the divider away. Caught in a rig: the rows under the divider rose
+     * by the message, 35px, and glided; the rows over it went 15px DOWN in
+     * layout, so with the list parked by 35 they were drawn 50px below where
+     * they had just been -- a jump down the height of the divider, then the
+     * glide up. Every send after it was smooth, because the divider was gone.
+     * The same happens to any row above that changes on its own in that
+     * frame: a divider taken away before or after the message, a picture
+     * finishing, a message deleted.
+     *
+     * So each row is read against the messages at the bottom, and a row that
+     * moved by more or less than they did is glided by the difference, from
+     * where it was into its new place, alongside the list. Only while the
+     * conversation is held at its bottom, where those messages are on screen
+     * to be read against; never for a reaction, whose rows are moved by its
+     * own glide; and only rows on screen at either end, so a long window of
+     * rows costs nothing. A screenful of short messages over a divider is
+     * thirty rows and more, measured in the rig, and each is a layer for the
+     * length of the glide; past STRAYS_MAX it is no longer a row changing but
+     * a conversation drawn again, and is left as WhatsApp draws it.
+     */
+    const STRAYS_MAX = 64;
+    const strays = (lift, seen) => {
+      const reach = scroller.clientHeight;
+      if (seen === null || Math.abs(seen) >= reach || !tops.size || stillnessAsked() ||
+          document.visibilityState !== 'visible') return null;
+      const room = scroller.getBoundingClientRect();
+      let out = null;
+      for (const row of list.querySelectorAll('[role="row"]')) {
+        const was = tops.get(nameOf(row) || row);
+        if (was === undefined) continue;
+        const box = row.getBoundingClientRect();
+        const off = was - (box.top - room.top - lift - motion.glideAt(row)) - seen;
+        if (Math.abs(off) < 1.5 || Math.abs(off) >= reach) continue;
+        if (box.bottom + Math.abs(off) < room.top || box.top - Math.abs(off) > room.bottom) continue;
+        (out || (out = [])).push([row, Math.round(off)]);
+        if (out.length > STRAYS_MAX) return null;
+      }
+      return out;
+    };
+
     /* One reading of where everything is, taken at the point a frame has
        settled it, and handed on. It is in one place because two callers want
        exactly the same three numbers and the order they are taken in matters:
@@ -4236,12 +4560,14 @@ const start = ({ send, on }) => {
        replaced by this one. */
     const settled = () => {
       const lift = liftOf(list);
+      pullBackIn(scroller);
       let seen = travelled(lift);
       /* The scroller changed size: a reply bar's room changing hands, if one
          is waiting for it -- and the conversation it asked to be kept at its
          bottom is put back there before anything is read off it. A scroll
          down moves every message up by as much, so it is simply added in. */
-      const handed = heightWas >= 0 && scroller.clientHeight !== heightWas ? roomTaken(list) : null;
+      const reshaped = heightWas >= 0 && scroller.clientHeight !== heightWas;
+      const handed = reshaped ? roomTaken(list) : null;
       if (handed && handed.keep && !pinnedAt(scroller)) {
         const before = scroller.scrollTop;
         scroller.scrollTop = scroller.scrollHeight;
@@ -4259,8 +4585,10 @@ const start = ({ send, on }) => {
         }
       }
       const scrolled = Math.round(scroller.scrollTop - scrolledFrom);
+      const mends = !reaction && pinnedWas && pinnedAt(scroller) ? strays(lift, seen) : null;
       marksOn(lift);
-      answer(lift, seen, scrolled, handed, !handed && reaction);
+      answer(lift, seen, scrolled, handed, !handed && reaction, reshaped);
+      if (mends) for (const [row, off] of mends) motion.glideBy(row, off, ARRIVAL_GLIDE_MS, ARRIVAL_EASE);
     };
 
     const resizedReactions = () => {
@@ -4345,12 +4673,19 @@ const start = ({ send, on }) => {
        observer, asked a moment later, finds nothing moved. Caught on a reply
        sent: the message parked, the room came back, and the conversation
        dropped 67px with the message held invisible behind it until the hold
-       gave up 350ms later. */
+       gave up 350ms later.
+
+       The list's own height the same: the scroll WhatsApp makes to hold the
+       conversation at its bottom as a row goes ends in the frame the row
+       went, and a reading taken here already had the row gone. Caught in the
+       rig on the unread divider: every row read where it now was, the
+       observer found nothing to answer, and the rows over the divider fell
+       its height in one frame. */
     const rest = () => {
       if (pending.length || roomWatches.has(list) ||
           pills.some(one => performance.now() - one.at <= REACTION_WAIT_MS)) return;
       try {
-        if (scroller.clientHeight !== heightWas) return;
+        if (scroller.clientHeight !== heightWas || list.offsetHeight !== listHeightWas) return;
         marksOn(liftOf(list));
       } catch (err) { /* the next resize retakes it */ }
     };

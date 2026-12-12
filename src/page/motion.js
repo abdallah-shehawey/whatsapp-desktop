@@ -72,25 +72,63 @@ const create = ({ later = setTimeout, cancelLater = clearTimeout } = {}) => {
     restore(element, record);
     moving.delete(element);
   };
-  return { park, letGo, shift, stop };
+  /* Whether this owner has the element parked or on its way back: the only
+     time it can stand anywhere but where the page put it. */
+  const active = element => moving.has(element);
+  return { park, letGo, shift, stop, active };
 };
 
 /* Translating the inner list down can extend scrollHeight. When WhatsApp
  * follows that extra scroll range it cancels the rise of the bubble. Move
  * the viewport instead. The separate translate property leaves the opening
- * transform alone, and additive effects let a quick undo reverse in place. */
-const glideBy = (element, distance, duration, easing) => {
-  if (!distance || typeof element.animate !== 'function') return;
+ * transform alone.
+ *
+ * Replacing, never additive. `composite: 'add'` was how a quick undo used to
+ * reverse in place, and Chromium will not hand an additive effect to the
+ * compositor: traced, every one of these glides came back
+ * EFFECT_HAS_NON_REPLACE_COMPOSITE_MODE and ran on the main thread -- the
+ * thread WhatsApp spends the frames after a send on, so a message in a short
+ * chat rose in steps. A glide that lands on a moving element starts from
+ * where the one before has got to instead, read off that effect's own eased
+ * progress rather than off the page, so nothing is laid out to ask. */
+const glides = new WeakMap();
+const glideAt = element => {
+  const glide = glides.get(element);
+  if (!glide) return 0;
   try {
-    element.animate([{ translate: `0 ${distance}px` }, { translate: '0 0' }],
-      { duration, easing, composite: 'add' });
+    const progress = glide.animation.effect.getComputedTiming().progress;
+    return progress === null || progress === undefined ? 0 : glide.from * (1 - progress);
+  } catch (err) { return 0; }
+};
+const glideBy = (element, distance, duration, easing) => {
+  if (!distance || !element || typeof element.animate !== 'function') return;
+  const from = Math.round((distance + glideAt(element)) * 100) / 100;
+  const previous = glides.get(element);
+  if (previous) {
+    glides.delete(element);
+    try { previous.animation.cancel(); } catch (err) { /* already gone */ }
+  }
+  if (Math.abs(from) < 0.5) return;
+  try {
+    const animation = element.animate([{ translate: `0 ${from}px` }, { translate: '0 0' }],
+      { duration, easing });
+    const glide = { animation, from };
+    glides.set(element, glide);
+    animation.onfinish = () => { if (glides.get(element) === glide) glides.delete(element); };
   } catch (err) { /* The page is already at its final layout. */ }
 };
 
 /* Move the viewport by the distance the last message travelled. Each row
  * above an earlier reaction also moved by the change in that row's height.
- * Walk upwards so messages below the reaction stay in place. */
-const glideReaction = (scroller, rows, changes, travel, duration, easing) => {
+ * Walk upwards so messages below the reaction stay in place.
+ *
+ * Only rows that can be seen are moved: `seen(row, offset)` says whether a
+ * row is on screen at either end of its glide, and the first row wholly above
+ * the screen ends the walk -- everything over it is further up still. A
+ * reaction on a recent message used to start one animation for every row in
+ * the conversation's window, forty and more, each a layer to raster in the
+ * frame the reaction lands. */
+const glideReaction = (scroller, rows, changes, travel, duration, easing, seen = null) => {
   let room = 0;
   for (const delta of changes.values()) room += Math.abs(delta);
   if (!room || Math.abs(travel) > room + 2) return;
@@ -99,8 +137,11 @@ const glideReaction = (scroller, rows, changes, travel, duration, easing) => {
   let above = 0;
   for (let i = rows.length - 2; i >= 0; i--) {
     above += changes.get(rows[i]) || 0;
-    glideBy(rows[i], above, duration, easing);
+    if (!above) continue;
+    const where = seen ? seen(rows[i], above) : 'on';
+    if (where === 'above') break;
+    if (where === 'on') glideBy(rows[i], above, duration, easing);
   }
 };
 
-module.exports = { create, glideBy, glideReaction };
+module.exports = { create, glideAt, glideBy, glideReaction };

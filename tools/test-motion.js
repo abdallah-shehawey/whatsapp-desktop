@@ -79,18 +79,26 @@ assert.deepEqual(unsupported.style, { transform: '', transition: '', opacity: ''
 /* A short conversation follows the new bottom when its last row grows.
    Translating the list itself would extend the scroll range by another 26px,
    making WhatsApp scroll away the entire animation. */
+const { glideBy } = require('../src/page/motion.js');
 const moves = [];
-const target = name => ({ animate(frames, options) {
-  assert.equal(options.composite, 'add', 'a quick removal composes with the rise already in flight');
+const target = name => ({ name, animate(frames, options) {
+  assert.equal(options.composite, undefined,
+    'a glide replaces: Chromium runs an additive effect on the main thread');
   assert.equal(frames[1].translate, '0 0');
+  const animation = { frames, options, progress: 0, cancelled: false,
+    effect: { getComputedTiming: () => ({ progress: animation.cancelled ? null : animation.progress }) },
+    cancel() { this.cancelled = true; } };
   moves.push([name, frames[0].translate]);
+  this.last = animation;
+  return animation;
 } });
 const viewport = target('viewport');
 const rows = ['first', 'middle', 'last'].map(target);
-const react = (index, delta, travel) => {
+const react = (index, delta, travel, seen) => {
   moves.length = 0;
-  glideReaction(viewport, rows, new Map([[rows[index], delta]]), travel, 240, 'ease-out');
-  return moves;
+  for (const one of [viewport, ...rows]) if (one.last) { one.last.cancel(); one.last.onfinish?.(); }
+  glideReaction(viewport, rows, new Map([[rows[index], delta]]), travel, 240, 'ease-out', seen);
+  return [...moves];
 };
 assert.deepEqual(react(2, 26, 26), [['viewport', '0 26px']], 'the bubble rises without adding any scroll range');
 assert.deepEqual(react(2, -26, -26), [['viewport', '0 -26px']], 'removing the last reaction glides back down');
@@ -99,4 +107,58 @@ assert.deepEqual(react(1, 26, 0), [['middle', '0 26px'], ['first', '0 26px']],
 assert.deepEqual(react(1, -26, 0), [['middle', '0 -26px'], ['first', '0 -26px']]);
 assert.deepEqual(react(2, 26, 0), [], 'an unchanged position has nothing to animate');
 assert.deepEqual(react(2, 26, 400), [], 'a scroll is not a reaction');
+assert.deepEqual(react(1, 26, 0, row => row.name === 'first' ? 'above' : 'on'), [['middle', '0 26px']],
+  'rows wholly above the screen are not moved, and the walk stops at the first');
+assert.deepEqual(react(1, 26, 0, row => row.name === 'middle' ? 'below' : 'on'), [['first', '0 26px']],
+  'a row below the screen is skipped and the walk goes on up');
+
+/* A second glide on an element still moving starts where the first has got
+   to, not from rest and not on top of it. */
+const lone = target('lone');
+moves.length = 0;
+glideBy(lone, 40, 280, 'ease-out');
+const first = lone.last;
+first.progress = 0.75;
+glideBy(lone, 30, 280, 'ease-out');
+assert.ok(first.cancelled, 'the glide in flight is replaced, not stacked');
+assert.deepEqual(moves, [['lone', '0 40px'], ['lone', '0 40px']],
+  'it carries on from the 10px still to go, plus the new 30');
+lone.last.cancel();
+lone.last.onfinish?.();
+moves.length = 0;
+glideBy(lone, 12, 280, 'ease-out');
+assert.deepEqual(moves, [['lone', '0 12px']], 'a finished glide leaves nothing to carry');
+moves.length = 0;
+const back = lone.last;
+back.progress = 0;
+glideBy(lone, -12, 280, 'ease-out');
+assert.ok(back.cancelled, 'an undo before the first frame cancels the glide');
+assert.deepEqual(moves, [], 'and nets out to standing still');
+glideBy({}, 20, 280, 'ease-out');
+
+/* What is left of a glide, read by the arrivals to take a row's own motion out
+   of where it stands. */
+const { glideAt } = require('../src/page/motion.js');
+const read = target('read');
+assert.equal(glideAt(read), 0, 'nothing of ours on it, nothing to take out');
+glideBy(read, 50, 280, 'ease-out');
+read.last.progress = 0.4;
+assert.equal(glideAt(read), 30, 'a glide 40% of the way through has 60% of its distance left');
+read.last.onfinish();
+assert.equal(glideAt(read), 0, 'and none once it is over');
+
+/* Whether the owner has an element away from where the page put it: the
+   arrivals keep a parked list's scroll range out of WhatsApp's sight while it
+   does, and only then. */
+const parked = { style: { transform: '', transition: '', opacity: '' }, animate: carried.animate };
+assert.equal(motion.active(parked), false, 'at rest it is not ours');
+motion.park(parked, 40);
+assert.equal(motion.active(parked), true, 'parked it is');
+motion.letGo(parked, 200, 'ease-out');
+assert.equal(motion.active(parked), true, 'and still while it is on its way back');
+animations[animations.length - 1].onfinish();
+assert.equal(motion.active(parked), false, 'and not once it is home');
+motion.park(parked, 40);
+motion.stop(parked);
+assert.equal(motion.active(parked), false, 'nor once it is stopped');
 console.log('motion checks pass');
