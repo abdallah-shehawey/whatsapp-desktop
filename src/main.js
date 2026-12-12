@@ -2322,8 +2322,13 @@ const isOwnPage = url => {
 const openExternally = url => {
   const link = links.from(url);
   if (link) { openLink(link, 'a link in the page'); return; }
-  if (/^https?:|^mailto:|^tel:/i.test(url)) shell.openExternal(url).catch(() => {});
+  if (browsable(url)) shell.openExternal(url).catch(() => {});
 };
+
+/* What may be handed to the desktop at all. A link in a page is the page's to
+   write, and xdg-open answers far more than a browser does -- file:, smb: and
+   every scheme some application has claimed for itself. */
+const browsable = url => /^(?:https?|mailto|tel):/i.test(String(url || ''));
 
 /* A chat asked for before there was a page to ask, and the message that came
    with it, are held on the page they are for (see makePage). The message is held
@@ -2569,7 +2574,9 @@ const showContextMenu = (contents, params) => {
   if (params.linkURL) {
     rule();
     template.push(
-      { label: 'Open link in browser', click: () => shell.openExternal(params.linkURL) },
+      /* Through the same gate as a click on the link: see browsable. */
+      { label: 'Open link in browser', enabled: browsable(params.linkURL),
+        click: () => shell.openExternal(params.linkURL).catch(() => {}) },
       { label: 'Copy link', click: () => clipboard.writeText(params.linkURL) },
     );
   }
