@@ -395,6 +395,8 @@ const build = ({ wayland = true, strategy = 'auto', values = {} } = {}) => {
     const values = Object.assign({ 'window.remember-size': remember, 'window.maximized': false,
                                    'window.width': 1200, 'window.height': 800, 'view.zoom': 1 }, was);
     let saves = 0;
+    /* What the window manager was told, should a close ever tell it anything. */
+    const calls = [];
     const context = vm.createContext({
       config: { get: key => values[key], set: (key, value) => { values[key] = value; }, save: () => saves++ },
       debug: { trace() {} },

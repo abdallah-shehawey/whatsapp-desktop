@@ -162,7 +162,6 @@ const spanish = {
   "Switch with a click": "Cambia con un clic",
   "Add an account": "Añadir una cuenta",
   "Got it": "Entendido",
-  "Close": "Cerrar",
 };
 
 /* Every language with a table, by its code. English is not one: it is what the

@@ -238,7 +238,6 @@ const runArchive = async () => {
  * claim so the row looks as it did.
  */
 const runStuckRead = async () => {
-  const wid = id => ({ _serialized: id, server: id.split('@')[1] });
   const stuck = chat('shop@c.us', { unreadCount: 2, pendingSeenCount: 2, active: true });
   stuck.msgs = collection([
     { id: { fromMe: false }, type: 'chat' },

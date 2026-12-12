@@ -54,7 +54,6 @@ const oneType = (sig, at) => {
     return c + inner;
   }
   if (c === '(' || c === '{') {
-    const close = c === '(' ? ')' : '}';
     let depth = 1;
     let end = at + 1;
     while (end < sig.length && depth > 0) {

@@ -458,7 +458,6 @@ const pageFor = contents => {
   for (const page of pages.values()) if (page.contents === contents) return page;
   return null;
 };
-const mainPage = () => pages.get(MAIN) || null;
 const alive = page => !!page && !page.contents.isDestroyed();
 
 /* A page's own name for a banner, and back: see tagged in src/accounts.js. */
