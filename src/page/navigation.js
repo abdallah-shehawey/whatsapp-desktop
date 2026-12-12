@@ -45,6 +45,16 @@ const start = ({ press, log, prepareChat = () => {}, window: view = window }) =>
   let sectionAskedAt = -Infinity;
   let listMotion = null;
   let pendingList = false;
+  /* The chat list's filters -- All, Unread, Favourites, Groups and the
+     owner's own lists -- swap the list in one frame: measured 2026-12-12,
+     nothing animates at all between one filter and the next. The list now
+     rises in as it does coming back from a section, a little shorter, on the
+     commit that changes its rows -- not on the click, which would fade out
+     the list being left before the next one is there. */
+  const FILTER = '[data-testid="filter-button"] button[aria-pressed]';
+  const FILTER_MS = 600;
+  let filterAsked = -Infinity;
+  let filterLanded = false;
   let updateQueued = false;
   let owning = false;
   /* When the owner last pressed something: a page that changes within this
@@ -458,6 +468,14 @@ const start = ({ press, log, prepareChat = () => {}, window: view = window }) =>
       listMotion = reveal(list, 8, 0, 220);
       pendingList = false;
     }
+    if (filterLanded) {
+      filterLanded = false;
+      const rows = chats && !requestedSection && doc.querySelector('#pane-side');
+      if (rows) {
+        if (listMotion) listMotion.cancel();
+        listMotion = reveal(rows, 6, 0, 200);
+      }
+    }
     if (main && (!previous?.main || (id && id !== previous?.id) ||
         (!id && main !== previous?.main))) {
       cancelChatMotion();
@@ -491,6 +509,11 @@ const start = ({ press, log, prepareChat = () => {}, window: view = window }) =>
     }
   };
   view.addEventListener('click', event => {
+    const chip = event.target?.closest?.(FILTER);
+    if (chip) {
+      if (chip.getAttribute?.('aria-pressed') !== 'true') filterAsked = now();
+      return;
+    }
     const state = rail();
     const button = event.target?.closest?.('button[aria-pressed]');
     if (!state || !button || !state.root.contains(button)) return;
@@ -542,6 +565,13 @@ const start = ({ press, log, prepareChat = () => {}, window: view = window }) =>
         pendingChat = null;
         previous = { ...previous, main: null, id: '', contentKey: '' };
       }
+    }
+    /* A filter asked for: its list has landed once the rows change. */
+    if (now() - filterAsked <= FILTER_MS && records?.some(record => record.target?.closest?.('#pane-side'))) {
+      filterAsked = -Infinity;
+      filterLanded = true;
+      scheduleUpdate();
+      return;
     }
     /* Message text, ticks, and list previews cannot change the selected tab or
        mount a conversation. Avoid scanning every drawer for those updates.

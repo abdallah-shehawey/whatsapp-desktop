@@ -43,7 +43,7 @@ const rig = ({ reduced = false, rtl = false, registry = true, beforeHtml = false
       querySelectorAll: () => [{ textContent: icon }],
       getBoundingClientRect: () => ({ left: 0, top: 0, width: 40, height: 40 }),
       contains: e => e === b,
-      closest: () => b,
+      closest: selector => selector === 'button[aria-pressed]' ? b : null,
     };
     return b;
   };
@@ -161,6 +161,12 @@ const rig = ({ reduced = false, rtl = false, registry = true, beforeHtml = false
     setHistory: state => { history = state; },
     setRows: n => { rowCount = n; },
     clickSection: () => handlers.click({ target: section }),
+    clickFilter: (pressed = false) => {
+      const chip = { getAttribute: () => pressed ? 'true' : 'false',
+        closest: selector => selector.includes('filter-button') ? chip : null };
+      handlers.click({ target: chip });
+    },
+    listCommit: () => update([{ type: 'childList', target: { closest: selector => selector.includes('#pane-side') ? list : null } }]),
     clickOther: () => handlers.click({ target: other }),
     selectOther: () => { selected = other; update(); },
     setListReady: ready => { list.firstElementChild = ready ? {} : null; update(); },
@@ -403,6 +409,28 @@ assert.ok(!rapidClose.state.last, 'closing then changing tabs before paint canno
   assert.equal(calls[3].options.duration, 120, 'an animation of anything but motion is not the panel transition, and is left alone');
   panel.animate({ opacity: [0.5, 1] }, 50);
   assert.deepEqual(calls[4].options, { duration: 0, fill: 'none' }, 'the property-indexed form with a bare duration is the same fade');
+}
+
+/* The chat list's filters swap the list in one frame. The list rises in on
+   the commit that changes its rows -- not on the click. */
+{
+  const filters = rig();
+  filters.listCommit();
+  assert.equal(filters.state.animations.length, 0, 'the list changing by itself -- a preview, a tick -- does not move it');
+  filters.clickFilter();
+  assert.equal(filters.state.animations.length, 0, 'nothing moves on the click itself, before the next list is there');
+  filters.listCommit();
+  assert.deepEqual(filters.state.animations.map(a => a.target.name), ['list'], 'the filtered list rises in when its rows land');
+  assert.deepEqual(filters.state.animations[0].frames[0], { transform: 'translate3d(0, 6px, 0)', opacity: 0 });
+  filters.listCommit();
+  assert.equal(filters.state.animations.length, 1, 'once: the rows filling in afterwards do not replay it');
+  filters.clickFilter(true);
+  filters.listCommit();
+  assert.equal(filters.state.animations.length, 1, 'the filter already chosen, clicked again, changes nothing and moves nothing');
+  filters.clickFilter();
+  filters.later(1000);
+  filters.listCommit();
+  assert.equal(filters.state.animations.length, 1, 'a list that changes long after the click is not the click\'s');
 }
 
 /* The Chats tab's own drawers -- New chat, Archived, Starred messages -- are
