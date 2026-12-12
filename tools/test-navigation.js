@@ -223,7 +223,7 @@ reduced.selectSection();
 assert.ok(reduced.key().stopped, 'reduced motion still allows navigation');
 const rtl = rig({ rtl: true });
 rtl.open('a');
-assert.equal(rtl.state.animations[0].frames[0].transform, 'translate3d(-14px, 0, 0)', 'Arabic entrance follows the interface direction');
+assert.equal(rtl.state.animations[1].frames[0].transform, 'translate3d(-14px, 0, 0)', 'Arabic entrance follows the interface direction');
 const fallback = rig({ registry: false });
 fallback.open('a'); fallback.close(); fallback.selectSection();
 assert.ok(fallback.key().stopped, 'navigation still works if private WhatsApp modules disappear');
@@ -465,53 +465,41 @@ assert.ok(!rapidClose.state.last, 'closing then changing tabs before paint canno
 }
 
 /* A conversation whose history is still on its way. WhatsApp keeps one
-   message per chat in memory and fetches the rest as the chat opens: the
-   entrance ran on that one row and a spinner, and the history then simply
-   appeared. */
+   message per chat in memory and reads the rest as the chat opens. The
+   messages used to wait out of sight for it, and that wait was the hang the
+   owner saw on every first open: 250-460ms of an empty conversation under its
+   header, measured. They rise at once now, on whatever the chat has. */
 {
   const idle = { isLoadingEarlierMsgs: false, isLoadingRecentMsgs: false, isLoadingAroundMsgs: false, noEarlierMsgs: false };
   const coming = rig({ scheduled: true, preparation: true });
-  coming.setHistory({ ...idle, length: 1 }); coming.setRows(1);
+  coming.setHistory({ ...idle, length: 1, isLoadingEarlierMsgs: true }); coming.setRows(1);
   coming.open('a'); coming.paint();
-  const [held, ...rest] = coming.state.animations;
-  assert.equal(held.target.name, 'messages');
-  assert.deepEqual([held.frames[0].opacity, held.playState], [0, 'paused'], 'the messages wait out of sight');
+  const [messages, ...rest] = coming.state.animations;
+  assert.equal(messages.target.name, 'messages');
+  assert.deepEqual(messages.frames[0], { transform: 'translate3d(0, 12px, 0)', opacity: 0 },
+    'the messages rise into place from below');
   assert.deepEqual(rest.map(a => a.target.name), ['header', 'footer']);
-  coming.setHistory({ ...idle, length: 1, isLoadingEarlierMsgs: true }); coming.paint();
-  assert.ok(rest.every(a => a.played), 'the header and composer make their entrance meanwhile');
-  assert.equal(held.playState, 'paused', 'while the history loads, the messages hold');
-  coming.setHistory({ ...idle, length: 22 }); coming.paint();
-  assert.equal(held.playState, 'paused', 'the store having it is not the screen having it');
-  coming.setRows(22); coming.paint();
-  assert.ok(held.played, 'the messages rise in when their rows land');
-
-  const none = rig({ scheduled: true, preparation: true });
-  none.setHistory({ ...idle, length: 3 }); none.open('a'); none.paint(); none.paint();
-  none.later(200); none.paint();
-  assert.ok(none.state.animations[0].played, 'a load that never begins holds nothing for long');
-
-  const slowLoad = rig({ scheduled: true, preparation: true });
-  slowLoad.setHistory({ ...idle, length: 1, isLoadingEarlierMsgs: true }); slowLoad.open('a'); slowLoad.paint(); slowLoad.paint();
-  slowLoad.later(700); slowLoad.paint();
-  assert.ok(slowLoad.state.animations[0].played, 'a slow fetch is shown as it is -- spinner and all -- past the hold');
-
-  const loaded = rig({ scheduled: true, preparation: true });
-  loaded.setHistory({ ...idle, length: 51 }); loaded.open('a'); loaded.paint();
-  assert.equal(loaded.state.animations[0].frames[0].transform, 'translate3d(14px, 0, 0)',
-    'a chat whose history is in memory makes its usual entrance');
+  coming.paint();
+  assert.ok(messages.played, 'a history still loading holds nothing back: the rise starts with the next frame');
+  assert.ok(rest.every(a => a.played), 'the header and composer move with it');
+  coming.setHistory({ ...idle, length: 22 }); coming.setRows(22); coming.paint();
+  assert.equal(coming.state.animations.length, 3, 'the history landing later is no second entrance');
 
   const switching = rig({ scheduled: true, preparation: true });
   switching.setHistory({ ...idle, length: 51 }); switching.open('a'); switching.paint(); switching.paint();
-  switching.setHistory({ ...idle, length: 1 }); switching.open('b'); switching.paint();
+  switching.setHistory({ ...idle, length: 1, isLoadingEarlierMsgs: true }); switching.open('b'); switching.paint();
   const swap = switching.state.animations.slice(3);
-  assert.equal(swap[0].frames[0].opacity, 0, 'switching to a chat not yet loaded holds its messages too');
-  assert.equal(swap[0].playState, 'paused');
+  assert.deepEqual(swap.map(a => a.target.name), ['messages', 'header']);
+  assert.deepEqual(swap[0].frames[0], { transform: 'translate3d(0, 12px, 0)', opacity: 0 },
+    'a switch rises the same way, loaded or not');
+  switching.paint();
+  assert.ok(swap[0].played, 'and is never held for its history');
   switching.open('c'); switching.paint();
-  assert.ok(swap[0].cancelled, 'a rapid switch lets go of the held messages with the rest');
+  assert.ok(swap.every(a => a.cancelled), 'a rapid switch cancels the entrance it interrupts');
 
   const hidden = rig({ scheduled: true, preparation: true });
   hidden.setHistory({ ...idle, length: 1 }); hidden.open('a'); hidden.paint(); hidden.hide();
-  assert.ok(hidden.state.animations[0].cancelled, 'a window going away shows the messages as they are');
+  assert.ok(hidden.state.animations[0].cancelled, 'a window going away before the first frame shows the messages as they are');
 }
 
 console.log('navigation checks pass');

@@ -3695,12 +3695,13 @@ const start = ({ send, on }) => {
      *
      * Every reading is taken against the scroller's own top, not the window's.
      * The chat's entrance moves the whole conversation by a transform on the
-     * scroller -- 6px while its history is still on the way, 4px on a switch
-     * (navigation.js) -- and a reading taken while it ran and compared after it
-     * had settled came out 6.5px wrong: measured on the first message sent
-     * after opening a chat, a 54.5px travel parked at 61, so the conversation
-     * dropped 6.5px the instant the message went and then rose. Measured from
-     * the scroller, a transform on it moves both ends of the reading at once.
+     * scroller -- it rises 12px into place on every open (navigation.js) --
+     * and a reading taken while it ran and compared after it had settled came
+     * out wrong by what was left of the rise: measured on the first message
+     * sent after opening a chat, a 54.5px travel parked at 61, so the
+     * conversation dropped 6.5px the instant the message went and then rose.
+     * Measured from the scroller, a transform on it moves both ends of the
+     * reading at once.
      */
     let marks = [];
     let scrolledFrom = 0;

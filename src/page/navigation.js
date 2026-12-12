@@ -107,69 +107,31 @@ const start = ({ press, log, prepareChat = () => {}, window: view = window }) =>
     catch (err) { return ''; }
   };
   /*
-   * A conversation's history, still on its way when the conversation opens.
+   * The messages of a conversation that has just opened rise into place from
+   * below, at once, whatever its history is doing.
    *
-   * WhatsApp keeps one message per chat in memory -- the one the chat list
-   * shows -- and fetches the rest from its local store when the chat opens.
-   * Measured on the live client, a chat not opened since the start: #main at
-   * +101ms holding that one row, `isLoadingEarlierMsgs` from +158ms, the
-   * store holding 22 messages at +211ms and the DOM showing them at +292ms.
-   * The entrance ran on the one row and a spinner and was over by the time the
-   * history landed, which then simply appeared -- on a first open, also
-   * after a black frame where the wallpaper had not been drawn yet.
+   * They used to wait for it. WhatsApp keeps one message per chat in memory
+   * and reads the rest from its database as the chat opens, so for a chat not
+   * opened yet this session the messages were held out of sight at their
+   * first keyframe until the rows landed -- and that is the hang the owner
+   * reported. Measured frame by frame on the live client 2026-12-12: the
+   * header and composer up, the conversation under them empty for 250ms on a
+   * switch and 460ms on a first open, then the messages, a little under a
+   * second after the click. Held or not, the wait was WhatsApp's database and
+   * its second render, and nothing here could shorten it by waiting.
    *
-   * So when the store says the history is coming, the messages are held at
-   * their first keyframe, out of sight, while the header and composer make
-   * their entrance; they rise into place when the rows land. Not for long
-   * whatever happens: a load that has not begun by CHAT_LOAD_START_MS is not
-   * coming, one finished without new rows has nothing more to show, and past
-   * CHAT_HOLD_MS whatever is there -- the spinner of a slow fetch -- is shown.
+   * WhatsApp shortens it itself: a pointer resting on a row reads that chat's
+   * history ahead of the click (measured: 1 message in memory, 51 a hundred
+   * milliseconds after the pointer arrived), and a chat opened that way has
+   * its history in the click's own render, so the rise runs on all of it. A
+   * chat reached faster than that, or without the pointer -- the keyboard, a
+   * banner, a link -- rises on what it has, and the rest fills in above the
+   * last message when the database answers, which is how WhatsApp draws it.
    */
-  const HISTORY_FEW = 10;
-  const CHAT_LOAD_START_MS = 180;
-  const CHAT_LOAD_RENDER_MS = 160;
-  const CHAT_HOLD_MS = 650;
-  let chatHold = null;
-  const holding = new Set();
-  const historyState = () => {
-    if (!chatCollection) chatCollection = grab('WAWebChatCollection')?.ChatCollection || null;
-    try {
-      const msgs = chatCollection?.getActive?.()?.msgs;
-      const state = msgs?.msgLoadState;
-      if (!state || typeof msgs.length !== 'number') return null;
-      return {
-        loading: !!(state.isLoadingRecentMsgs || state.isLoadingEarlierMsgs || state.isLoadingAroundMsgs),
-        few: msgs.length < HISTORY_FEW && !state.noEarlierMsgs,
-      };
-    } catch (err) { return null; }
-  };
-  const rowsIn = main => main.querySelector(MESSAGES)?.querySelectorAll?.('[role="row"]').length || 0;
-  const letHistoryGo = () => {
-    const hold = chatHold;
-    chatHold = null;
-    if (!hold) return;
-    holding.delete(hold.animation);
-    if (hold.animation.playState === 'paused') hold.animation.play();
-  };
-  const watchHistory = hold => {
-    if (chatHold !== hold) return;
-    if (!hold.main.isConnected) { letHistoryGo(); return; }
-    const state = historyState();
-    const waited = now() - hold.since;
-    if (state?.loading) { hold.began = true; hold.loaded = 0; }
-    else if (hold.began && !hold.loaded) hold.loaded = now();
-    if (rowsIn(hold.main) > hold.rows || waited >= CHAT_HOLD_MS ||
-        (!hold.began && waited >= CHAT_LOAD_START_MS) ||
-        (hold.loaded && now() - hold.loaded >= CHAT_LOAD_RENDER_MS)) {
-      letHistoryGo();
-      return;
-    }
-    /* Asked every frame while it lasts: a few reads, for well under a second. */
-    if (typeof view.requestAnimationFrame === 'function') view.requestAnimationFrame(() => watchHistory(hold));
-    else view.setTimeout(() => watchHistory(hold), 16);
-  };
+  const RISE_PX = 12;
+  const RISE_MS = 240;
   const reducedMotion = () => !!stillness?.matches;
-  const motion = (element, frames, duration, easing = EASE, held = false) => {
+  const motion = (element, frames, duration, easing = EASE) => {
     if (!element || reducedMotion() || typeof element.animate !== 'function') return null;
     try {
       owning = true;
@@ -180,8 +142,6 @@ const start = ({ press, log, prepareChat = () => {}, window: view = window }) =>
          of a short reveal, which makes it appear to jump to the end. */
       if (typeof animation.pause === 'function' && typeof view.requestAnimationFrame === 'function') {
         animation.pause();
-        /* Held: it stays at its first keyframe until let go. */
-        if (held) { holding.add(animation); return animation; }
         preparing.add(animation);
         view.requestAnimationFrame(() => {
           preparing.delete(animation);
@@ -233,43 +193,27 @@ const start = ({ press, log, prepareChat = () => {}, window: view = window }) =>
   const cancelChatMotion = () => {
     for (const animation of chatMotions) animation.cancel();
     chatMotions = [];
-    if (chatHold) { holding.delete(chatHold.animation); chatHold = null; }
   };
   const animateChat = (main, switching) => {
     cancelChatMotion();
-    const messages = main.querySelector(MESSAGES);
-    /* The messages, held out of sight while their history is on its way and
-       rising into place when it lands -- see historyState. */
-    const state = messages && doc.visibilityState !== 'hidden' ? historyState() : null;
-    const late = state && (state.loading || state.few)
-      ? motion(messages, [{ transform: 'translate3d(0, 6px, 0)', opacity: 0 }, { transform: 'none', opacity: 1 }],
-        200, EASE, true)
-      : null;
-    if (late) {
-      chatHold = { animation: late, main, rows: rowsIn(main), since: now(), began: false, loaded: 0 };
-      watchHistory(chatHold);
-    }
+    /* The messages rise from below on every open. They already have a
+       compositor layer for scrolling (src/style.js), so this moves that layer
+       and never the frame or the wallpaper behind it. */
+    const rise = reveal(main.querySelector(MESSAGES) || main.querySelector(BODY), RISE_PX, 0, RISE_MS);
     if (!switching) {
-      /* Preserve the first entrance's lateral motion without making a new GPU
-         surface out of the whole frame and wallpaper. The messages already
-         have a compositor layer for scrolling; reuse it and move the small
-         header/composer contents with it. */
+      /* The header and composer slide in from the side the chat list is on,
+         as the conversation takes the place of the empty panel. */
       const offset = doc.documentElement?.getAttribute('dir') === 'rtl' ? -14 : 14;
-      chatMotions = [late ? null : messages || main.querySelector(BODY),
-        main.querySelector('header > div'), main.querySelector('footer > div')]
+      chatMotions = [rise, ...[main.querySelector('header > div'), main.querySelector('footer > div')]
         .map(element => motion(element,
           [{ transform: `translate3d(${offset}px, 0, 0)` }, { transform: 'translate3d(0, 0, 0)' }],
-          220, 'cubic-bezier(0.2, 0.8, 0.2, 1)')).filter(Boolean);
-      if (late) chatMotions.unshift(late);
+          220, 'cubic-bezier(0.2, 0.8, 0.2, 1)'))].filter(Boolean);
       return;
     }
     /* A chat swap replaces #main in some builds and reuses it in others. Only
        the newly committed messages and identity move in either case. No
        delayed callbacks or copies of an old chat survive a rapid switch. */
-    chatMotions = [
-      late || reveal(messages || main.querySelector(BODY), 4, 0.85, 160),
-      reveal(main.querySelector('header > div'), 2, 0.75, 140),
-    ].filter(Boolean);
+    chatMotions = [rise, reveal(main.querySelector('header > div'), 2, 0.75, 140)].filter(Boolean);
   };
   const retire = (panel, record) => {
     panel.setAttribute('data-wa-navigation-panel', 'inactive');
@@ -540,9 +484,6 @@ const start = ({ press, log, prepareChat = () => {}, window: view = window }) =>
     if (doc.visibilityState !== 'hidden') return;
     for (const animation of preparing) animation.cancel();
     preparing.clear();
-    for (const animation of holding) animation.cancel();
-    holding.clear();
-    chatHold = null;
   });
   const scheduleUpdate = () => {
     if (updateQueued) return;
