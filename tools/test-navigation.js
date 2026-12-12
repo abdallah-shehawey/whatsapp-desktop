@@ -3,7 +3,7 @@
 const assert = require('assert');
 const { start } = require('../src/page/navigation.js');
 
-const rig = ({ reduced = false, rtl = false, registry = true, beforeHtml = false, deferRestore = false, scheduled = false, preparation = false, scroll = null } = {}) => {
+const rig = ({ reduced = false, rtl = false, registry = true, beforeHtml = false, deferRestore = false, scheduled = false, preparation = false, scroll = null, farewell = false } = {}) => {
   const handlers = {};
   let update, selected, main = null, active = '', last = 'old', cancelled = 0;
   let layers = [], covered = false, back = false;
@@ -65,7 +65,16 @@ const rig = ({ reduced = false, rtl = false, registry = true, beforeHtml = false
     querySelectorAll: () => [mediaButton],
     querySelector: () => mediaSearch ? {} : null,
   };
+  /* Only for the rigs that watch a chat being closed: the pane #main sits in,
+     and nodes made the way a page makes them. */
+  const pane = { name: 'pane', isConnected: true, kids: [],
+    appendChild(node) { this.kids.push(node); node.parentNode = this; node.isConnected = true; return node; } };
+  const node = tag => ({ ...animatedElement(tag), tag, style: {}, kids: [], isConnected: false,
+    appendChild(kid) { this.kids.push(kid); kid.parentNode = this; return kid; },
+    getBoundingClientRect: () => ({ left: 400, top: 0, width: 800, height: 700 }),
+    remove() { this.isConnected = false; if (this.parentNode) this.parentNode.kids = this.parentNode.kids.filter(k => k !== this); } });
   const document = {
+    ...(farewell ? { createElement: node } : {}),
     documentElement: beforeHtml ? null : { getAttribute: () => rtl ? 'rtl' : 'ltr' },
     querySelector: selector => selector === '#main' ? main
       : selector === '#pane-side' ? list
@@ -139,14 +148,29 @@ const rig = ({ reduced = false, rtl = false, registry = true, beforeHtml = false
         main.querySelector = selector => selector.includes('conversation-panel-body') ? (bodyReady ? body : null)
           : selector.includes('conversation-panel-messages') ? (bodyReady ? messages : null)
           : selector === 'header > div' ? header : selector === 'footer > div' ? footer : null;
+        if (farewell) {
+          main.attributes.id = 'main';
+          main.style = {};
+          main.getBoundingClientRect = () => ({ left: 400, top: 0, width: 800, height: 700 });
+          messages.attributes['data-testid'] = 'conversation-panel-messages';
+          const composer = animatedElement('composer');
+          Object.assign(composer.attributes, { contenteditable: 'true', role: 'textbox', 'data-testid': 'conversation-compose-box-input' });
+          const row = animatedElement('row');
+          Object.assign(row.attributes, { role: 'row', 'data-testid': 'msg-container' });
+          main.querySelectorAll = () => [messages, row, composer];
+          main.parts = { messages, row, composer };
+        }
       }
       update();
     },
     commitMessages: id => { messageKey = id; update(); },
     close: () => {
       const removed = main; main = null; active = '';
-      update([{ type: 'childList', removedNodes: removed ? [removed] : [] }]);
+      if (removed && farewell) removed.isConnected = false;
+      update([{ type: 'childList', ...(farewell ? { target: pane } : {}), removedNodes: removed ? [removed] : [] }]);
+      return removed;
     },
+    pane,
     leave: () => {
       handlers.click({ target: section });
       last = active; main = null; active = '';
@@ -962,6 +986,67 @@ const accountRig = ({ reduced = false, chats = null, sectionOpen = false } = {})
   fast.later(1400);
   assert.ok(fast.posesOn(fast.pane)[0].cancelled, 'an interrupted entrance releases its old pose');
   assert.equal(fast.posesOn(fast.pane).at(-1).playState, 'paused', 'the next entrance stays ready');
+
+  /* Closing a chat, by Escape or anything else the owner does: what WhatsApp
+     takes out is drawn going -- the conversation it took, put back where it
+     stood, out of everyone's way, fading as it sinks. */
+  {
+    const shut = rig({ farewell: true });
+    shut.open('a');
+    shut.key();
+    const gone = shut.close();
+    const host = shut.pane.kids[0];
+    assert.ok(host && host.attributes['data-wa-closing-chat'] === '', 'the closed chat is drawn going, in the pane it stood in');
+    assert.ok(host.kids[0] === gone, 'and it is the conversation WhatsApp took out, not a copy');
+    assert.ok(host.attributes['aria-hidden'] === 'true' && host.attributes.inert === '' && /pointer-events: none/.test(host.style.cssText),
+      'which no reader, keyboard or pointer can reach');
+    assert.ok(/position: fixed/.test(host.style.cssText) && /left: 400px; top: 0px; width: 800px; height: 700px/.test(host.style.cssText),
+      'standing exactly where the chat stood');
+    assert.ok(gone.attributes.id === undefined, 'with nothing left that answers to #main');
+    assert.equal(gone.parts.messages.attributes['data-testid'], 'conversation-panel-messages', 'its scroller keeps the mark the stylesheet draws it by');
+    assert.ok(gone.parts.row.attributes['data-testid'] === undefined && gone.parts.row.attributes.role === undefined,
+      'and nothing in it that WhatsApp or this client looks things up by');
+    assert.equal(gone.parts.composer.attributes.contenteditable, 'false', 'nor a composer that could take the keyboard');
+    const fade = shut.state.animations.at(-1);
+    assert.ok(fade.target === host && fade.frames[0].opacity === 1 && fade.frames[1].opacity === 0 &&
+      fade.frames[1].transform === 'translate3d(0, 8px, 0)', 'it fades as it sinks 8px');
+    assert.ok(fade.options.duration === 200 && fade.options.fill === 'forwards', 'over 200ms, holding its last frame');
+    fade.onfinish();
+    assert.equal(shut.pane.kids.length, 0, 'and is gone when the fade is');
+
+    const reopened = rig({ farewell: true });
+    reopened.open('a');
+    reopened.pointer();
+    reopened.close();
+    assert.equal(reopened.pane.kids.length, 1, 'a click that closes the chat is seen off the same way');
+    reopened.open('b');
+    assert.equal(reopened.pane.kids.length, 0, 'a chat opened while the last one fades takes its place at once');
+
+    const unasked = rig({ farewell: true });
+    unasked.open('a');
+    unasked.close();
+    assert.equal(unasked.pane.kids.length, 0, 'a chat WhatsApp closes on its own, with nothing the owner did, just goes');
+
+    const still = rig({ farewell: true, reduced: true });
+    still.open('a');
+    still.key();
+    still.close();
+    assert.equal(still.pane.kids.length, 0, 'nor when the desktop asks for less motion');
+
+    const away = rig({ farewell: true });
+    away.open('a');
+    away.key();
+    away.clickSection();
+    away.close();
+    assert.equal(away.pane.kids.length, 0, 'nor when the chat goes because another section was asked for');
+
+    const backstop = rig({ farewell: true });
+    backstop.open('a');
+    backstop.key();
+    backstop.close();
+    backstop.drain();
+    assert.equal(backstop.pane.kids.length, 0, 'and a fade whose frames never come is taken down all the same');
+  }
 
   console.log('navigation checks pass');
 })().catch(err => { console.error(err); process.exit(1); });

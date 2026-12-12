@@ -49,8 +49,12 @@ const stack = (family, lead) => {
  * for ever. The same goes for MESSAGE_BIDI below.
  */
 const ARABIC_CLIP = `
-/* The clipping box in a bubble is the div directly under .copyable-text. */
-#main div.copyable-text:not([contenteditable]) > div {
+/* The clipping box in a bubble is the div directly under .copyable-text.
+   [data-wa-closing-chat] is the conversation that has just been closed, drawn
+   for the moment it takes to fade (navigation.js): without its id, and kept
+   looking as it did. */
+#main div.copyable-text:not([contenteditable]) > div,
+[data-wa-closing-chat] div.copyable-text:not([contenteditable]) > div {
   padding-bottom: 0.2em !important;
   margin-bottom: -0.2em !important;
 }
@@ -609,7 +613,8 @@ ${BODY}.quoted-mention:not(:only-child) {
  * the same class appears in a box that is 30% of the window wide.
  */
 const BUBBLE_MIN = `
-#main div.copyable-text[data-pre-plain-text] {
+#main div.copyable-text[data-pre-plain-text],
+[data-wa-closing-chat] div.copyable-text[data-pre-plain-text] {
   min-width: 4.9em !important;
 }`;
 
@@ -641,7 +646,9 @@ const BUBBLE_MIN = `
  */
 const CONVERSATION_SCROLL = `
 #main [data-testid="conversation-panel-messages"],
-#main [data-tab="conversation-panel-messages"] {
+#main [data-tab="conversation-panel-messages"],
+[data-wa-closing-chat] [data-testid="conversation-panel-messages"],
+[data-wa-closing-chat] [data-tab="conversation-panel-messages"] {
   will-change: scroll-position;
   transform: translate3d(0, 0, 0);
   backface-visibility: hidden;

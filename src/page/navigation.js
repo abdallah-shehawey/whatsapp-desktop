@@ -344,6 +344,120 @@ const start = ({ press, log, prepareChat = () => {}, window: view = window }) =>
        delayed callbacks or copies of an old chat survive a rapid switch. */
     chatMotions = [rise, reveal(main.querySelector('header > div'), 2, 0.75, 140)].filter(Boolean);
   };
+  /*
+   * A conversation closing, drawn going rather than gone.
+   *
+   * Closing a chat had no motion at all: Escape, the menu's Close chat,
+   * archiving or deleting it, leaving a group -- WhatsApp takes #main out of
+   * the page in one commit and the panel behind it is simply there in the
+   * next frame. Every one of those closes is the same removal, so it is
+   * answered at the removal and not at any of the ways in.
+   *
+   * What goes is #main itself. React has let go of it for good, and its
+   * pictures are still decoded, so it is put back up where it stood -- in the
+   * box it was taken out of, so it is stacked as it was, under any menu or
+   * dialog that is closing over it -- inert, answering to no pointer, and with
+   * the marks the rest of this client finds a conversation by taken off: its
+   * ids (#main above all), its test ids, its roles, and an editable composer.
+   * The doodles keep theirs, which is what their bitmap is drawn by; the
+   * scroller keeps its own, which nothing looks for outside #main. Then it
+   * fades and sinks a little, the way the messages of a chat rise as it
+   * opens, and is taken down.
+   *
+   * Where it stood and how far it was scrolled are read at the key or the
+   * press that closes it, while it is still there to measure -- once it is out
+   * of the page it has no box and its scroll is gone. A close with no key or
+   * press behind it, a chat WhatsApp closes by itself, is left as it was; so
+   * is one this client makes out of sight: the warm-up's, and an account's
+   * going behind another.
+   */
+  const FAREWELL = 'data-wa-closing-chat';
+  const FAREWELL_MS = 200;
+  const FAREWELL_PX = 8;
+  const FAREWELL_EASE = 'cubic-bezier(0.4, 0, 0.2, 1)';
+  const FAREWELL_KEEP = /^conversation-(?:background|panel-messages)/;
+  let farewell = null;
+  let noted = null;
+  let quietUntil = -Infinity;
+  const noteChat = () => {
+    const main = doc.querySelector('#main');
+    if (!main || typeof main.getBoundingClientRect !== 'function') return;
+    try {
+      const box = main.getBoundingClientRect();
+      const scroller = main.querySelector(MESSAGES);
+      const fromBottom = scroller && typeof scroller.scrollHeight === 'number'
+        ? Math.max(0, scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight) : 0;
+      /* And how it lays out its header, conversation and composer, while it
+         still has the id: the copy drawn going has none, and a rule that
+         reached the chat by #main would no longer reach it. */
+      const shape = view.getComputedStyle?.(main);
+      noted = { main, fromBottom, box: { left: box.left, top: box.top, width: box.width, height: box.height },
+        shape: shape ? { display: shape.display, flexDirection: shape.flexDirection } : null };
+    } catch (err) { noted = null; }
+  };
+  const dropFarewell = () => {
+    const run = farewell;
+    farewell = null;
+    if (!run) return;
+    view.clearTimeout?.(run.timer);
+    try { run.animation.cancel(); } catch (err) { /* already over */ }
+    run.host.remove();
+  };
+  const seeOff = (main, parent) => {
+    dropFarewell();
+    const note = noted;
+    noted = null;
+    if (!note || note.main !== main || main.isConnected || behind || rehearsal || now() < quietUntil) return;
+    if (reducedMotion() || doc.visibilityState === 'hidden') return;
+    if (!parent || !parent.isConnected || typeof doc.createElement !== 'function' ||
+        typeof main.animate !== 'function') return;
+    const box = note.box;
+    if (!(box.width > 0) || !(box.height > 0)) return;
+    let host = null;
+    try {
+      const scroller = main.querySelector(MESSAGES);
+      for (const el of [main, ...main.querySelectorAll('[id], [data-testid], [role], [contenteditable="true"]')]) {
+        el.removeAttribute('id');
+        el.removeAttribute('role');
+        if (!FAREWELL_KEEP.test(el.getAttribute('data-testid') || '')) el.removeAttribute('data-testid');
+        if (el.getAttribute('contenteditable') === 'true') el.setAttribute('contenteditable', 'false');
+      }
+      host = doc.createElement('div');
+      host.setAttribute(FAREWELL, '');
+      host.setAttribute('aria-hidden', 'true');
+      host.setAttribute('inert', '');
+      host.style.cssText = 'position: fixed; pointer-events: none; overflow: hidden; contain: strict; ' +
+        'display: flex; flex-direction: column; margin: 0; padding: 0; ' +
+        `left: ${box.left}px; top: ${box.top}px; width: ${box.width}px; height: ${box.height}px;`;
+      main.style.flex = '1 1 auto';
+      main.style.minHeight = '0';
+      main.style.width = '100%';
+      if (note.shape?.display) main.style.display = note.shape.display;
+      if (note.shape?.flexDirection) main.style.flexDirection = note.shape.flexDirection;
+      host.appendChild(main);
+      parent.appendChild(host);
+      /* Where the eye left it: a box that is fixed to something other than the
+         window -- a transform somewhere above -- is moved back by the
+         difference, and the conversation is scrolled where it was, its last
+         message where it stood. */
+      const at = host.getBoundingClientRect();
+      if (Math.abs(at.left - box.left) > 0.5) host.style.left = `${2 * box.left - at.left}px`;
+      if (Math.abs(at.top - box.top) > 0.5) host.style.top = `${2 * box.top - at.top}px`;
+      if (scroller) scroller.scrollTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight - note.fromBottom);
+      const animation = host.animate(
+        [{ opacity: 1, transform: 'none' },
+         { opacity: 0, transform: `translate3d(0, ${FAREWELL_PX}px, 0)` }],
+        { duration: FAREWELL_MS, easing: FAREWELL_EASE, fill: 'forwards' });
+      const run = { host, animation, timer: 0 };
+      farewell = run;
+      animation.onfinish = () => { if (farewell === run) dropFarewell(); };
+      /* However it ends, or if its frames never come. */
+      run.timer = view.setTimeout(() => { if (farewell === run) dropFarewell(); }, FAREWELL_MS + 600);
+    } catch (err) {
+      if (host && !farewell) host.remove();
+      log('closing chat: drawn gone at once: ' + err.message);
+    }
+  };
   const retire = (panel, record) => {
     panel.setAttribute('data-wa-navigation-panel', 'inactive');
     record.active = false;
@@ -538,6 +652,7 @@ const start = ({ press, log, prepareChat = () => {}, window: view = window }) =>
     const state = rail();
     if (!state) return;
     const main = doc.querySelector('#main');
+    if (main && farewell) dropFarewell();
     const chats = state.selected === state.chats;
     const id = main ? activeId() : '';
     const messages = main?.querySelector(MESSAGES);
@@ -612,9 +727,11 @@ const start = ({ press, log, prepareChat = () => {}, window: view = window }) =>
     if (!state || !button || !state.root.contains(button)) return;
     askFor(button, state);
   }, true);
-  view.addEventListener('pointerdown', () => { lastInput = now(); }, true);
+  view.addEventListener('pointerdown', () => { lastInput = now(); noteChat(); }, true);
   view.addEventListener('keydown', event => {
     lastInput = now();
+    /* Escape, and the shortcuts that archive, delete or close a chat. */
+    if (event.key === 'Escape' || event.ctrlKey || event.altKey || event.metaKey) noteChat();
     if (event.key !== 'Escape' || event.repeat || event.isComposing ||
         event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
     const mediaButton = mediaCloseButton();
@@ -634,7 +751,10 @@ const start = ({ press, log, prepareChat = () => {}, window: view = window }) =>
     if (doc.visibilityState !== 'hidden') return;
     for (const animation of preparing) animation.cancel();
     preparing.clear();
+    dropFarewell();
   });
+  /* A box read before the window changed size is not where anything stands. */
+  view.addEventListener('resize', () => { noted = null; });
   const scheduleUpdate = () => {
     if (updateQueued) return;
     if (typeof view.requestAnimationFrame !== 'function') { update(); return; }
@@ -644,20 +764,29 @@ const start = ({ press, log, prepareChat = () => {}, window: view = window }) =>
       update();
     });
   };
+  const removalOf = (records, element) => {
+    for (const record of records || [])
+      for (const node of record.removedNodes || [])
+        if (node === element || node.contains?.(element)) return record;
+    return null;
+  };
   const observer = new view.MutationObserver(records => {
     /* Closing is a navigation decision, not animation work. Clear its restore
        target in the removal microtask, before a fast tab change can restore
        the closed chat while the visual reconciliation waits for paint. */
-    if (previous?.chats && previous.main && !leavingChats && records?.some(record =>
-      [...(record.removedNodes || [])].some(node => node === previous.main || node.contains?.(previous.main))) &&
-        !doc.querySelector('#main')) {
+    const removal = previous?.main && !leavingChats ? removalOf(records, previous.main) : null;
+    if (removal && !doc.querySelector('#main')) {
+      const gone = previous.main;
       const state = rail();
-      if (state && state.selected === state.chats) {
+      if (previous.chats && state && state.selected === state.chats) {
         forgetClosedChat();
         cancelChatMotion();
         pendingChat = null;
         previous = { ...previous, main: null, id: '', contentKey: '' };
       }
+      /* And drawn going, unless a section is being changed to: the section
+         has its own entrance, and the pane its own placeholder. */
+      if (!requestedSection) seeOff(gone, removal.target);
     }
     /* A filter asked for: its list has landed once the rows change. */
     if (now() - filterAsked <= FILTER_MS && records?.some(record => record.target?.closest?.('#pane-side'))) {
@@ -872,6 +1001,7 @@ const start = ({ press, log, prepareChat = () => {}, window: view = window }) =>
     const cmd = grab('WAWebCmd')?.Cmd;
     try {
       if (activeId() === String(run.chat.id)) {
+        quietUntil = now() + 1000;
         cmd?.closeActiveChat?.();
         forgetClosedChat();
       }
@@ -941,6 +1071,7 @@ const start = ({ press, log, prepareChat = () => {}, window: view = window }) =>
     behind = true;
     openingNext = false;
     releasePane(false);
+    dropFarewell();
     if (rehearsal) endRehearsal('stopped the first-conversation rehearsal: the account went behind');
     if (doc.querySelector('#main') || activeId()) {
       const cmd = grab('WAWebCmd')?.Cmd;
