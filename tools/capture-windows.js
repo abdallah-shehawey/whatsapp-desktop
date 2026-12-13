@@ -108,14 +108,21 @@ ipcMain.on('about:close', () => {});
 /* Every window the client can open, at the size it opens it at -- see
    openSettings, openFonts and openAbout in src/main.js. The fonts left the
    settings window on 2026-09-03 and About arrived beside them, so a single
-   picture is no longer the whole of what this client can be told. */
+   picture is no longer the whole of what this client can be told.
+
+   Settings is taken as it opens, and only the other two are grown to what they
+   hold. Its rows fill more than three screens of the window, and grown to all
+   of them the picture was a strip 2082px high: on the site it towered over the
+   words beside it, and in the README, held to the height of the other two, it
+   was a sliver. The first screen is the window a reader meets when they open
+   it; the rows under it are named in the words beside the picture. */
 const WINDOWS = [
-  { name: 'settings', file: 'settings.html', preload: 'settings-preload.js', width: 560, height: 660 },
+  { name: 'settings', file: 'settings.html', preload: 'settings-preload.js', width: 560, height: 660, asOpened: true },
   { name: 'fonts',    file: 'fonts.html',    preload: 'settings-preload.js', width: 560, height: 720 },
   { name: 'about',    file: 'about.html',    preload: 'about-preload.js',    width: 430, height: 610 },
 ];
 
-const shoot = ({ name, file, preload, width, height }, ssDir) => new Promise(resolve => {
+const shoot = ({ name, file, preload, width, height, asOpened }, ssDir) => new Promise(resolve => {
   const win = new BrowserWindow({
     width,
     height,
@@ -145,7 +152,7 @@ const shoot = ({ name, file, preload, width, height }, ssDir) => new Promise(res
            `scrollHeight` alone cannot answer this: the scroller is `flex: 1`,
            so a container with room to spare reports the room, not the content.
            What is measured instead is the bottom of the last thing in it. */
-        const grow = await win.webContents.executeJavaScript(`(() => {
+        const grow = asOpened ? 0 : await win.webContents.executeJavaScript(`(() => {
           const box = document.querySelector('.container');
           const last = box && box.lastElementChild;
           if (!last) return 0;

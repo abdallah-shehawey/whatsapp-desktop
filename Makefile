@@ -198,9 +198,10 @@ og:
 	python3 tools/make-og.py
 
 # The pictures of the client's own windows, for the README and the site. Real
-# windows with their real preloads, grown to their full content -- so run this
-# whenever one of them gains or loses a row, and commit what comes out. The site
-# reads the same files: docs/ is served from main, and nothing fetches them from
+# windows with their real preloads -- Settings as it opens, Fonts and About grown
+# to their full content -- so run this whenever one of them gains or loses a
+# row, and commit what comes out. The site reads the same files: docs/ is served
+# from main, by GitHub Pages and by Vercel, and nothing fetches them from
 # elsewhere.
 SHOTS = settings fonts about
 screenshots:

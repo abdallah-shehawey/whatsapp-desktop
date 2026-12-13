@@ -215,7 +215,7 @@
 
     <div class="showcase">
       <figure>
-        <img src="assets/settings.png" alt="The whatsapp-desktop Settings window: a theme picked from System, Dark and Light; switches for start at login, close to tray and minimise to tray; switches for desktop notifications, the notification sound and the outgoing message tone; and a zoom level." width="560" height="840" loading="lazy" decoding="async">
+        <img src="assets/settings.png" alt="The whatsapp-desktop Settings window as it opens: the theme in use, Dark, with a button to change it; switches to follow the desktop accent and to draw chats as cards; and switches for start at login, close to tray, minimise to tray and remember window size." width="560" height="660" loading="lazy" decoding="async">
       </figure>
       <div class="showcase-copy">
         <h3>Everything is a switch</h3>
@@ -223,7 +223,16 @@
         these takes effect the moment you set it. Nothing to restart, nothing to save.</p>
         <dl class="switches">
           <dt>Theme</dt>
-          <dd>System, dark or light. System turns when your desktop turns.</dd>
+          <dd>Picked from a sheet that draws each one in its own colours: System, Dark,
+          Light, OLED Black, Nord, Catppuccin, Dracula or Tokyo Night. System turns when
+          your desktop turns.</dd>
+
+          <dt>Follow the Desktop Accent</dt>
+          <dd>The accent colour from pywal or Hyprland, if either has written one.</dd>
+
+          <dt>Chats as Cards</dt>
+          <dd>Lifts each chat in the list off the panel, instead of running it the full
+          width.</dd>
 
           <dt>Start at Login</dt>
           <dd>Starts hidden in the tray, so messages arrive before you open anything.</dd>
@@ -256,6 +265,10 @@
           <kbd>Ctrl</kbd>+<kbd>+</kbd> / <kbd>-</kbd> / <kbd>0</kbd>.</dd>
 
         </dl>
+        <p>Further down the same window: a blur over the conversation
+        (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>P</kbd>) and a passcode for the window, a
+        stylesheet of your own, spell checking, and the headset buttons for voice
+        notes.</p>
         <p class="note">All of it lands in
         <code>~/.config/whatsapp-desktop/whatsapp-desktop.conf</code> —
         <a href="#configure">the file is documented below</a>.</p>

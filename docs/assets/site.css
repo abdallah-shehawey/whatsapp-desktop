@@ -318,7 +318,12 @@ kbd {
    stops applying by itself when the grid collapses to one column below. */
 .showcase.flip { grid-template-columns: minmax(0, 1fr) minmax(0, 380px); }
 .showcase.flip figure { order: 2; }
-.showcase figure { margin: 0; }
+/* Level with the heading, and held in view while the words beside it are read:
+   where they run longer than the picture -- the Settings one, on any window
+   narrower than a wide desktop -- a picture centred against them sat in the
+   middle of a column of bare panel. Not in one column: there it would ride up
+   over the words under it, so the narrow rules at the end let it go. */
+.showcase figure { margin: 0; align-self: start; position: sticky; top: 96px; }
 .showcase img {
   width: 100%; height: auto; display: block; border-radius: 10px;
   border: 1px solid var(--line); box-shadow: 0 22px 50px -28px #000;
@@ -574,7 +579,7 @@ td:first-child { color: var(--fg); white-space: nowrap; }
   /* One column: the picture goes back above its words in every one of them,
      including the flipped ones, so the reading order is the source order. */
   .showcase.flip figure { order: 0; }
-  .showcase figure { max-width: 380px; }
+  .showcase figure { max-width: 380px; position: static; }
   .foot-grid { grid-template-columns: 1fr 1fr; }
   .foot-grid > div:first-child { grid-column: 1 / -1; }
 }
