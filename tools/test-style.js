@@ -309,7 +309,7 @@ assert.doesNotMatch(anchorRule, /display|position/);
  * all this does is raise it by one surface.
  */
 const cards = style.build({ fontSize: 16, chatCards: true });
-assert.match(cards, /:root\[data-wa-cards\] #pane-side \[role="row"\] > \[role="gridcell"\] > div > div \{/);
+assert.match(cards, /:root\[data-wa-cards\] #pane-side \[role="row"\] > \[role="gridcell"\] > div > div,\n:root\[data-wa-cards\] #pane-side \[role="row"\] > \[role="button"\] > \[aria-selected\] > div \{/);
 /*
  * And it is hung off a mark as well as left out of the sheet, which is belt as
  * well as braces and is not redundant. Leaving it out keeps it off a page that
@@ -338,10 +338,24 @@ assert.doesNotMatch(cardRule.slice(0, cardRule.indexOf('}')), /margin|border-rad
  */
 const cardsPart = cards.slice(cards.indexOf(':root[data-wa-cards]'));
 /* Target the row's direct gridcell so the nested name cannot pick up a highlight. */
-assert.match(cardsPart, /#pane-side \[role="row"\]:hover > \[role="gridcell"\] > div > div \{\n  background-image: linear-gradient\(var\(--WDS-surface-highlight\), var\(--WDS-surface-highlight\)\) !important;/);
+assert.match(cardsPart, /#pane-side \[role="row"\]:hover > \[role="gridcell"\] > div > div,\n:root\[data-wa-cards\] #pane-side \[role="row"\]:hover > \[role="button"\] > \[aria-selected\] > div \{\n  background-image: linear-gradient\(var\(--WDS-surface-highlight\), var\(--WDS-surface-highlight\)\) !important;/);
 /* A selected row only gets the active style while the conversation exists.
    WhatsApp can keep aria-selected on the row after Escape removes #main. */
-assert.match(cardsPart, /:root\[data-wa-cards\]:has\(#main\) #pane-side \[role="row"\]:is\(\[aria-selected="true"\], :has\(\[aria-selected="true"\]\)\) > \[role="gridcell"\] > div > div \{/);
+assert.match(cardsPart, /:root\[data-wa-cards\]:has\(#main\) #pane-side \[role="row"\]:is\(\[aria-selected="true"\], :has\(\[aria-selected="true"\]\)\) > \[role="gridcell"\] > div > div,\n:root\[data-wa-cards\]:has\(#main\) #pane-side \[role="row"\]:is\(\[aria-selected="true"\], :has\(\[aria-selected="true"\]\)\) > \[role="button"\] > \[aria-selected\] > div \{/);
+/*
+ * And the cards stay while chats are picked. "Add to list" on a business
+ * account, like "Select chats", turns the row's cell into a button with a
+ * checkbox column beside the card: row > button > [aria-selected] > card,
+ * measured 2026-12-13. With the rule stopping at the gridcell, every card went
+ * black until the picking ended. Every one of the three rules reaches that card
+ * too, and only that card: the checkbox column is also a div two levels under
+ * the button, and a bare `> div > div` there would draw a card behind the box.
+ */
+for (const state of ['', ':hover', ':is([aria-selected="true"], :has([aria-selected="true"]))']) {
+  assert.ok(cardsPart.includes(`#pane-side [role="row"]${state} > [role="button"] > [aria-selected] > div`), state || 'the card');
+}
+assert.doesNotMatch(cardsPart, /\[role="button"\] > div > div/);
+assert.strictEqual(cardsPart.split('[role="button"]').length - 1, 3);
 assert.match(cardsPart, /background-image: linear-gradient\(var\(--WDS-components-active-list-row\), var\(--WDS-components-active-list-row\)\) !important;/);
 /* And nothing more than that: the open card looks as the open row does with
    the cards off. The accent ring that was here read as a green rectangle
@@ -349,7 +363,7 @@ assert.match(cardsPart, /background-image: linear-gradient\(var\(--WDS-component
 assert.doesNotMatch(cardsPart, /box-shadow|--WDS-accent/);
 /* The open chat comes after the hover, so hovering the open chat keeps the
    open chat's look rather than dropping to the hover's. */
-assert.ok(cardsPart.indexOf(':hover') < cardsPart.indexOf('aria-selected'));
+assert.ok(cardsPart.indexOf(':hover') < cardsPart.indexOf('[aria-selected="true"]'));
 /* Never background-color for a state: that is the declaration the card owns. */
 assert.doesNotMatch(cardsPart.slice(cardsPart.indexOf(':hover')), /background-color/);
 assert.doesNotMatch(cardsPart, /#[0-9a-f]{6}/i);

@@ -979,21 +979,35 @@ const TOOLTIP = `
  * Only the gridcell directly under the row holds the card. A nested gridcell
  * can hold the chat name, and styling it too draws a second highlight around
  * the name.
+ *
+ * AND THE LIST KEEPS ITS CARDS WHILE CHATS ARE BEING PICKED. "Add to list" on
+ * a business account, and "Select chats", turn the row's cell into a button
+ * with a checkbox column beside the card: row > button > [aria-selected] > the
+ * same box, now padded 55px for the checkbox (measured 2026-12-13). The rule
+ * above stopped at the button, so every card went black for as long as chats
+ * were being picked and came back when they were not. The checkbox column is
+ * also a div two levels under the button, which is why this names the
+ * [aria-selected] wrapper and not "any div": a card drawn behind the checkbox
+ * would be a second card. WhatsApp lifts that column over the card itself
+ * (z-index 1000), so the box stays visible on it.
  */
 const CARDS_MARK = 'data-wa-cards';
 
 const ROW = '#pane-side [role="row"]';
 const CARD = '> [role="gridcell"] > div > div';
+const PICKING_CARD = '> [role="button"] > [aria-selected] > div';
 const OPEN_ROW = `${ROW}:is([aria-selected="true"], :has([aria-selected="true"]))`;
+/* Each rule, for the card as it is and as it is while chats are picked. */
+const cardsOf = row => `${row} ${CARD},\n${row} ${PICKING_CARD}`;
 
 const CHAT_CARDS = `
-:root[${CARDS_MARK}] ${ROW} ${CARD} {
+${cardsOf(`:root[${CARDS_MARK}] ${ROW}`)} {
   background-color: var(--WDS-surface-elevated-default) !important;
 }
-:root[${CARDS_MARK}] ${ROW}:hover ${CARD} {
+${cardsOf(`:root[${CARDS_MARK}] ${ROW}:hover`)} {
   background-image: linear-gradient(var(--WDS-surface-highlight), var(--WDS-surface-highlight)) !important;
 }
-:root[${CARDS_MARK}]:has(#main) ${OPEN_ROW} ${CARD} {
+${cardsOf(`:root[${CARDS_MARK}]:has(#main) ${OPEN_ROW}`)} {
   background-image: linear-gradient(var(--WDS-components-active-list-row), var(--WDS-components-active-list-row)) !important;
 }`;
 
