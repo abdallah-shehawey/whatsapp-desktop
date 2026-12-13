@@ -22,7 +22,7 @@ const https = require('https');
 
 const REPO = 'abdallah-shehawey/whatsapp-desktop';
 const LATEST = `https://api.github.com/repos/${REPO}/releases/latest`;
-const SITE = 'https://abdallah-shehawey.github.io/whatsapp-desktop/';
+const SITE = 'https://whatsappdesktop.vercel.app/';
 
 /* Long enough for a slow phone tether, short enough that a menu item which
    opened a window does not sit on "Checking…" for ever. GitHub answers this

@@ -42,7 +42,7 @@ directory.
 | `data/` | Desktop entries, AppStream metadata, icons. `data/brands/dardasha/` holds the brand used in distribution archives. |
 | `packaging/` | Package recipes. `packaging/official/` is for the Fedora and Debian reviews. |
 | `tools/` | Tests (`test-*.js`) and the scripts that generate icons, screenshots and the website's preview image |
-| `docs/` | The website (served by GitHub Pages) and the user docs |
+| `docs/` | The website (deployed to Vercel from `main`, and served by GitHub Pages too) and the user docs |
 
 Some files are generated, so don't edit them by hand. Run the `make` target
 instead:

@@ -13,7 +13,7 @@
   <a href="https://github.com/abdallah-shehawey/whatsapp-desktop/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/abdallah-shehawey/whatsapp-desktop"></a>
   <a href="https://github.com/abdallah-shehawey/whatsapp-desktop/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/abdallah-shehawey/whatsapp-desktop/actions/workflows/ci.yml/badge.svg"></a>
   <a href="LICENSE"><img alt="License: GPL-3.0-or-later" src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue"></a>
-  <a href="https://abdallah-shehawey.github.io/whatsapp-desktop/"><img alt="Website" src="https://img.shields.io/badge/website-online-38bdf8"></a>
+  <a href="https://whatsappdesktop.vercel.app/"><img alt="Website" src="https://img.shields.io/badge/website-online-38bdf8"></a>
 </p>
 
 ---
@@ -62,7 +62,7 @@ sudo apt update && sudo apt install whatsapp-desktop       # Debian, Ubuntu 24.0
 sudo pacman -Syu whatsapp-desktop                          # Arch
 ```
 
-If you'd rather add the repository by hand, the [website](https://abdallah-shehawey.github.io/whatsapp-desktop/#download) has the steps for each distribution.
+If you'd rather add the repository by hand, the [website](https://whatsappdesktop.vercel.app/#download) has the steps for each distribution.
 
 ### Release downloads
 
