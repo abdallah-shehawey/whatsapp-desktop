@@ -72,6 +72,18 @@ const SEED = [
   ['WAWebChatThemeDefinitions.stylex', ''],
   ['WAWebInfoFlow.react', 'WAWebInfoFlowLoadable'],
   ['WAWebMediaViewerFlow.react', 'WAWebMediaViewerFlowLoadable'],
+  /* Lists. "Add to list" on a business account picks chats and then opens
+     "Choose list", a modal behind a react-loadable whose first render was
+     WhatsApp's loading modal: its entrance began, and 32ms later the real
+     modal replaced it whole, with no entrance of its own -- the owner saw the
+     first one of a session jump onto the screen and every later one grow in
+     (measured 2026-12-13). WhatsApp has a prefetch at boot that names this
+     wrapper, but nothing in the page ever runs it. A personal account's
+     "Add to list" opens a submenu instead, and the Lists drawer is the third
+     way in. */
+  ['WAWebBizManageLabelFlow.react', 'WAWebManageLabelFlowLoadable'],
+  ['WAWebListSubmenuContent.react', 'WAWebListSubmenuContentLoadable'],
+  ['WAWebBizLabelFlow.react', 'WAWebLabelFlowLoadable'],
 ];
 const SEEDED = new Set(SEED.map(([component]) => component));
 

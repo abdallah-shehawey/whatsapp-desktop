@@ -34,6 +34,11 @@ const rig = ({ stored = null, booted = ['WAWebVoipInit'], loader = true, refuse 
     WAWebNewsletterTabFlowLoadable: { NewsletterTabFlowLoadable: () => null },
     WAWebLearnedFlowLoadable: { LearnedFlowLoadable: Object.assign(() => null,
       { preload: () => { preloads.push('WAWebLearnedFlow.react'); return Promise.resolve(); } }) },
+    /* As WhatsApp ships it: react-loadable's own class beside the retriable
+       loader, which is not a class and is not called. */
+    WAWebManageLabelFlowLoadable: { requireBundle: () => { loads.push('requireBundle'); return Promise.resolve({}); },
+      ManageLabelFlowLoadable: Object.assign(() => null,
+        { preload: () => { preloads.push('WAWebBizManageLabelFlow.react'); bootloaded.set('WAWebBizManageLabelFlow.react', 1); return Promise.resolve(); } }) },
   };
   const action = { preloadChatMessagesAction: chat => { action.nativeCalls = (action.nativeCalls || 0) + 1; return Promise.resolve(chat); } };
   const registry = {
@@ -118,8 +123,14 @@ const rig = ({ stored = null, booted = ['WAWebVoipInit'], loader = true, refuse 
   /* A wrapper with react-loadable's own class is primed through it, so the
      first render is the section and not its spinner; the others load the
      component itself. */
-  assert.deepEqual(r.preloads, ['WAWebStatusDrawerFlow.react'], 'Status is primed through its Loadable');
+  assert.deepEqual(r.preloads, ['WAWebStatusDrawerFlow.react', 'WAWebBizManageLabelFlow.react'], 'Status is primed through its Loadable');
   assert.ok(!r.loads.includes('WAWebStatusDrawerFlow.react'), 'and not loaded a second time beside it');
+  /* And so is "Choose list", the modal a business account's "Add to list"
+     opens: its first render is the modal, not WhatsApp's loading modal swapped
+     out 32ms into its entrance. */
+  assert.ok(!r.loads.includes('WAWebBizManageLabelFlow.react') && !r.loads.includes('requireBundle'),
+    'Choose list is primed through its class alone');
+  assert.ok(SEED.some(([component, wrapper]) => component === 'WAWebBizManageLabelFlow.react' && wrapper === 'WAWebManageLabelFlowLoadable'));
   assert.ok(r.loads.includes('WAWebNewsletterTabFlow.react'), 'Channels, whose Loadable is out of reach, has its code loaded');
   assert.equal(r.loads.length + r.preloads.length, SEED.length, 'every seeded section once');
   assert.ok(r.logs.some(line => new RegExp(`^warm-up: ${SEED.length} sections ready before their first visit`).test(line)));
