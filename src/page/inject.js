@@ -4239,13 +4239,20 @@ const start = ({ send, on }) => {
       const now = performance.now();
       const canPlay = arriving && now - since >= ARRIVAL_SETTLE_MS && !stillnessAsked() &&
         document.visibilityState === 'visible';
+      /* The newest message that was already there, which the room a landing
+         takes is measured from (see `cost` in answer), with its height at the
+         last reading: the map is not read again until the frame lays this out. */
+      const anchor = newest >= 0 ? rows[newest] : null;
+      const after = anchor
+        ? { row: anchor, name: nameOf(anchor), height: heights.get(nameOf(anchor)) }
+        : null;
       for (const row of candidates) {
         if (!row.isConnected || !list.contains(row)) continue;
         const name = nameOf(row);
         if (!name) {
           if (!quiet.has(row)) {
             quiet.add(row);
-            if (canPlay && landing.has(row)) pending.push({ row, at: now, quiet: true });
+            if (canPlay && landing.has(row)) pending.push({ row, at: now, quiet: true, after });
           }
           continue;
         }
@@ -4254,7 +4261,7 @@ const start = ({ send, on }) => {
         if (shown.size > 400) shown.delete(shown.values().next().value);
         /* Remember hidden and opening messages too, so an acknowledgement or
            returning to the window cannot replay an already displayed message. */
-        if (canPlay && landing.has(row)) pending.push({ row, at: now });
+        if (canPlay && landing.has(row)) pending.push({ row, at: now, after });
       }
       if (pending.length > 8) {
         if (sizes) for (const one of pending.slice(0, -8)) sizes.unobserve(one.row);
@@ -4426,9 +4433,36 @@ const start = ({ send, on }) => {
        * this frame, whatever the baseline believes about the ones before.
        *
        * The readings are free here. A ResizeObserver runs after layout, so
-       * nothing is forced by asking. */
+       * nothing is forced by asking.
+       *
+       * The room is read from the bottom of the newest message that was
+       * already there to the bottom of the newest one now, and not as the sum
+       * of the rows that landed. WhatsApp puts things between messages that
+       * are not rows at all. Measured on the live client: the first
+       * message of a day lands under the day's date -- "Today", a 36px box
+       * beside the rows, with no role and no id -- so a 65px message moved the
+       * conversation 101px. Capped at the row's 65, the list was put back 65
+       * and the conversation jumped the other 36 in the frame the message
+       * landed: once a day in every chat, on its first message, which is
+       * exactly the send the owner saw break after leaving the client a
+       * while, and never again when they tried. The same goes for anything
+       * else drawn between two messages. The sum of the rows stays as the
+       * answer when the message that was newest is gone. */
       let cost = 0;
-      for (const one of landed) cost += Math.round(one.row.getBoundingClientRect().height);
+      const from = landed.find(one => one.after && one.after.name);
+      const before = from ? markedRow(from.after) : null;
+      const rowsNow = list.querySelectorAll('[role="row"]');
+      const newestNow = rowsNow[rowsNow.length - 1];
+      if (before && newestNow && before !== newestNow && list.contains(before)) {
+        const box = before.getBoundingClientRect();
+        const grew = typeof from.after.height === 'number' ? Math.max(0, box.height - from.after.height) : 0;
+        cost = Math.round(newestNow.getBoundingClientRect().bottom - motion.glideAt(newestNow) -
+          (box.bottom - motion.glideAt(before)) + grew);
+      }
+      if (!(cost > 0)) {
+        cost = 0;
+        for (const one of landed) cost += Math.round(one.row.getBoundingClientRect().height);
+      }
       const roomBox = scroller.getBoundingClientRect();
       const bubbles = landed.filter(one => !one.quiet)
         .map(one => one.row.querySelector('[data-testid="msg-container"]'))
