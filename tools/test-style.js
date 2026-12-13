@@ -365,4 +365,26 @@ assert.doesNotMatch(shipped, /data-wa-cards/);
 assert.strictEqual(style.build({ fontSize: 16, chatCards: false }), shipped);
 assert.strictEqual(cards.length > shipped.length, true);
 
+/* A chat on its way out (src/page/navigation.js) has no id, so that nothing
+   takes it for the open one, and carries CLOSING_MAIN instead: every rule the
+   client writes against #main reaches it the same, so it does not change
+   colour, blur or shape in the frame it starts to fade. */
+{
+  const at = `:is(#main, [${style.CLOSING_MAIN}])`;
+  assert.strictEqual(style.CLOSING_MAIN, 'data-wa-closing-main');
+  assert.strictEqual(style.alsoClosing(':root[data-wa-theme="oled"] #main { --x: 1 }'),
+    `:root[data-wa-theme="oled"] ${at} { --x: 1 }`);
+  assert.strictEqual(style.alsoClosing('body.wa-privacy-active #main img,\n#main video {}'),
+    `body.wa-privacy-active ${at} img,\n${at} video {}`);
+  /* Another id that begins the same way is another element. */
+  assert.strictEqual(style.alsoClosing('#main-menu, #mainx {}'), '#main-menu, #mainx {}');
+  /* A :has() asks whether a chat is open, and one on its way out is not. */
+  assert.strictEqual(style.alsoClosing(':root[c]:has(#main) .row, :has( #main) {}'), ':root[c]:has(#main) .row, :has( #main) {}');
+  assert.strictEqual(style.alsoClosing(''), '');
+  assert.strictEqual(style.alsoClosing(null), '');
+  /* The whole shipped sheet comes through, every #main in it either. */
+  const both = style.alsoClosing(cards);
+  assert.doesNotMatch(both.replace(/:is\(#main, \[data-wa-closing-main\]\)/g, '').replace(/:has\(\s*#main/g, ''), /#main(?![\w-])/);
+}
+
 console.log('style checks pass');

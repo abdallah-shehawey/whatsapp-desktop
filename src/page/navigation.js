@@ -360,9 +360,11 @@ const start = ({ press, log, prepareChat = () => {}, window: view = window }) =>
    * the marks the rest of this client finds a conversation by taken off: its
    * ids (#main above all), its test ids, its roles, and an editable composer.
    * The doodles keep theirs, which is what their bitmap is drawn by; the
-   * scroller keeps its own, which nothing looks for outside #main. Then it
-   * fades and sinks a little, the way the messages of a chat rise as it
-   * opens, and is taken down.
+   * scroller keeps its own, which nothing looks for outside #main. In place of
+   * the id it carries a mark that the client's sheets read as #main (see
+   * alsoClosing in src/style.js), so it keeps the palette, the blur and every
+   * rule of the chat it was. Then it fades and sinks a little, the way the
+   * messages of a chat rise as it opens, and is taken down.
    *
    * Where it stood and how far it was scrolled are read at the key or the
    * press that closes it, while it is still there to measure -- once it is out
@@ -372,6 +374,9 @@ const start = ({ press, log, prepareChat = () => {}, window: view = window }) =>
    * going behind another.
    */
   const FAREWELL = 'data-wa-closing-chat';
+  /* The same name as CLOSING_MAIN in src/style.js, which this page cannot
+     require; tools/test-navigation.js holds the two together. */
+  const FAREWELL_MAIN = 'data-wa-closing-main';
   const FAREWELL_MS = 200;
   const FAREWELL_PX = 8;
   const FAREWELL_EASE = 'cubic-bezier(0.4, 0, 0.2, 1)';
@@ -422,6 +427,9 @@ const start = ({ press, log, prepareChat = () => {}, window: view = window }) =>
         if (!FAREWELL_KEEP.test(el.getAttribute('data-testid') || '')) el.removeAttribute('data-testid');
         if (el.getAttribute('contenteditable') === 'true') el.setAttribute('contenteditable', 'false');
       }
+      /* What every rule written against #main reaches it by now (alsoClosing
+         in src/style.js): the palette on it, the blur, the bubbles. */
+      main.setAttribute(FAREWELL_MAIN, '');
       host = doc.createElement('div');
       host.setAttribute(FAREWELL, '');
       host.setAttribute('aria-hidden', 'true');

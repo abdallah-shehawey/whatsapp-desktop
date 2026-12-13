@@ -49,12 +49,8 @@ const stack = (family, lead) => {
  * for ever. The same goes for MESSAGE_BIDI below.
  */
 const ARABIC_CLIP = `
-/* The clipping box in a bubble is the div directly under .copyable-text.
-   [data-wa-closing-chat] is the conversation that has just been closed, drawn
-   for the moment it takes to fade (navigation.js): without its id, and kept
-   looking as it did. */
-#main div.copyable-text:not([contenteditable]) > div,
-[data-wa-closing-chat] div.copyable-text:not([contenteditable]) > div {
+/* The clipping box in a bubble is the div directly under .copyable-text. */
+#main div.copyable-text:not([contenteditable]) > div {
   padding-bottom: 0.2em !important;
   margin-bottom: -0.2em !important;
 }
@@ -613,8 +609,7 @@ ${BODY}.quoted-mention:not(:only-child) {
  * the same class appears in a box that is 30% of the window wide.
  */
 const BUBBLE_MIN = `
-#main div.copyable-text[data-pre-plain-text],
-[data-wa-closing-chat] div.copyable-text[data-pre-plain-text] {
+#main div.copyable-text[data-pre-plain-text] {
   min-width: 4.9em !important;
 }`;
 
@@ -646,9 +641,7 @@ const BUBBLE_MIN = `
  */
 const CONVERSATION_SCROLL = `
 #main [data-testid="conversation-panel-messages"],
-#main [data-tab="conversation-panel-messages"],
-[data-wa-closing-chat] [data-testid="conversation-panel-messages"],
-[data-wa-closing-chat] [data-tab="conversation-panel-messages"] {
+#main [data-tab="conversation-panel-messages"] {
   will-change: scroll-position;
   transform: translate3d(0, 0, 0);
   backface-visibility: hidden;
@@ -1183,4 +1176,27 @@ const build = ({ fontSize, chatCards }, before) => {
   return rules.join('\n');
 };
 
-module.exports = { build, stack, fontFaces, CARDS_MARK };
+/*
+ * A conversation being closed is drawn going for a moment: src/page/navigation.js
+ * puts the #main WhatsApp has just taken out back up where it stood and fades
+ * it. It goes back without its id, so that nothing -- this client or WhatsApp --
+ * takes it for the chat that is open, and carries CLOSING_MAIN instead.
+ *
+ * Every rule this client writes against #main has to reach it all the same, or
+ * it changes in the frame it starts to go. Measured on the live client with
+ * the OLED palette: the theme writes the chat's ground and its
+ * bubbles' colours as custom properties on #main, and without them the copy
+ * came up WhatsApp's own grey for the 200ms it took to fade, a flash from black
+ * to grey and back down. The privacy blur, the bubble rules and the owner's own
+ * custom.css are written the same way. So the sheets are read with #main
+ * meaning either: same specificity (`:is()` takes its most specific argument),
+ * same matches while nothing is closing.
+ *
+ * Except inside `:has()`, which asks whether a chat is OPEN -- the cards'
+ * marked row -- and a chat on its way out is not.
+ */
+const CLOSING_MAIN = 'data-wa-closing-main';
+const alsoClosing = css =>
+  String(css || '').replace(/(?<!:has\(\s*)#main(?![\w-])/g, `:is(#main, [${CLOSING_MAIN}])`);
+
+module.exports = { build, stack, fontFaces, alsoClosing, CARDS_MARK, CLOSING_MAIN };

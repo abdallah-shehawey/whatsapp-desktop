@@ -1003,6 +1003,8 @@ const accountRig = ({ reduced = false, chats = null, sectionOpen = false } = {})
     assert.ok(/position: fixed/.test(host.style.cssText) && /left: 400px; top: 0px; width: 800px; height: 700px/.test(host.style.cssText),
       'standing exactly where the chat stood');
     assert.ok(gone.attributes.id === undefined, 'with nothing left that answers to #main');
+    assert.equal(gone.attributes[require('../src/style.js').CLOSING_MAIN], '',
+      'but the mark the sheets read as #main, so it keeps the palette and the blur as it goes');
     assert.equal(gone.parts.messages.attributes['data-testid'], 'conversation-panel-messages', 'its scroller keeps the mark the stylesheet draws it by');
     assert.ok(gone.parts.row.attributes['data-testid'] === undefined && gone.parts.row.attributes.role === undefined,
       'and nothing in it that WhatsApp or this client looks things up by');

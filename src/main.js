@@ -1765,7 +1765,9 @@ const styleSheet = into => {
      off is a rule that has to be written, not one that can be left out. */
   const sheet = style.build(wanted, into.drawnWith);
   into.drawnWith = wanted;
-  return [
+  /* Every #main in it reaches a conversation on its way out as well: see
+     alsoClosing in src/style.js. */
+  return style.alsoClosing([
     sheet,
     /*
      * The blur rules, and only while something is actually blurred.
@@ -1794,7 +1796,7 @@ const styleSheet = into => {
        because the file changing is the one thing that has to be picked up, and
        a stylesheet is never big enough for that to be worth avoiding. */
     customCss(),
-  ].filter(Boolean).join('\n');
+  ].filter(Boolean).join('\n'));
 };
 
 /* The owner's own sheet, or nothing. A file that cannot be read is not worth a
@@ -3912,7 +3914,7 @@ const wireIpc = () => {
     const accent = desktopAccent();
     const marks = themes.markFor(theme, accent);
     event.returnValue = {
-      css: themes.getWebThemeCss(theme, accent),
+      css: style.alsoClosing(themes.getWebThemeCss(theme, accent)),
       fontFaces: fontFaceCss(),
       attributes: { [themes.MARK]: marks.theme, [themes.ACCENT_MARK]: marks.accent },
     };
