@@ -4877,24 +4877,77 @@ const start = ({ send, on }) => {
    * history it had read on the way up -- rows above the screen going, the room
    * standing still through it. WhatsApp raises no command of its own for the
    * jump, only the click and then conversation_near_bottom_changed, so the
-   * click is what is listened for and the jump is answered on the scroll it
-   * makes.
+   * click is what is listened for and the jump is answered where it lands.
    *
-   * The scroll stays exactly as WhatsApp made it: everything that reads the
+   * MEASURED again 2026-12-13, every write to the scroller logged with its
+   * stack and the screen filmed at 165fps. The jump comes in one of three
+   * shapes:
+   *
+   *  - Scrolled back 927px: the scroll in the click itself, then 70-95ms of
+   *    WhatsApp drawing, then the history above trimmed off and the scroll set
+   *    again to match -- 22px short of matching, on that one.
+   *  - Scrolled back 3527px: the same, and the screen BLANK until WhatsApp
+   *    had drawn -- 97ms with our glide, and 73ms of wallpaper without it, the
+   *    page's own jump with reduced motion asked from 3650px. Chromium draws a
+   *    layer only some way round what is on screen, and a jump past that lands
+   *    where nothing has been drawn, which stays undrawn until the page is
+   *    free to draw it. On the owner's display: blank where the rows shown
+   *    were 2194px and more past what had been on screen, whole at 927.
+   *  - A chat opened on its unread messages: no scroll in the click. WhatsApp
+   *    draws its newest messages in place of the ones on screen, 51-61ms
+   *    inside the click, and the scroll comes out SHORTER than it was -- which
+   *    the old answer, gliding only a scroll that went down, left as a cut.
+   *
+   * The scroll stays exactly as WhatsApp makes it: everything that reads the
    * position -- the button itself, the unread count, the next arrival's pin --
-   * sees the bottom at once. What is added is the picture of the way there.
-   * The rows are parked back where the eye last saw them, as far as
-   * DOWN_REACH_PX allows, and let go up into place: the compositor glide the
-   * reply bar and arriving messages already use, on the same element through
-   * the same owner, so a message landing mid-glide composes with it instead of
-   * fighting it. A jump longer than the reach starts that much nearer the end,
-   * which reads as the same motion, only fast. */
+   * sees it at once. What is added is the picture, on the list, through the
+   * same owner as the reply bar and arriving messages:
+   *
+   *  - The click's scroll, with the latest not drawn yet: the row the eye is
+   *    on is held where the eye saw it, still -- what is on screen is what was
+   *    drawn already -- until WhatsApp has drawn what it is going to: the list
+   *    redrawn, the row gone, or nothing for DOWN_QUIET_MS.
+   *  - Then, the row still there and no further than downFullPx: parked where
+   *    the eye saw it and let go the whole way. A reach short of it left the
+   *    rest as a jump in the first frame: 447 of 927px, eight messages.
+   *  - Further than that, or the row gone: the latest let go up into place
+   *    from DOWN_REACH_PX short of it, in a frame the page has just drawn.
+   */
   const DOWN_REACH_PX = 480;
+  /* The furthest a jump is glided the whole way: inside what Chromium keeps
+     drawn round the screen, which it sizes in device pixels, and so this is
+     too. 1600px at the owner's 1.4: under the 2194 measured blank, and well
+     over the 927 measured whole. */
+  const DOWN_FULL_MAX_PX = 1600;
+  const DOWN_DRAWN_DEVICE_PX = 2400;
+  const downFullPx = () => {
+    const ratio = Number(window.devicePixelRatio) || 1;
+    return Math.max(DOWN_REACH_PX,
+      Math.min(DOWN_FULL_MAX_PX, Math.round(DOWN_DRAWN_DEVICE_PX / ratio)));
+  };
   const DOWN_MS = 320;
+  /* A glide the whole way takes longer the further it goes, up to this at
+     downFullPx. */
+  const DOWN_LONG_MS = 440;
+  const downMs = moved => {
+    const full = downFullPx();
+    const share = full > DOWN_REACH_PX ? (moved - DOWN_REACH_PX) / (full - DOWN_REACH_PX) : 0;
+    return Math.round(DOWN_MS + (DOWN_LONG_MS - DOWN_MS) * Math.min(1, Math.max(0, share)));
+  };
   const DOWN_EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
-  /* The scroll belongs to the click if it comes within this. WhatsApp scrolls
-     in the click itself; the margin is for a busy frame. */
-  const DOWN_WAIT_MS = 300;
+  /* The jump belongs to the click if it comes within this. WhatsApp scrolls
+     in the click itself, or draws the latest in it; the margin is for a busy
+     page. */
+  const DOWN_WAIT_MS = 600;
+  /* A held row waits this long for WhatsApp to draw, and no longer when it
+     does not. MEASURED: its drawing is one task of 68-90ms, begun 1.5-2.8ms
+     after the frame that shows the click's scroll -- queued before this
+     timer, which cannot fire inside it and comes after it. With nothing to
+     draw, the jump waits this and no more. */
+  const DOWN_QUIET_MS = 24;
+  /* The owner's own hand on the conversation, which ends a hold: theirs is
+     the scroll that counts then. */
+  const DOWN_OWNER_INPUT = ['wheel', 'pointerdown', 'touchstart', 'keydown'];
   const DOWN_ICON = /^(?:wds-)?(?:ic-)?chevron-down$/;
   const BODY_OF_ROOM = '[data-testid="conversation-panel-body"]';
   /* The button by its icon and where it sits, not by its label, which is in
@@ -4907,34 +4960,124 @@ const start = ({ send, on }) => {
       if (DOWN_ICON.test(title.textContent.trim())) return button;
     return null;
   };
+  /* A row by its message: the row WhatsApp draws again for the same message
+     after a trim may be a new element. */
+  const downIdOf = row => {
+    const tag = row.querySelector('[data-id]');
+    return tag ? tag.getAttribute('data-id') || '' : '';
+  };
+  const downRowOf = (list, id) => {
+    if (!id) return null;
+    const tag = list.querySelector(`[data-id="${id.replace(/["\\]/g, '\\$&')}"]`);
+    return tag ? tag.closest('[role="row"]') || tag : null;
+  };
   window.addEventListener('click', event => {
     if (stillnessAsked()) return;
     const button = downButton(event.target);
     const scroller = button && button.closest(BODY_OF_ROOM).querySelector(CONVERSATION_LIST);
     const list = scroller && rowsInside(scroller);
     if (!list) return;
-    const from = scroller.scrollTop;
+    /* The row the eye is on: the lowest one on screen, the likeliest to be in
+       what WhatsApp keeps. Where it was seen, and where the page had it apart
+       from any motion of ours. */
+    let eye = null;
+    let size = 0;
+    try {
+      const room = scroller.getBoundingClientRect();
+      const lift = liftOf(list);
+      for (const row of list.querySelectorAll('[role="row"]')) {
+        const box = row.getBoundingClientRect();
+        const top = box.top - room.top;
+        if (top >= room.height) break;
+        if (box.bottom > room.top) eye = { row, id: downIdOf(row), seen: top, at: top - lift };
+      }
+      size = list.offsetHeight;
+    } catch (err) { return; }
+    if (!eye) return;
     let done = false;
-    let timer = 0;
-    const finish = () => {
-      done = true;
-      clearTimeout(timer);
-      scroller.removeEventListener('scroll', answer);
-    };
-    /* On the scroll event, which comes before the frame is drawn: the frame
-       that would have shown the bottom shows the rows parked instead. */
-    const answer = () => {
+    let held = false;
+    let quiet = 0;
+    let frame = 0;
+    let sizes = null;
+    const onScroll = () => look(false);
+    const ownerMoved = () => {
       if (done) return;
+      if (held) stopMotion(list);
       finish();
-      const moved = scroller.scrollTop - from;
-      if (!(moved > 0) || rowsInside(scroller) !== list) return;
+    };
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(wait);
+      clearTimeout(quiet);
+      if (frame) window.cancelAnimationFrame?.(frame);
+      scroller.removeEventListener('scroll', onScroll);
+      try { if (sizes) sizes.disconnect(); } catch (err) { /* already gone */ }
+      for (const type of DOWN_OWNER_INPUT) window.removeEventListener?.(type, ownerMoved, true);
+    };
+    const go = (at, ms) => {
+      finish();
+      if (!(Math.abs(at) >= 0.5)) { stopMotion(list); return; }
       try {
-        park(list, liftOf(list) + Math.min(moved, DOWN_REACH_PX));
-        letGo(list, DOWN_MS, DOWN_EASE);
+        park(list, at);
+        letGo(list, ms, DOWN_EASE);
       } catch (err) { stopMotion(list); }
     };
-    timer = setTimeout(finish, DOWN_WAIT_MS);
-    scroller.addEventListener('scroll', answer, { passive: true });
+    /* Where WhatsApp has the conversation now, against what the eye saw.
+       Asked on the scroll event, which comes before the frame is drawn; on the
+       list's resize, which comes after layout and before paint; and on every
+       frame besides, for a change that brings neither. */
+    const look = settled => {
+      if (done) return;
+      try {
+        if (!list.isConnected || rowsInside(scroller) !== list) { finish(); return; }
+        const room = scroller.getBoundingClientRect();
+        const lift = liftOf(list);
+        const row = eye.row.isConnected && list.contains(eye.row) ? eye.row : downRowOf(list, eye.id);
+        const at = row ? row.getBoundingClientRect().top - room.top - lift : null;
+        const moved = at === null ? null : eye.at - at;
+        const redrawn = at === null || list.offsetHeight !== size;
+        if (!held) {
+          /* Nothing yet, or nothing that went down. */
+          if (at !== null && !(moved > 0.5)) { size = list.offsetHeight; return; }
+          if (!redrawn) {
+            held = true;
+            park(list, eye.seen - at);
+            quiet = setTimeout(() => look(true), DOWN_QUIET_MS);
+            return;
+          }
+        } else if (!redrawn && !settled) {
+          /* Scrolled again before anything was drawn: held where it went. */
+          if (Math.abs(eye.seen - at - lift) >= 0.5) park(list, eye.seen - at);
+          return;
+        }
+        if (at !== null && moved > 0.5 && moved <= downFullPx()) {
+          go(eye.seen - at, downMs(moved));
+          return;
+        }
+        if (at !== null && !(moved > 0.5)) { go(0, 0); return; }
+        go(Math.min(DOWN_REACH_PX, Math.max(0, scroller.scrollTop)), DOWN_MS);
+      } catch (err) {
+        finish();
+        stopMotion(list);
+      }
+    };
+    const tick = () => {
+      frame = 0;
+      look(false);
+      if (!done && typeof window.requestAnimationFrame === 'function')
+        frame = window.requestAnimationFrame(tick);
+    };
+    const wait = setTimeout(() => { if (!held) finish(); }, DOWN_WAIT_MS);
+    scroller.addEventListener('scroll', onScroll, { passive: true });
+    for (const type of DOWN_OWNER_INPUT) window.addEventListener(type, ownerMoved, { capture: true, passive: true });
+    if (typeof ResizeObserver === 'function') {
+      try {
+        sizes = new ResizeObserver(() => look(false));
+        sizes.observe(list);
+      } catch (err) { sizes = null; }
+    }
+    if (typeof window.requestAnimationFrame === 'function') frame = window.requestAnimationFrame(tick);
   }, true);
 
   /* --------------------------------------------------- the jump to a message */

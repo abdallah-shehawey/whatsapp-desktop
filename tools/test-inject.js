@@ -1318,15 +1318,19 @@ const check = (label, got, want) => {
   chatGrid.remove();
   openConversation();
 
-  /* "Scroll to bottom": WhatsApp jumps there in one frame. The rows are drawn
-     back to where the eye last saw them -- a reach of a few hundred pixels at
-     most -- and let go up into place, on the scroll the click makes. */
+  /* "Scroll to bottom". WhatsApp scrolls in the click and draws the latest
+     70-95ms later, or draws the latest inside the click itself. The row the eye
+     was on is held where it was seen until WhatsApp has drawn, and the way down
+     is glided then: the whole of it when it is short, the last of it from a
+     reach short of the end when it is long or the row has gone. */
   {
     const animations = [];
+    const ROOM_TOP = 64;
     const room = el('div', { 'data-testid': 'conversation-panel-body' });
     const scroller = el('div', { 'data-testid': 'conversation-panel-messages' });
     const scrolls = [];
-    scroller.scrollTop = 1157;
+    scroller.scrollTop = 0;
+    scroller.getBoundingClientRect = () => ({ left: 0, top: ROOM_TOP, width: 1200, height: 850, bottom: ROOM_TOP + 850 });
     scroller.addEventListener = (type, fn) => { if (type === 'scroll') scrolls.push(fn); };
     scroller.removeEventListener = (type, fn) => {
       const at = scrolls.indexOf(fn);
@@ -1339,29 +1343,189 @@ const check = (label, got, want) => {
       animations.push(animation);
       return animation;
     };
-    rows.append(el('div', { role: 'row' }));
+    const offsetOf = node => {
+      const shift = node.style && /translate3d\(0, (-?[\d.]+)px, 0\)/.exec(node.style.transform || '');
+      return shift ? Number(shift[1]) : 0;
+    };
+    /* Rows 50px tall from the top of the list: laid out where the scroll puts
+       them, drawn where the list is moved to. */
+    const lay = () => {
+      rows.children.forEach((one, i) => { one.y = i * 50; });
+      rows.offsetHeight = rows.children.length * 50;
+    };
+    const row = id => {
+      const one = el('div', { role: 'row' }).append(el('div', { 'data-id': id }));
+      one.getBoundingClientRect = () => {
+        const top = ROOM_TOP + one.y - scroller.scrollTop + offsetOf(rows);
+        return { top, bottom: top + 50, height: 50 };
+      };
+      return one;
+    };
+    const fill = (name, count) => {
+      for (const one of rows.children.slice()) one.remove();
+      for (let i = 0; i < count; i++) rows.append(row(name + i));
+      lay();
+    };
+    const trim = count => {
+      for (const one of rows.children.slice(0, count)) one.remove();
+      lay();
+    };
     scroller.append(rows);
     const chevron = el('title', {}, 'ic-chevron-down');
     const button = el('button', { 'aria-label': 'Scroll to bottom' })
       .append(el('span', {}).append(el('svg', {}).append(chevron)));
     room.append(scroller, button);
     root.append(room);
-    sandbox.getComputedStyle = node => ({ transform: (node.style && node.style.transform) || 'none' });
+    sandbox.getComputedStyle = node => {
+      const at = offsetOf(node);
+      return { transform: at ? `matrix(1, 0, 0, 1, 0, ${at})` : 'none' };
+    };
+    let frameId = 0;
+    const frames = new Map();
+    sandbox.requestAnimationFrame = fn => { frames.set(++frameId, fn); return frameId; };
+    sandbox.cancelAnimationFrame = id => { frames.delete(id); };
+    const frame = () => {
+      const due = [...frames.values()];
+      frames.clear();
+      for (const fn of due) fn();
+    };
+    const sizes = [];
+    sandbox.ResizeObserver = class {
+      constructor(cb) { this.cb = cb; this.on = true; sizes.push(this); }
+      observe() {}
+      disconnect() { this.on = false; }
+    };
+    const resized = () => { for (const one of sizes) if (one.on) one.cb([]); };
+    /* WhatsApp's scroll: the value, then the event, which comes before the
+       frame is drawn. */
     const scrollTo = top => { scroller.scrollTop = top; for (const fn of [...scrolls]) fn(); };
+    const click = () => fire('click', { target: chevron });
+    const QUIET_MS = Number(/DOWN_QUIET_MS = (\d+)/.exec(fs.readFileSync(SRC, 'utf8'))[1]);
+    const WAIT_MS = Number(/DOWN_WAIT_MS = (\d+)/.exec(fs.readFileSync(SRC, 'utf8'))[1]);
 
-    fire('click', { target: chevron });
-    scrollTo(3592);
-    check('a long jump to the latest message starts a reach short of the end',
-          animations.length && animations[0].frames[0].transform, 'translate3d(0, 480px, 0)');
-    check('and glides up into place', animations.length && animations[0].frames[1].transform, 'none');
-    scrollTo(2119);
-    check('the history WhatsApp lets go of afterwards is not a second jump', animations.length, 1);
+    /* Scrolled back 927px, the bottom drawn: the row on the screen's lower
+       edge, m166 at 800px, is the one the eye is on. */
+    fill('m', 200);
+    scroller.scrollTop = 7500;
+    click();
+    scrollTo(8427);
+    check('the click\'s own scroll holds the row the eye was on where it was seen',
+          rows.style.transform, 'translate3d(0, 927px, 0)');
+    check('and lets nothing go while WhatsApp is still drawing', animations.length, 0);
+    frame();
+    check('a frame with nothing new keeps it held', `${rows.style.transform} ${animations.length}`,
+          'translate3d(0, 927px, 0) 0');
+    /* WhatsApp trims the history it read on the way up and scrolls to match,
+       22px short of matching. */
+    trim(100);
+    scrollTo(3405);
+    check('then the whole way is glided, from exactly where the eye saw the row',
+          animations.length === 1 && animations[0].frames[0].transform, 'translate3d(0, 905px, 0)');
+    check('into place', animations[0].frames[1].transform, 'none');
+    check('taking longer than a short one, and not much longer',
+          animations[0].options.duration > 320 && animations[0].options.duration < 440, true);
+    check('and the scroll is listened to no more', scrolls.length, 0);
 
-    scroller.scrollTop = 1800;
-    fire('click', { target: chevron });
-    scrollTo(2119);
-    check('a short one starts from exactly where the eye was',
-          animations.length === 2 && animations[1].frames[0].transform, 'translate3d(0, 319px, 0)');
+    /* Scrolled back 8150px: far past what is drawn round the screen. */
+    fill('a', 200);
+    scroller.scrollTop = 1000;
+    click();
+    scrollTo(9150);
+    check('a long jump is held too, still where the eye saw it',
+          `${rows.style.transform} ${animations.length}`, 'translate3d(0, 8150px, 0) 1');
+    trim(120);
+    scrollTo(3150);
+    check('and once the row has been trimmed, the latest is let go from a reach short of it',
+          animations.length === 2 && animations[1].frames[0].transform, 'translate3d(0, 480px, 0)');
+    check('at the short pace', animations[1].options.duration, 320);
+
+    /* The same, and WhatsApp drawing nothing more. */
+    fill('b', 200);
+    scroller.scrollTop = 1000;
+    click();
+    scrollTo(9150);
+    await sleep(QUIET_MS + 40);
+    check('a hold that nothing more comes for is let go when the page is next free',
+          animations.length === 3 && animations[2].frames[0].transform, 'translate3d(0, 480px, 0)');
+
+    /* A redraw that brings no scroll event: the list's resize answers it. */
+    fill('c', 200);
+    scroller.scrollTop = 1000;
+    click();
+    scrollTo(9150);
+    trim(120);
+    scroller.scrollTop = 3150;
+    resized();
+    check('a trim the scroll does not announce is caught by the list\'s resize',
+          animations.length === 4 && animations[3].frames[0].transform, 'translate3d(0, 480px, 0)');
+
+    /* A chat opened on its unread messages: WhatsApp draws the newest in place
+       of the ones on screen inside the click, and the scroll comes out shorter. */
+    fill('u', 200);
+    scroller.scrollTop = 1000;
+    click();
+    fill('n', 30);
+    scrollTo(650);
+    check('the latest drawn in place of the rows on screen glides in, though the scroll went up',
+          animations.length === 5 && animations[4].frames[0].transform, 'translate3d(0, 480px, 0)');
+    fill('v', 200);
+    scroller.scrollTop = 1000;
+    click();
+    fill('w', 23);
+    scrollTo(300);
+    check('from no further than there is conversation above to show',
+          animations.length === 6 && animations[5].frames[0].transform, 'translate3d(0, 300px, 0)');
+    fill('x', 200);
+    scroller.scrollTop = 1000;
+    click();
+    fill('y', 200);
+    frame();
+    check('and a redraw that changes neither scroll nor size is caught on the next frame',
+          animations.length === 7 && animations[6].frames[0].transform, 'translate3d(0, 480px, 0)');
+
+    /* A short way drawn in the same frame as the scroll: no hold, glided at once. */
+    fill('s', 200);
+    scroller.scrollTop = 8000;
+    click();
+    trim(20);
+    scrollTo(7400);
+    check('a short jump that comes drawn is glided the whole way at once',
+          animations.length === 8 && animations[7].frames[0].transform, 'translate3d(0, 400px, 0)');
+    check('at the short pace', animations[7].options.duration, 320);
+
+    /* The trim drawing the messages it keeps as new rows. */
+    fill('r', 200);
+    scroller.scrollTop = 7500;
+    click();
+    scrollTo(8427);
+    for (const one of rows.children.slice()) one.remove();
+    for (let i = 100; i < 200; i++) rows.append(row('r' + i));
+    lay();
+    scrollTo(3405);
+    check('the row drawn anew for the same message is still the one the eye was on',
+          animations.length === 9 && animations[8].frames[0].transform, 'translate3d(0, 905px, 0)');
+
+    /* The owner's own hand while a jump is held. */
+    fill('h', 200);
+    scroller.scrollTop = 1000;
+    click();
+    scrollTo(9150);
+    fire('wheel', {});
+    check('the owner scrolling during a hold has the conversation where WhatsApp put it',
+          `${offsetOf(rows)} ${animations.length}`, '0 9');
+    trim(120);
+    scrollTo(3150);
+    check('and nothing glides after it', animations.length, 9);
+
+    /* Scrolled the other way: not a jump down. */
+    fill('o', 200);
+    scroller.scrollTop = 5000;
+    click();
+    scrollTo(4500);
+    frame();
+    check('a scroll up is not drawn as one down', `${offsetOf(rows)} ${animations.length}`, '0 9');
+    await sleep(WAIT_MS + 40);
+    check('and the click stops waiting', scrolls.length, 0);
 
     const quoted = el('button', {}).append(el('svg', {}).append(el('title', {}, 'ic-chevron-down')));
     rows.append(quoted);
@@ -1369,16 +1533,19 @@ const check = (label, got, want) => {
     fire('click', { target: quoted });
     scrollTo(900);
     check('the chevron that opens a message\'s menu, inside the conversation, is not the button',
-          animations.length, 2);
+          `${scrolls.length} ${offsetOf(rows)} ${animations.length}`, '0 0 9');
     quoted.remove();
 
     scroller.scrollTop = 900;
     fire('click', { target: el('button', {}) });
     scrollTo(2000);
-    check('nor is any other button', animations.length, 2);
+    check('nor is any other button', `${scrolls.length} ${offsetOf(rows)} ${animations.length}`, '0 0 9');
 
     room.remove();
     delete sandbox.getComputedStyle;
+    delete sandbox.requestAnimationFrame;
+    delete sandbox.cancelAnimationFrame;
+    delete sandbox.ResizeObserver;
   }
 
   /* Closing the right-hand drawer: the width goes, then the page. A copy of
