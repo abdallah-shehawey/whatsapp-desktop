@@ -2,7 +2,7 @@
   <img src="docs/assets/icon-256.png" alt="" width="96" height="96">
 </p>
 
-<h1 align="center">whatsapp-desktop</h1>
+<h1 align="center">WhatsApp Desktop</h1>
 
 <p align="center">
   An unofficial WhatsApp desktop client for Linux, built on Electron.<br>
