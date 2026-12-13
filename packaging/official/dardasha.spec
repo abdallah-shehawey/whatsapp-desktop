@@ -26,7 +26,7 @@
 %global upstream whatsapp-desktop
 %global app_id io.github.abdallah_shehawey.dardasha
 Name:           dardasha
-Version:        1.10.27
+Version:        1.10.28
 Release:        1%{?dist}
 Summary:        Independent desktop client for WhatsApp Web
 # The Dardasha artwork is GPL-3.0-or-later and the AppStream metadata CC0-1.0.
@@ -101,6 +101,11 @@ grep -q '"id": "%{app_id}"' %{buildroot}%{_datadir}/%{name}/data/brand.json
 %{_mandir}/man1/%{name}.1*
 
 %changelog
+* Sun Dec 13 2026 Abdallah Shehawey <shehawey9@gmail.com> - 1.10.28-1
+- Keep a sent message in one smooth motion when WhatsApp scrolls the
+  conversation to its bottom part way through, the first send after a
+  while away included
+
 * Sun Dec 13 2026 Abdallah Shehawey <shehawey9@gmail.com> - 1.10.27-1
 - Keep an account's unread count on the switcher while that account is open
 - Fade a conversation out when it is closed
