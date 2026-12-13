@@ -62,7 +62,7 @@ draw.rectangle([0, 0, 7, H], fill=ACCENT)
 icon = Image.open(ICON).convert("RGBA").resize((176, 176), Image.LANCZOS)
 card.paste(icon, (88, 96), icon)
 
-draw.text((88, 312), "whatsapp-desktop", font=font("DejaVuSans-Bold.ttf", 74), fill=FG)
+draw.text((88, 312), "WhatsApp Desktop", font=font("DejaVuSans-Bold.ttf", 74), fill=FG)
 draw.text(
     (88, 404),
     "WhatsApp for Linux — tray, notifications,\ncalls, and text at the size you read.",
