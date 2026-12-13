@@ -40,6 +40,14 @@ const rig = ({ reduced = false, rtl = false, registry = true, beforeHtml = false
   });
   const list = animatedElement('list');
   list.firstElementChild = {};
+  /* The chat list's filter row, and the pill it presses. */
+  const filterRowPressing = id => {
+    const row = { isConnected: true, pressed: id,
+      contains: target => target === row || target?.row === row,
+      querySelector: selector => selector.includes('aria-pressed="true"') && row.pressed ? { id: row.pressed } : null };
+    return row;
+  };
+  let filterRow = filterRowPressing('all-filter');
   const sectionContainer = {};
   // Each button closes over its own selected state, just as aria-pressed does.
   const makeButton = icon => {
@@ -81,6 +89,7 @@ const rig = ({ reduced = false, rtl = false, registry = true, beforeHtml = false
       : selector === '[data-testid="media-hub-modal"]' ? (media ? mediaPanel : null)
       : selector.includes('me-tab-drawer') ? meList
       : selector === '[data-testid="chatlist-header"]' ? root
+      : selector === '[data-testid="chat_list_filters_row"]' ? filterRow
       : selector.includes('drawer-left') && back ? { querySelectorAll: () => [{ textContent: 'ic-arrow-back' }] } : null,
     querySelectorAll: selector => selector.startsWith('[data-testid="drawer-left"]') ? panelNodes : layers,
     elementFromPoint: () => covered ? {} : media ? mediaPanel : chats,
@@ -207,11 +216,18 @@ const rig = ({ reduced = false, rtl = false, registry = true, beforeHtml = false
     setHistory: state => { history = state; },
     setRows: n => { rowCount = n; },
     clickSection: () => handlers.click({ target: section }),
-    clickFilter: (pressed = false) => {
-      const chip = { getAttribute: () => pressed ? 'true' : 'false',
-        closest: selector => selector.includes('filter-button') ? chip : null };
-      handlers.click({ target: chip });
+    /* A click on something that is not the rail: a list's bare button, an
+       item of the More lists menu in its own layer. */
+    clickAside: () => handlers.click({ target: { closest: () => null } }),
+    /* The row presses `id`, in the same commit as the rows it filters unless
+       `rows` is false. */
+    pressFilter: (id, rows = true) => {
+      filterRow.pressed = id;
+      update([{ type: 'attributes', attributeName: 'aria-pressed', target: { row: filterRow, closest: () => null } },
+        ...(rows ? [{ type: 'childList', target: { closest: selector => selector.includes('#pane-side') ? list : null } }] : [])]);
     },
+    /* The row taken down and mounted again, pressing `id`. */
+    remountFilters: id => { filterRow.isConnected = false; filterRow = filterRowPressing(id); },
     listCommit: () => update([{ type: 'childList', target: { closest: selector => selector.includes('#pane-side') ? list : null } }]),
     clickOther: () => handlers.click({ target: other }),
     selectOther: () => { selected = other; update(); },
@@ -461,25 +477,41 @@ assert.ok(!rapidClose.state.last, 'closing then changing tabs before paint canno
 }
 
 /* The chat list's filters swap the list in one frame. The list rises in on
-   the commit that changes its rows -- not on the click. */
+   the commit that changes its rows -- not on the click -- and whichever list
+   it is, wherever it was picked: the pill the row presses says which. */
 {
   const filters = rig();
   filters.listCommit();
   assert.equal(filters.state.animations.length, 0, 'the list changing by itself -- a preview, a tick -- does not move it');
-  filters.clickFilter();
+  filters.clickAside();
   assert.equal(filters.state.animations.length, 0, 'nothing moves on the click itself, before the next list is there');
-  filters.listCommit();
+  filters.pressFilter('label_item_1');
   assert.deepEqual(filters.state.animations.map(a => a.target.name), ['list'], 'the filtered list rises in when its rows land');
   assert.deepEqual(filters.state.animations[0].frames[0], { transform: 'translate3d(0, 6px, 0)', opacity: 0 });
   filters.listCommit();
   assert.equal(filters.state.animations.length, 1, 'once: the rows filling in afterwards do not replay it');
-  filters.clickFilter(true);
+  filters.clickAside();
+  filters.pressFilter('label_item_4');
+  assert.equal(filters.state.animations.length, 2,
+    'a list of the owner\'s, a bare button with no chip wrapper (Follow up), rises the same');
+  filters.clickAside();
+  filters.pressFilter('label_item_6');
+  assert.equal(filters.state.animations.length, 3, 'and so does one picked from the More lists menu');
+  filters.pressFilter('label_item_6');
+  assert.equal(filters.state.animations.length, 3, 'the filter already chosen, clicked again, changes nothing and moves nothing');
+  filters.pressFilter('all-filter', false);
+  filters.later(100);
   filters.listCommit();
-  assert.equal(filters.state.animations.length, 1, 'the filter already chosen, clicked again, changes nothing and moves nothing');
-  filters.clickFilter();
+  assert.equal(filters.state.animations.length, 4, 'rows a commit behind their pill still rise');
+  filters.pressFilter('label_item_2', false);
   filters.later(1000);
   filters.listCommit();
-  assert.equal(filters.state.animations.length, 1, 'a list that changes long after the click is not the click\'s');
+  assert.equal(filters.state.animations.length, 4, 'a list that changes long after its pill is not the filter\'s');
+  filters.remountFilters('label_item_3');
+  filters.listCommit();
+  assert.equal(filters.state.animations.length, 4, 'a row mounted afresh is only read: nothing was switched');
+  filters.pressFilter('label_item_1');
+  assert.equal(filters.state.animations.length, 5, 'and the row it was read from switches with a rise again');
 }
 
 /* The Chats tab's own drawers -- New chat, Archived, Starred messages -- are

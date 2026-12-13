@@ -53,11 +53,25 @@ const start = ({ press, log, prepareChat = () => {}, window: view = window }) =>
      nothing animates at all between one filter and the next. The list now
      rises in as it does coming back from a section, a little shorter, on the
      commit that changes its rows -- not on the click, which would fade out
-     the list being left before the next one is there. */
-  const FILTER = '[data-testid="filter-button"] button[aria-pressed]';
+     the list being left before the next one is there.
+
+     Which filter is up is read off the row: the pill it presses. It used to
+     be the click, matched against the wrapper WhatsApp draws its built-in
+     chips in -- and only those have it. A list of the owner's with a colour,
+     Follow up, is a bare button beside them, and the lists past the end of
+     the row are items of the More lists menu, in a layer of its own; neither
+     was a click on a filter, and their lists came up with no motion at all.
+     Measured on the live client 2026-12-13: Unread, Follow up, and New order
+     picked from the menu each press their pill in the very commit that
+     changes the rows. So however a list is asked for -- a chip, a list, the
+     menu, the keyboard -- that commit is the one it rises on. */
+  const FILTERS = '[data-testid="chat_list_filters_row"]';
   const FILTER_MS = 600;
   let filterAsked = -Infinity;
   let filterLanded = false;
+  /* The row as last read, and the pill it pressed. */
+  let filterRow = null;
+  let filterShown = '';
   let updateQueued = false;
   /* The accounts: see arrive and leave below. */
   let poses = [];
@@ -725,11 +739,6 @@ const start = ({ press, log, prepareChat = () => {}, window: view = window }) =>
     }
   };
   view.addEventListener('click', event => {
-    const chip = event.target?.closest?.(FILTER);
-    if (chip) {
-      if (chip.getAttribute?.('aria-pressed') !== 'true') filterAsked = now();
-      return;
-    }
     const state = rail();
     const button = event.target?.closest?.('button[aria-pressed]');
     if (!state || !button || !state.root.contains(button)) return;
@@ -778,6 +787,30 @@ const start = ({ press, log, prepareChat = () => {}, window: view = window }) =>
         if (node === element || node.contains?.(element)) return record;
     return null;
   };
+  /* The pill a filter row presses, by its id: all-filter, label_item_<n>.
+     The hidden copies the row measures its pills by carry the same ids, and
+     WhatsApp never presses one. */
+  const pressedFilter = row => {
+    const pill = row.querySelector('button[aria-pressed="true"]');
+    return pill ? pill.id || pill.textContent : '';
+  };
+  /* Whether the row presses another pill than it did when last read. One met
+     for the first time -- the page loading, the chat list coming back after
+     a section that took it down -- is only read: nothing was switched, and
+     the list has an entrance of its own. It stays mounted across sections
+     otherwise (measured), so the lookup runs only while there is no row. */
+  const filterMoved = records => {
+    if (!filterRow?.isConnected) {
+      filterRow = doc.querySelector(FILTERS);
+      filterShown = filterRow ? pressedFilter(filterRow) : '';
+      return false;
+    }
+    if (!records?.some(record => record.target && filterRow.contains?.(record.target))) return false;
+    const shown = pressedFilter(filterRow);
+    if (shown === filterShown) return false;
+    filterShown = shown;
+    return true;
+  };
   const observer = new view.MutationObserver(records => {
     /* Closing is a navigation decision, not animation work. Clear its restore
        target in the removal microtask, before a fast tab change can restore
@@ -796,7 +829,9 @@ const start = ({ press, log, prepareChat = () => {}, window: view = window }) =>
          has its own entrance, and the pane its own placeholder. */
       if (!requestedSection) seeOff(gone, removal.target);
     }
-    /* A filter asked for: its list has landed once the rows change. */
+    /* A filter asked for: its list has landed once the rows change -- in the
+       commit that pressed its pill, as measured, or one soon after. */
+    if (filterMoved(records)) filterAsked = now();
     if (now() - filterAsked <= FILTER_MS && records?.some(record => record.target?.closest?.('#pane-side'))) {
       filterAsked = -Infinity;
       filterLanded = true;
