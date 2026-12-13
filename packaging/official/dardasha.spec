@@ -26,7 +26,7 @@
 %global upstream whatsapp-desktop
 %global app_id io.github.abdallah_shehawey.dardasha
 Name:           dardasha
-Version:        1.10.29
+Version:        1.10.30
 Release:        1%{?dist}
 Summary:        Independent desktop client for WhatsApp Web
 # The Dardasha artwork is GPL-3.0-or-later and the AppStream metadata CC0-1.0.
@@ -101,6 +101,10 @@ grep -q '"id": "%{app_id}"' %{buildroot}%{_datadir}/%{name}/data/brand.json
 %{_mandir}/man1/%{name}.1*
 
 %changelog
+* Sun Dec 13 2026 Abdallah Shehawey <shehawey9@gmail.com> - 1.10.30-1
+- Animate picking chats for a list, keep the chat cards while picking, and
+  open Choose list with its animation the first time
+
 * Sun Dec 13 2026 Abdallah Shehawey <shehawey9@gmail.com> - 1.10.29-1
 - Animate the chat list for every filter, including your own lists and the
   ones in the More lists menu
