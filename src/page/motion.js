@@ -75,7 +75,10 @@ const create = ({ later = setTimeout, cancelLater = clearTimeout } = {}) => {
   /* Whether this owner has the element parked or on its way back: the only
      time it can stand anywhere but where the page put it. */
   const active = element => moving.has(element);
-  return { park, letGo, shift, stop, active };
+  /* The motion taking it back, while there is one: what a glide that has to
+     arrive with it keeps pace with (see glideBy). */
+  const running = element => moving.get(element)?.animation || null;
+  return { park, letGo, shift, stop, active, running };
 };
 
 /* Translating the inner list down can extend scrollHeight. When WhatsApp
@@ -100,7 +103,42 @@ const glideAt = element => {
     return progress === null || progress === undefined ? 0 : glide.from * (1 - progress);
   } catch (err) { return 0; }
 };
-const glideBy = (element, distance, duration, easing) => {
+/*
+ * A glide that starts while another is under way and has to arrive with it --
+ * `along`, the motion it joins -- runs on that one's clock: the same start,
+ * duration and easing, from as far out as the leader's own curve puts it, so
+ * that what is left of the distance closes at the leader's pace and the two
+ * land in the same frame.
+ *
+ * Started fresh instead, it ran out of step. Measured on the first message
+ * sent after the client had sat minimised: WhatsApp took its "unread
+ * messages" divider away 32ms after the message landed, when the list's own
+ * rise was a quarter done. The rows over the divider were held where they
+ * were and given their own 280ms glide down, which only began two frames
+ * later -- so they rose 25px with the list and then sank 15px back, a bounce
+ * the size of the divider, on the one send that has it. Joined, on the same
+ * send, they went 10.7px up in one motion, no frame more than 2px.
+ *
+ * Nothing to join when the leader has not started (one started in the same
+ * frame starts with it anyway), has finished, or is all but done: the last
+ * fifth of an eased curve is too little time to cover a distance in.
+ */
+const JOIN_LEFT_MIN = 0.2;
+const paceOf = animation => {
+  if (!animation) return null;
+  try {
+    if (animation.playState !== 'running' || animation.startTime === null ||
+        animation.startTime === undefined || animation.playbackRate !== 1) return null;
+    const progress = animation.effect.getComputedTiming().progress;
+    if (progress === null || progress === undefined) return null;
+    const left = 1 - progress;
+    if (!(left >= JOIN_LEFT_MIN)) return null;
+    const { duration, easing, delay } = animation.effect.getTiming();
+    if (delay || !(duration > 0)) return null;
+    return { start: animation.startTime, left, duration, easing };
+  } catch (err) { return null; }
+};
+const glideBy = (element, distance, duration, easing, along = null) => {
   if (!distance || !element || typeof element.animate !== 'function') return;
   const from = Math.round((distance + glideAt(element)) * 100) / 100;
   const previous = glides.get(element);
@@ -109,14 +147,22 @@ const glideBy = (element, distance, duration, easing) => {
     try { previous.animation.cancel(); } catch (err) { /* already gone */ }
   }
   if (Math.abs(from) < 0.5) return;
+  const pace = paceOf(along);
+  /* Joined, it is drawn from where the leader's curve has it: `from` now, at
+     the leader's progress, and nothing when the leader lands. */
+  const first = pace ? Math.round(from / pace.left * 100) / 100 : from;
   try {
-    const animation = element.animate([{ translate: `0 ${from}px` }, { translate: '0 0' }],
-      { duration, easing });
-    const glide = { animation, from };
+    const animation = element.animate([{ translate: `0 ${first}px` }, { translate: '0 0' }],
+      pace ? { duration: pace.duration, easing: pace.easing } : { duration, easing });
+    if (pace) animation.startTime = pace.start;
+    const glide = { animation, from: first };
     glides.set(element, glide);
     animation.onfinish = () => { if (glides.get(element) === glide) glides.delete(element); };
   } catch (err) { /* The page is already at its final layout. */ }
 };
+/* The glide on an element, while there is one: for a glide elsewhere that has
+   to arrive with it. */
+const gliding = element => glides.get(element)?.animation || null;
 
 /* Move the viewport by the distance the last message travelled. Each row
  * above an earlier reaction also moved by the change in that row's height.
@@ -144,4 +190,4 @@ const glideReaction = (scroller, rows, changes, travel, duration, easing, seen =
   }
 };
 
-module.exports = { create, glideAt, glideBy, glideReaction };
+module.exports = { create, glideAt, glideBy, gliding, glideReaction };

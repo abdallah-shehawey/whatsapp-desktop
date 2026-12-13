@@ -3186,7 +3186,7 @@ const start = ({ send, on }) => {
     return true;
   };
 
-  const { park, letGo, shift, stop: stopMotion, active: inMotion } = motion.create();
+  const { park, letGo, shift, stop: stopMotion, active: inMotion, running: motionOn } = motion.create();
 
   /* How far down a thing is at this instant, mid-motion and all: a transition
      resolves to a matrix, and the vertical of one is its 6th number in two
@@ -4622,7 +4622,14 @@ const start = ({ send, on }) => {
       const mends = !reaction && pinnedWas && pinnedAt(scroller) ? strays(lift, seen) : null;
       marksOn(lift);
       answer(lift, seen, scrolled, handed, !handed && reaction, reshaped);
-      if (mends) for (const [row, off] of mends) motion.glideBy(row, off, ARRIVAL_GLIDE_MS, ARRIVAL_EASE);
+      /* Each stray arrives with the conversation: on the list's own glide if
+         it has one going (or the viewport's, in a short chat), so a divider
+         taken away a few frames after the message does not set the rows over
+         it bouncing -- see glideBy. */
+      if (mends) {
+        const lead = motionOn(list) || motion.gliding(scroller);
+        for (const [row, off] of mends) motion.glideBy(row, off, ARRIVAL_GLIDE_MS, ARRIVAL_EASE, lead);
+      }
     };
 
     const resizedReactions = () => {

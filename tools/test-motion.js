@@ -147,6 +147,46 @@ assert.equal(glideAt(read), 30, 'a glide 40% of the way through has 60% of its d
 read.last.onfinish();
 assert.equal(glideAt(read), 0, 'and none once it is over');
 
+/* A glide that has to arrive with one already under way runs on that one's
+   clock. Measured: a divider taken away 32ms after the message landed, with
+   the list's rise a quarter done, and the rows over it bounced when they were
+   given a fresh glide of their own. */
+const { gliding } = require('../src/page/motion.js');
+const leader = (progress, more = {}) => ({ playState: 'running', startTime: 1000, playbackRate: 1,
+  effect: { getComputedTiming: () => ({ progress }), getTiming: () => ({ duration: 280, easing: 'cubic-bezier(0.33, 1, 0.68, 1)', delay: 0 }) },
+  ...more });
+const stray = target('stray');
+moves.length = 0;
+glideBy(stray, -54, 280, 'ease-out', leader(0.25));
+assert.deepEqual(moves, [['stray', '0 -72px']],
+  'drawn from where the leader\'s curve puts it: 54px still to go with three quarters of the curve left');
+assert.equal(stray.last.startTime, 1000, 'started when the leader started');
+assert.deepEqual(stray.last.options, { duration: 280, easing: 'cubic-bezier(0.33, 1, 0.68, 1)' },
+  'and timed and eased as the leader is, whatever the caller asked for');
+stray.last.progress = 0.25;
+assert.equal(glideAt(stray), -54, 'so it stands this frame exactly where it was held');
+stray.last.progress = 0.6;
+assert.equal(glideAt(stray), -28.8, 'and closes the rest at the leader\'s pace');
+assert.equal(gliding(stray), stray.last, 'its glide is there to be joined in turn');
+for (const [why, lead] of [
+  ['one not started yet starts with it anyway', leader(0, { startTime: null })],
+  ['one finished is nothing to keep pace with', leader(1, { playState: 'finished' })],
+  ['the last fifth of a curve is too little time to cover a distance in', leader(0.85)],
+  ['one paused is not going anywhere', leader(0.3, { playState: 'paused' })],
+  ['nor one running backwards', leader(0.3, { playbackRate: -1 })],
+  ['nor one that will not say where it is', leader(null)],
+  ['nor one that cannot be read at all', { playState: 'running', startTime: 1, playbackRate: 1, effect: {} }],
+]) {
+  const own = target('own');
+  moves.length = 0;
+  glideBy(own, 20, 280, 'ease-out', lead);
+  assert.deepEqual(moves, [['own', '0 20px']], why);
+  assert.deepEqual(own.last.options, { duration: 280, easing: 'ease-out' }, why + ': its own timing');
+  assert.equal(own.last.startTime, undefined, why + ': and its own start');
+}
+stray.last.onfinish();
+assert.equal(gliding(stray), null, 'and none once it is over');
+
 /* Whether the owner has an element away from where the page put it: the
    arrivals keep a parked list's scroll range out of WhatsApp's sight while it
    does, and only then. */
@@ -154,11 +194,16 @@ const parked = { style: { transform: '', transition: '', opacity: '' }, animate:
 assert.equal(motion.active(parked), false, 'at rest it is not ours');
 motion.park(parked, 40);
 assert.equal(motion.active(parked), true, 'parked it is');
+assert.equal(motion.running(parked), null, 'parked, nothing is moving it yet');
 motion.letGo(parked, 200, 'ease-out');
 assert.equal(motion.active(parked), true, 'and still while it is on its way back');
+assert.equal(motion.running(parked), animations[animations.length - 1],
+  'the glide taking it back, for a stray row to keep pace with');
 animations[animations.length - 1].onfinish();
 assert.equal(motion.active(parked), false, 'and not once it is home');
+assert.equal(motion.running(parked), null);
 motion.park(parked, 40);
 motion.stop(parked);
 assert.equal(motion.active(parked), false, 'nor once it is stopped');
+assert.equal(motion.running(parked), null);
 console.log('motion checks pass');
