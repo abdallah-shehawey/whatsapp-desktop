@@ -3,9 +3,14 @@
 /* Explicit keyframes let ResizeObserver start a compositor glide without the
  * synchronous offsetHeight read that a CSS transition needs between writes.
  * Each element has one owner, shared by arrivals and the reply bar. */
-const create = ({ later = setTimeout, cancelLater = clearTimeout } = {}) => {
+const create = ({ later = setTimeout, cancelLater = clearTimeout, settled = null } = {}) => {
   const moving = new WeakMap();
   let generation = 0;
+  /* Told when an element is back where the page put it, its motion gone. */
+  const atRest = element => {
+    if (!settled) return;
+    try { settled(element); } catch (err) { /* the owner's own business */ }
+  };
   const restore = (element, record) => {
     for (const key of ['transform', 'transition', 'opacity'])
       element.style[key] = record.base[key];
@@ -39,6 +44,7 @@ const create = ({ later = setTimeout, cancelLater = clearTimeout } = {}) => {
       if (record.animation) record.animation.cancel();
       restore(element, record);
       moving.delete(element);
+      atRest(element);
     };
     try {
       record.animation = element.animate([from, to], { duration, easing, fill: 'both' });
@@ -106,6 +112,7 @@ const create = ({ later = setTimeout, cancelLater = clearTimeout } = {}) => {
     if (record.animation) record.animation.cancel();
     restore(element, record);
     moving.delete(element);
+    atRest(element);
   };
   /* Whether this owner has the element parked or on its way back: the only
      time it can stand anywhere but where the page put it. */

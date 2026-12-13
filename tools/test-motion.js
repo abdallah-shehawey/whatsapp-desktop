@@ -270,4 +270,29 @@ motion.park(parked, 40);
 motion.stop(parked);
 assert.equal(motion.active(parked), false, 'nor once it is stopped');
 assert.equal(motion.running(parked), null);
+
+/* Told when an element is back: the arrivals keep the page's own scroll range
+   a moment longer then, while the browser's still counts the glide. */
+const rested = [];
+const owner = create({
+  later: cb => { timers.add(cb); return cb; },
+  cancelLater: cb => timers.delete(cb),
+  settled: element => { rested.push([element, owner.active(element)]); },
+});
+const homing = { style: { transform: '', transition: '', opacity: '' }, animate: carried.animate };
+owner.park(homing, 40);
+assert.deepEqual(rested, [], 'parked is not back');
+owner.letGo(homing, 200, 'ease-out');
+assert.deepEqual(rested, [], 'nor is on its way');
+animations[animations.length - 1].onfinish();
+assert.deepEqual(rested, [[homing, false]], 'home, and told so once it is no longer ours');
+owner.park(homing, 40);
+owner.stop(homing);
+assert.deepEqual(rested, [[homing, false], [homing, false]], 'stopped is back as well');
+owner.stop(homing);
+assert.equal(rested.length, 2, 'stopping what is not moving tells nothing');
+const loud = create({ settled: () => { throw new Error('owner trouble'); } });
+loud.park(homing, 40);
+assert.doesNotThrow(() => loud.stop(homing), 'the owner\'s trouble stays the owner\'s');
+assert.equal(loud.active(homing), false);
 console.log('motion checks pass');

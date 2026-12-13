@@ -3186,7 +3186,8 @@ const start = ({ send, on }) => {
     return true;
   };
 
-  const { park, letGo, retarget, shift, stop: stopMotion, active: inMotion, running: motionOn } = motion.create();
+  const { park, letGo, retarget, shift, stop: stopMotion, active: inMotion, running: motionOn } =
+    motion.create({ settled: list => backInPlace(list) });
 
   /* How far down a thing is at this instant, mid-motion and all: a transition
      resolves to a matrix, and the vertical of one is its 6th number in two
@@ -3232,48 +3233,94 @@ const start = ({ send, on }) => {
    * does not come through here, such as a wheel or a scrollIntoView, is put
    * back on its scroll event, before the frame is drawn. With the list at rest
    * both are the browser's own, untouched, and the owner's own scrolling never
-   * comes through here at all. */
+   * comes through here at all.
+   *
+   * The page's own bottom is read off the list's box, where layout has it, and
+   * not off the browser's number less the lift drawn now: while a glide runs,
+   * the browser's number can keep the overhang the glide set off from. MEASURED
+   * in the rig, read from a task or a ResizeObserver on a page laid out in
+   * every frame: a 1451px conversation read 1486 for the whole of a 35px
+   * glide, and 1451 only once the glide was done. (Read from a
+   * requestAnimationFrame callback, or on a page with nothing else going on,
+   * it can follow the glide instead; which of the two WhatsApp meets is not
+   * ours to say.) Taken less the lift drawn now, a scroll to the bottom part
+   * way through went past the page's bottom by what the glide had already
+   * covered, and came back by as much, in one frame, when the glide ended: 6px
+   * when the unread divider's own commit came 32ms into a send, 28px when it
+   * came at 130ms. */
   const nativeOf = name => (typeof Element === 'function'
     ? Object.getOwnPropertyDescriptor(Element.prototype, name) : null);
   const SCROLL_TOP = nativeOf('scrollTop');
   const SCROLL_HEIGHT = nativeOf('scrollHeight');
   const overhangs = new WeakMap();
+  const overhangOf = new WeakMap();
+  /*
+   * A list back at its place keeps its page's own answers a little longer: the
+   * browser's number can hold the overhang for a frame or two after the
+   * glide's keyframes are gone, and reading it as they go does not make it
+   * let go sooner. MEASURED in the rig: 1486 for two frames after a 35px glide
+   * had ended, on a conversation whose own was 1451, and a scroll to the
+   * bottom in those frames went 35px into room that was no longer there,
+   * drawn for one frame before it was clamped back. So until the browser's
+   * number comes down to the page's, and for so long at most.
+   */
+  const OVERHANG_LINGERS_MS = 500;
+  const backInPlace = list => {
+    const state = overhangOf.get(list);
+    if (state && state.list === list) state.settledAt = Date.now();
+  };
   const keepOverhangOut = (scroller, list) => {
     const known = overhangs.get(scroller);
-    if (known) { known.list = list; return; }
+    if (known) { known.list = list; overhangOf.set(list, known); return; }
     if (!SCROLL_TOP?.set || !SCROLL_HEIGHT?.get) return;
     /* What the scroller holds below the list's box with nothing parked: its
        padding, the list's margin, anything after the list. A list drawn lower
        than its place eats into that before it adds any range. Read again at
        every reading taken at rest (see marksOn). */
-    const state = { list, slack: 0 };
+    const state = { list, scroller, slack: 0, settledAt: 0 };
     try {
       state.slack = (parseFloat(getComputedStyle(scroller).paddingBottom) || 0) +
         (parseFloat(getComputedStyle(list).marginBottom) || 0);
     } catch (err) { /* none */ }
-    const over = () => {
-      if (!inMotion(state.list) || !state.list.isConnected) return 0;
-      const lift = liftOf(state.list);
-      return lift > state.slack + 0.5 ? lift - state.slack : 0;
+    /* The page's own scrollHeight while the list is away from its place, or
+       just back (see backInPlace), or null when the browser's own number is
+       the page's: down to where layout has the list's box, the lift drawn now
+       taken off where it is drawn, and the slack under it. */
+    const ownHeight = height => {
+      const list = state.list;
+      if (!list.isConnected) return null;
+      const moving = inMotion(list);
+      if (!moving && !(Date.now() - state.settledAt < OVERHANG_LINGERS_MS)) return null;
+      let bottom;
+      try {
+        bottom = list.getBoundingClientRect().bottom - (moving ? liftOf(list) : 0) -
+          scroller.getBoundingClientRect().top - scroller.clientTop + SCROLL_TOP.get.call(scroller);
+      } catch (err) { return null; }
+      if (!Number.isFinite(bottom)) return null;
+      const own = Math.max(scroller.clientHeight, Math.round(bottom + state.slack));
+      if (own < height) return own;
+      if (!moving) state.settledAt = 0;
+      return null;
     };
-    const bottomOf = (element, extra) =>
-      Math.max(0, SCROLL_HEIGHT.get.call(element) - extra - element.clientHeight);
+    const ownBottom = () => {
+      const own = ownHeight(SCROLL_HEIGHT.get.call(scroller));
+      return own === null ? null : Math.max(0, own - scroller.clientHeight);
+    };
     try {
       Object.defineProperty(scroller, 'scrollHeight', {
         configurable: true,
         get() {
           const height = SCROLL_HEIGHT.get.call(this);
-          const extra = over();
-          return extra ? Math.max(this.clientHeight, height - extra) : height;
+          const own = this === scroller ? ownHeight(height) : null;
+          return own === null ? height : own;
         },
       });
       Object.defineProperty(scroller, 'scrollTop', {
         configurable: true,
         get() { return SCROLL_TOP.get.call(this); },
         set(value) {
-          const extra = over();
-          const bottom = extra ? bottomOf(this, extra) : Infinity;
-          SCROLL_TOP.set.call(this, Number(value) > bottom ? bottom : value);
+          const bottom = this === scroller ? ownBottom() : null;
+          SCROLL_TOP.set.call(this, bottom !== null && Number(value) > bottom ? bottom : value);
         },
       });
     } catch (err) { return; }
@@ -3282,12 +3329,12 @@ const start = ({ send, on }) => {
        under it, so nothing clamps it, and the rows under the change rise into
        the overhang with nobody easing them. */
     state.pull = () => {
-      const extra = over();
-      if (!extra) return;
-      const bottom = bottomOf(scroller, extra);
-      if (SCROLL_TOP.get.call(scroller) > bottom + 0.5) SCROLL_TOP.set.call(scroller, bottom);
+      const bottom = ownBottom();
+      if (bottom !== null && SCROLL_TOP.get.call(scroller) > bottom + 0.5)
+        SCROLL_TOP.set.call(scroller, bottom);
     };
     overhangs.set(scroller, state);
+    overhangOf.set(list, state);
     scroller.addEventListener('scroll', state.pull, { passive: true });
   };
   const pullBackIn = scroller => { overhangs.get(scroller)?.pull(); };
@@ -3296,6 +3343,7 @@ const start = ({ send, on }) => {
     const state = overhangs.get(scroller);
     if (!state) return;
     state.list = list;
+    overhangOf.set(list, state);
     if (inMotion(list)) return;
     const height = SCROLL_HEIGHT.get.call(scroller);
     if (height <= scroller.clientHeight + 1) return;
