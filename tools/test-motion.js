@@ -187,6 +187,70 @@ for (const [why, lead] of [
 stray.last.onfinish();
 assert.equal(gliding(stray), null, 'and none once it is over');
 
+/* A glide given more distance while it runs keeps its own clock: read before
+   it is replaced, it is the one the replacement keeps pace with. */
+const self = target('self');
+moves.length = 0;
+glideBy(self, 40, 280, 'ease-out');
+const under = self.last;
+Object.assign(under, { playState: 'running', startTime: 2000, playbackRate: 1, progress: 0.5 });
+under.effect.getTiming = () => ({ duration: 280, easing: 'ease-out', delay: 0 });
+glideBy(self, 10, 280, 'ease-out', gliding(self));
+assert.ok(under.cancelled, 'the glide in flight is replaced');
+assert.deepEqual(moves, [['self', '0 40px'], ['self', '0 60px']],
+  '20px still to go plus 10 more, with half the curve left to cover them in');
+assert.equal(self.last.startTime, 2000, 'on the clock it already had');
+
+/* The same for a parked list on its way back: the change goes into the glide
+   under way, and no new glide is started to wait a frame for. */
+const keyed = [];
+const lifted = { style: { transform: '', transition: '', opacity: '0.9' }, animate(frames, options) {
+  const animation = { frames, options, playState: 'running', startTime: 500, playbackRate: 1, progress: 0.25,
+    cancel() { this.cancelled = true; },
+    effect: {
+      getComputedTiming: () => ({ progress: animation.progress }),
+      getTiming: () => ({ duration: options.duration, easing: options.easing, delay: 0 }),
+      setKeyframes(next) { keyed.push(next); animation.frames = next; },
+    } };
+  animations.push(animation);
+  return animation;
+} };
+motion.park(lifted, 185);
+assert.equal(motion.retarget(lifted, 3), false, 'parked and not yet let go, there is no glide to take it on');
+motion.letGo(lifted, 280, 'ease-out');
+const home = motion.running(lifted);
+assert.equal(motion.retarget(lifted, 3), true, 'a glide under way takes the change on');
+assert.ok(!home.cancelled, 'without being started again');
+assert.equal(motion.running(lifted), home, 'it is the same glide, for anything keeping pace with it');
+assert.equal(home.frames[0].transform, 'translate3d(0, 189px, 0)',
+  'drawn from as far out as 3px more needs, with three quarters of its curve left');
+assert.equal(home.frames[1].transform, 'none', 'and still bound for where the page has it');
+assert.equal(185 * 0.75 + 3, 189 * 0.75, 'so it stands 3px further out this frame and lands when it would have');
+home.progress = 0.5;
+assert.equal(motion.retarget(lifted, -2), true);
+assert.equal(home.frames[0].transform, 'translate3d(0, 185px, 0)', 'changes add up, each at the curve\'s own point');
+assert.equal(motion.retarget(lifted, 0), false, 'nothing to take on');
+home.progress = 0.85;
+keyed.length = 0;
+assert.equal(motion.retarget(lifted, 5), false, 'the last fifth of a curve is too little time to cover a distance in');
+home.progress = 0.3;
+home.startTime = null;
+assert.equal(motion.retarget(lifted, 5), false, 'nor is a glide that has not started anything to keep pace with');
+home.startTime = 500;
+home.effect.setKeyframes = () => { throw new Error('unsupported'); };
+assert.equal(motion.retarget(lifted, 5), false, 'a page that will not change it starts one afresh');
+assert.deepEqual(keyed, [], 'and none of these touched the glide');
+motion.park(lifted, 40, true);
+motion.letGo(lifted, 280, 'ease-out', true);
+const faded = motion.running(lifted);
+assert.equal(motion.retarget(lifted, 8), true);
+assert.equal(faded.frames[0].opacity, '0', 'a glide that also fades keeps its fade');
+assert.equal(faded.frames[1].opacity, '0.9');
+motion.shift(lifted, 0, -67, 240, 'ease-out');
+assert.equal(motion.retarget(lifted, 8), false, 'a shift is not a glide home: its end is not known yet');
+motion.stop(lifted);
+assert.equal(motion.retarget(lifted, 8), false, 'and a stopped element has nothing under way');
+
 /* Whether the owner has an element away from where the page put it: the
    arrivals keep a parked list's scroll range out of WhatsApp's sight while it
    does, and only then. */

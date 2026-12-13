@@ -3186,7 +3186,7 @@ const start = ({ send, on }) => {
     return true;
   };
 
-  const { park, letGo, shift, stop: stopMotion, active: inMotion, running: motionOn } = motion.create();
+  const { park, letGo, retarget, shift, stop: stopMotion, active: inMotion, running: motionOn } = motion.create();
 
   /* How far down a thing is at this instant, mid-motion and all: a transition
      resolves to a matrix, and the vertical of one is its 6th number in two
@@ -4346,11 +4346,11 @@ const start = ({ send, on }) => {
        viewport glides instead -- unless a bar's room is on its way, which the
        list has to wait for. A reply can have a negative lift here from the
        outgoing card. */
-    const carry = (offset, handed) => {
+    const carry = (offset, handed, along = null) => {
       if (offset > 0 && scroller.scrollHeight <= scroller.clientHeight &&
           (handed || !holds.get(list)?.room)) {
         stopMotion(list);
-        motion.glideBy(scroller, offset, ARRIVAL_GLIDE_MS, ARRIVAL_EASE);
+        motion.glideBy(scroller, offset, ARRIVAL_GLIDE_MS, ARRIVAL_EASE, along);
         return false;
       }
       park(list, offset);
@@ -4384,8 +4384,18 @@ const start = ({ send, on }) => {
       if (!travel || Math.abs(travel) > LATE_MAX_PX || Math.abs(travel) >= scroller.clientHeight) return;
       if (Date.now() - (landedAt.get(list) || 0) > LATE_MS) return;
       if (!pinnedAt(scroller) || stillnessAsked() || document.visibilityState !== 'visible') return;
-      if (!carry(lift + travel, false)) return;
+      /* Mid-glide, it is taken on by the glide under way, on that glide's
+         clock -- see retarget in src/page/motion.js; a short chat's viewport
+         likewise, see glideBy. Started again instead, the list stood still a
+         frame and the rows gliding with it did not. This is the common case,
+         and not only for growth: WhatsApp took rows off the top of the
+         conversation 17 to 34ms after the message on seven sends of nine
+         measured, and the scroll it puts back for them leaves the rows a
+         fraction of a pixel off, which reads here as a pixel of travel one
+         way or the other. */
       const hold = holds.get(list);
+      if (!hold && retarget(list, travel)) return;
+      if (!carry(lift + travel, false, hold ? null : motion.gliding(scroller))) return;
       if (!hold) { letGo(list, ARRIVAL_GLIDE_MS, ARRIVAL_EASE); return; }
       /* Waiting on a bar, or for this very growth: it joins the glide the
          hold lets go. */
