@@ -268,7 +268,8 @@ const start = ({ press, log, prepareChat = () => {}, window: view = window }) =>
     proto.animate = animate;
   };
   /*
-   * The bottom of a conversation, kept while the rise runs.
+   * Where a conversation opened, kept while the rise runs: its bottom, or the
+   * messages in view.
    *
    * WhatsApp keeps a conversation that is at its bottom at its bottom as it
    * grows, and decides what "at its bottom" is from where the last message
@@ -285,53 +286,132 @@ const start = ({ press, log, prepareChat = () => {}, window: view = window }) =>
    * bottom is kept there from here: a ResizeObserver answers after layout and
    * before paint, so the frame that would have shown it short shows it at the
    * bottom. It lets go when the rise is over, by which time WhatsApp can see
-   * the bottom again, or as soon as anything else -- the owner, or WhatsApp
-   * going to a message -- scrolls it away from there. A conversation that did
-   * not open at its bottom, on its unread messages or a message searched for,
-   * is not touched.
+   * the bottom again.
+   *
+   * A conversation that opened anywhere else -- on its unread messages, or on
+   * a message searched for -- is kept where it opened by Chromium, not by
+   * WhatsApp: scroll anchoring scrolls it by whatever grows above the messages
+   * in view, so they stay where they are. But Chromium does not anchor in a
+   * scroller that has a transform on it. Measured 2026-12-13 on a scroller
+   * made for it in the live page, with 17px put in above the rows in view: it
+   * anchored with no motion, with an opacity animation and with will-change
+   * alone, and it did not anchor with a running transform, a paused one, a
+   * static one, or translate. So for as long as the messages rose, whatever
+   * grew above them pushed them down. Probed frame by frame on a group opened
+   * on 60 unread messages: WhatsApp put the divider 77px into the view, the
+   * notice at the top of its history turned into "Click here to get older
+   * messages", 17px taller, 184ms into the rise, and the divider and every
+   * message under it dropped to 94px in one frame. With the rise off, the same
+   * 17px came at the same moment, Chromium scrolled 1657 -> 1674 with it, and
+   * nothing on screen moved.
+   *
+   * So while the messages rise, the first message in view is held where it
+   * stands, the way Chromium would have held it: after layout and before
+   * paint, by scrolling as far as it moved. It is measured against the
+   * scroller's own box, which the rise moves together with the message, so
+   * the rise is no move.
+   *
+   * Either way, a scroll by anything else -- the owner, or WhatsApp going to a
+   * message -- is held from wherever it went: at the bottom if that is where,
+   * and on the first message in view if not. WhatsApp can open a chat at its
+   * bottom and go to its unread messages only after the rise has begun.
    */
-  const BOTTOM_AFTER_MS = 150;
-  let bottomHold = null;
+  const HOLD_AFTER_MS = 150;
+  const ROW = '[role="row"]';
+  let viewHold = null;
   const fromBottom = scroller => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
-  const releaseBottom = () => {
-    const hold = bottomHold;
-    bottomHold = null;
+  /* The first message whose top is in view, how far down the view it stands,
+     and the message it is: WhatsApp can draw a row again in a new element. */
+  const placeOf = scroller => {
+    const top = scroller.getBoundingClientRect().top;
+    for (const row of scroller.querySelectorAll(ROW)) {
+      const at = row.getBoundingClientRect().top - top;
+      if (at >= 0) return { row, at, id: row.querySelector?.('[data-id]')?.getAttribute('data-id') || '' };
+    }
+    return null;
+  };
+  const rowAt = (scroller, place) => {
+    if (place.row.isConnected) return place.row;
+    if (!place.id) return null;
+    const tag = scroller.querySelector(`[data-id="${place.id.replace(/["\\]/g, '\\$&')}"]`);
+    return tag ? tag.closest?.(ROW) || null : null;
+  };
+  const releaseView = () => {
+    const hold = viewHold;
+    viewHold = null;
     if (!hold) return;
-    try { hold.observer.disconnect(); } catch (err) { /* already gone */ }
+    try { hold.observer.disconnect(); hold.arrivals?.disconnect(); } catch (err) { /* already gone */ }
     hold.scroller.removeEventListener?.('scroll', hold.away);
     view.clearTimeout?.(hold.timer);
   };
-  const holdBottom = (scroller, rise) => {
-    releaseBottom();
+  const holdView = (scroller, rise) => {
+    releaseView();
     if (!rise || !scroller || typeof view.ResizeObserver !== 'function' ||
-        typeof scroller.scrollHeight !== 'number' || fromBottom(scroller) > 1) return;
-    const hold = { scroller, observer: null, away: null, timer: 0 };
-    const keep = () => {
-      if (bottomHold !== hold || fromBottom(scroller) <= 1) return;
-      scroller.scrollTop = scroller.scrollHeight;
+        typeof scroller.scrollHeight !== 'number') return;
+    const hold = { scroller, observer: null, arrivals: null, away: null, timer: 0 };
+    /* Where it is held: at its bottom, or on the first message in view, and
+       the scroll it was last left at. */
+    let bottom = false, place = null, top = 0;
+    const mark = () => {
+      top = scroller.scrollTop;
+      bottom = fromBottom(scroller) <= 1;
+      place = bottom ? null : placeOf(scroller);
     };
-    hold.away = () => { if (bottomHold === hold && fromBottom(scroller) > 1) releaseBottom(); };
+    try { mark(); } catch (err) { return; }
+    const keep = () => {
+      if (viewHold !== hold) return;
+      if (bottom) {
+        if (fromBottom(scroller) > 1) scroller.scrollTop = scroller.scrollHeight;
+      } else {
+        const row = place && Math.abs(scroller.scrollTop - top) <= 1 ? rowAt(scroller, place) : null;
+        if (row) {
+          const moved = row.getBoundingClientRect().top - scroller.getBoundingClientRect().top - place.at;
+          if (Math.abs(moved) >= 0.5) scroller.scrollTop += moved;
+        }
+      }
+      mark();
+    };
+    hold.away = () => {
+      if (viewHold === hold && (bottom ? fromBottom(scroller) > 1 : Math.abs(scroller.scrollTop - top) > 1)) mark();
+    };
+    /* What it holds is watched as it comes, too. WhatsApp mounts the notice
+       at the top of the history after the conversation's first commit -- the
+       one that grew 17px -- and a box nobody was watching grew unseen. A box
+       watched from now is reported on the next frame whatever its size, so
+       one put in above the messages in view is answered as well. */
+    const watched = new Set();
+    const watch = () => {
+      for (const child of scroller.children || []) {
+        if (watched.has(child)) continue;
+        watched.add(child);
+        hold.observer.observe(child);
+      }
+    };
     try {
       hold.observer = new view.ResizeObserver(keep);
       hold.observer.observe(scroller);
-      for (const child of scroller.children || []) hold.observer.observe(child);
+      watch();
+      if (typeof view.MutationObserver === 'function') {
+        hold.arrivals = new view.MutationObserver(watch);
+        hold.arrivals.observe(scroller, { childList: true });
+      }
     } catch (err) { return; }
     scroller.addEventListener?.('scroll', hold.away, { passive: true });
-    bottomHold = hold;
+    viewHold = hold;
     const done = () => {
-      if (bottomHold !== hold) return;
+      if (viewHold !== hold) return;
       view.clearTimeout?.(hold.timer);
-      hold.timer = view.setTimeout(() => { if (bottomHold === hold) releaseBottom(); }, BOTTOM_AFTER_MS);
+      hold.timer = view.setTimeout(() => { if (viewHold === hold) releaseView(); }, HOLD_AFTER_MS);
     };
     rise.addEventListener?.('finish', done);
     rise.addEventListener?.('cancel', done);
     /* However the rise ends, or if its frames never come. */
-    hold.timer = view.setTimeout(() => { if (bottomHold === hold) releaseBottom(); }, RISE_MS + 1500);
+    hold.timer = view.setTimeout(() => { if (viewHold === hold) releaseView(); }, RISE_MS + 1500);
   };
   const cancelChatMotion = () => {
     for (const animation of chatMotions) animation.cancel();
     chatMotions = [];
-    releaseBottom();
+    releaseView();
   };
   const animateChat = (main, switching) => {
     cancelChatMotion();
@@ -342,7 +422,7 @@ const start = ({ press, log, prepareChat = () => {}, window: view = window }) =>
     const rise = motion(scroller || main.querySelector(BODY),
       [{ transform: `translate3d(0, ${RISE_PX}px, 0)`, opacity: 0 }, { transform: 'none', opacity: 1 }],
       RISE_MS, RISE_EASE);
-    holdBottom(scroller, rise);
+    holdView(scroller, rise);
     if (!switching) {
       /* The header and composer slide in from the side the chat list is on,
          as the conversation takes the place of the empty panel. */

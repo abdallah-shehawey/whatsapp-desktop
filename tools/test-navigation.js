@@ -18,6 +18,8 @@ const rig = ({ reduced = false, rtl = false, registry = true, beforeHtml = false
   /* A conversation that scrolls, for the rigs that ask for one: where it opens
      (`scroll`, its metrics), clamped the way a browser clamps scrollTop. */
   const resizeObservers = [];
+  /* Any observer of the page past the first, which is the one startup makes. */
+  const mutationWatchers = [];
   let nextScroll = scroll;
   let clock = 1000;
   const restore = { cancelPendingLastActiveChatRestore: () => cancelled++,
@@ -107,8 +109,12 @@ const rig = ({ reduced = false, rtl = false, registry = true, beforeHtml = false
       disconnect() { this.disconnected = true; }
     } } : {}),
     MutationObserver: class {
-      constructor(cb) { update = cb; }
-      observe(target) { assert.equal(target, document, 'startup observes the document before html exists'); }
+      constructor(cb) { this.cb = cb; if (update) mutationWatchers.push(this); else update = cb; }
+      observe(target, options) {
+        if (this.cb === update) assert.equal(target, document, 'startup observes the document before html exists');
+        else Object.assign(this, { target, options });
+      }
+      disconnect() { this.disconnected = true; }
     },
     require: name => {
       if (!registry) throw new Error('private module renamed');
@@ -143,8 +149,29 @@ const rig = ({ reduced = false, rtl = false, registry = true, beforeHtml = false
         messages.querySelectorAll = () => new Array(rowCount).fill({});
         if (nextScroll) {
           let top = 0;
+          /* And its messages, 50px each down from the top of what it holds,
+             drawn where its scroll puts them -- and, with `shift`, where a
+             motion of the whole scroller puts both them and it. */
+          const BOX_TOP = 64;
+          const row = (y, id) => {
+            const made = { y, id, isConnected: true,
+              getBoundingClientRect: () => ({ top: BOX_TOP + messages.shift + made.y - top, height: 50 }) };
+            made.tag = { getAttribute: () => made.id, closest: () => made };
+            made.querySelector = () => made.tag;
+            return made;
+          };
+          const rows = [];
+          for (let y = 0; y + 50 <= nextScroll.height; y += 50) rows.push(row(y, 'm' + y / 50));
           Object.assign(messages, { scrollHeight: nextScroll.height, clientHeight: nextScroll.client,
-            children: [{ name: 'rows' }], listeners: {},
+            children: [{ name: 'rows' }], listeners: {}, shift: 0, rows, row,
+            getBoundingClientRect: () => ({ top: BOX_TOP + messages.shift, height: messages.clientHeight }),
+            querySelectorAll: selector => selector === '[role="row"]' ? rows.filter(r => r.isConnected) : [],
+            querySelector: selector => {
+              const wanted = /^\[data-id="(.*)"\]$/.exec(selector);
+              if (!wanted) return { getAttribute: () => messageKey };
+              const found = rows.find(r => r.isConnected && r.id === wanted[1]);
+              return found ? found.tag : null;
+            },
             addEventListener(type, fn) { this.listeners[type] = fn; },
             removeEventListener(type, fn) { if (this.listeners[type] === fn) delete this.listeners[type]; } });
           Object.defineProperty(messages, 'scrollTop', {
@@ -245,7 +272,27 @@ const rig = ({ reduced = false, rtl = false, registry = true, beforeHtml = false
     messages: () => main && main.querySelector('[data-testid="conversation-panel-messages"]'),
     nextOpensAt: metrics => { nextScroll = metrics; },
     resize: () => resizeObservers.forEach(o => { if (!o.disconnected) o.cb([]); }),
-    get state() { return { last, cancelled, animations, presses, restores, resizeObservers }; },
+    /* Something `px` taller from `from` down in what the conversation holds:
+       every message from there on moves down by it, and nothing scrolls. */
+    grow: (px, from = 0) => {
+      const messages = main.querySelector('conversation-panel-messages');
+      for (const r of messages.rows) if (r.y >= from) r.y += px;
+      messages.scrollHeight += px;
+    },
+    /* A box the conversation gains as a child of its scroller. */
+    arrive: child => {
+      const messages = main.querySelector('conversation-panel-messages');
+      messages.children.push(child);
+      mutationWatchers.forEach(w => { if (!w.disconnected && w.target === messages) w.cb([{ type: 'childList', addedNodes: [child] }]); });
+    },
+    /* A message drawn again in a new element, in the same place. */
+    redraw: id => {
+      const messages = main.querySelector('conversation-panel-messages');
+      const old = messages.rows.find(r => r.isConnected && r.id === id);
+      old.isConnected = false;
+      messages.rows.splice(messages.rows.indexOf(old) + 1, 0, messages.row(old.y, id));
+    },
+    get state() { return { last, cancelled, animations, presses, restores, resizeObservers, mutationWatchers }; },
   };
 };
 
@@ -702,9 +749,11 @@ assert.ok(!rapidClose.state.last, 'closing then changing tabs before paint canno
   messages.clientHeight -= 20; bottom.resize();
   assert.equal(messages.scrollTop, 1137, 'and when the composer takes room from it');
   messages.scrollTop = 700; messages.listeners.scroll();
-  assert.ok(watch.disconnected, 'scrolled away from the bottom -- the owner, or WhatsApp going to a message -- it is let go');
   messages.scrollHeight += 40; bottom.resize();
-  assert.equal(messages.scrollTop, 700, 'and nothing pulls it back down');
+  assert.equal(messages.scrollTop, 700,
+    'scrolled away from the bottom -- the owner, or WhatsApp going to a message -- nothing pulls it back down');
+  bottom.grow(30); bottom.resize();
+  assert.equal(messages.scrollTop, 730, 'it is held where it went instead');
 
   const done = rig({ scroll: AT_BOTTOM });
   done.open('a');
@@ -715,9 +764,54 @@ assert.ok(!rapidClose.state.last, 'closing then changing tabs before paint canno
   done.drain();
   assert.ok(done.state.resizeObservers[0].disconnected, 'and then left to WhatsApp');
 
-  const unread = rig({ scroll: { height: 2000, client: 900, top: 400 } });
+  /* One that opened anywhere else, Chromium keeps where it opened -- but not
+     with a transform on the scroller, measured: everything that grew above
+     the view pushed the messages down. While the rise runs, the first message
+     in view is held where it stood. */
+  const unread = rig({ scroll: { height: 3500, client: 850, top: 1650 } });
   unread.open('a');
-  assert.equal(unread.state.resizeObservers.length, 0, 'a conversation opened on its unread messages is not touched');
+  const um = unread.messages();
+  const [held] = unread.state.resizeObservers;
+  assert.ok(held && held.targets.includes(um) && held.targets.includes(um.children[0]),
+    'a conversation opened on its unread messages has its size and its rows watched while it rises');
+  const inView = () => um.rows.find(row => row.isConnected &&
+    row.getBoundingClientRect().top - um.getBoundingClientRect().top >= 0);
+  const standing = row => row.getBoundingClientRect().top - um.getBoundingClientRect().top;
+  const anchor = inView();
+  assert.equal(anchor.id, 'm33');
+  const notice = { name: 'notice' };
+  unread.arrive(notice);
+  assert.ok(held.targets.includes(notice),
+    'the notice WhatsApp mounts at the top of the history after the first commit is watched as well');
+  unread.grow(17); unread.resize();
+  assert.equal(um.scrollTop, 1667, 'the notice at the top of its history 17px taller, it is scrolled with it');
+  assert.equal(inView(), anchor, 'so the same message is first in view');
+  assert.equal(standing(anchor), 0, 'where it stood');
+  um.shift = 6; unread.resize();
+  assert.equal(um.scrollTop, 1667, 'the rise moving the whole conversation is no move');
+  unread.grow(40, anchor.y + 50); unread.resize();
+  assert.equal(um.scrollTop, 1667, 'nor is a message under it growing');
+  unread.redraw(anchor.id); unread.grow(20); unread.resize();
+  assert.equal(um.scrollTop, 1687, 'WhatsApp drawing that message again in a new element does not lose it');
+  assert.equal(standing(inView()), 0);
+  um.scrollTop = 1200; um.listeners.scroll();
+  unread.grow(30); unread.resize();
+  assert.equal(um.scrollTop, 1230, 'scrolled by the owner, it is held from where it went');
+  um.scrollTop = 900;
+  unread.grow(10); unread.resize();
+  assert.equal(um.scrollTop, 900, 'a scroll whose event has not come yet is taken as it is');
+  unread.grow(10); unread.resize();
+  assert.equal(um.scrollTop, 910, 'and held from the next change on');
+  um.scrollTop = um.scrollHeight; um.listeners.scroll();
+  um.scrollHeight += 25; unread.resize();
+  assert.equal(um.scrollTop, um.scrollHeight - um.clientHeight, 'taken to its bottom, it is kept at its bottom');
+  unread.state.animations[0].events.finish();
+  unread.drain();
+  assert.ok(held.disconnected, 'and when the rise is over it is left to Chromium, anchoring again with the transform gone');
+  assert.ok(unread.state.mutationWatchers.length === 1 && unread.state.mutationWatchers[0].disconnected);
+  const scrolled = um.scrollTop;
+  unread.grow(15); unread.resize();
+  assert.equal(um.scrollTop, scrolled);
 
   const switching = rig({ scroll: AT_BOTTOM });
   switching.open('a');
