@@ -3325,6 +3325,36 @@ const start = ({ send, on }) => {
   const holds = new WeakMap();
   /* When a message last landed in each list, in the clock `sendingAt` keeps. */
   const landedAt = new WeakMap();
+  /* Whether what lands in a list now is the owner's own message: the first
+     landing there since a send, while that send is fresh. The classes that
+     once said which side a message came from are gone (see adoptArrivals). */
+  const ownSend = list =>
+    Date.now() - sendingAt <= SEND_FRESH_MS && (landedAt.get(list) || 0) < sendingAt;
+  /*
+   * WhatsApp's "N unread messages" divider, put out of the way as the owner's
+   * own message lands -- which is what takes it away, only later.
+   *
+   * Every send measured on the live client took it, but never with the
+   * message: 25, 32 and 130ms after it, in a commit of its own, by which time
+   * the conversation was well into its glide. The rows over the divider then
+   * had to come back down by its height: a bounce, on the first send after
+   * the client had been left with messages coming in, and on no send after
+   * it, because the divider was gone. Out of the layout in the same mutation
+   * as the message, it goes in the same frame: the rows under it rise with
+   * the message, the ones over it by the difference (see strays), one motion,
+   * and WhatsApp taking the box out later changes nothing on screen.
+   *
+   * Known by what it is rather than by any class: a box of the list's own,
+   * beside the rows and not one of them, announcing itself to a screen
+   * reader. The day's date is the other such box, and announces nothing.
+   */
+  const dropDividers = list => {
+    for (const child of list.children) {
+      if (child.style.display === 'none' || child.querySelector('[role="row"]') ||
+          !child.querySelector('[aria-live]')) continue;
+      child.style.display = 'none';
+    }
+  };
   /* The room the bar of a reply being sent is giving back, until its message
      lands: see the growth the landing waits for in answer. */
   const replyRooms = new WeakMap();
@@ -4268,6 +4298,7 @@ const start = ({ send, on }) => {
         pending = pending.slice(-8);
       }
       if (!pending.length) return;
+      if (canPlay && ownSend(list)) dropDividers(list);
       /*
        * Answered in the frame the row is first laid out, and not a frame later.
        *
@@ -4474,7 +4505,16 @@ const start = ({ send, on }) => {
          why it is the second. */
       let moved = seen === null ? scrolled : seen;
       if (!(moved > 0) && scrolled > 0) moved = scrolled;
-      if (cost > 0 && moved > cost) moved = cost;
+      /* Except for the owner's own message. A send is made in the window, in
+         front, with its frames coming, so the reading it is measured from is
+         the last frame drawn and not a stale one -- and WhatsApp scrolls the
+         conversation to its bottom on a send, from wherever it was. MEASURED
+         on the live client after the client had sat minimised with a message
+         coming in: the conversation stood 54px short of its bottom, the send
+         took it 54 down and 65 for the message, and trimmed to the 65 the
+         other 54 showed as a jump. All of it is the one motion the eye sees,
+         so all of it glides, as far as the viewport test below allows. */
+      if (cost > 0 && moved > cost && !ownSend(list)) moved = cost;
 
       /* Held at the bottom, or read from further up. WhatsApp scrolls the
          first and leaves the second alone -- measured: scrollTop 2576 -> 2631
@@ -4619,7 +4659,11 @@ const start = ({ send, on }) => {
         }
       }
       const scrolled = Math.round(scroller.scrollTop - scrolledFrom);
-      const mends = !reaction && pinnedWas && pinnedAt(scroller) ? strays(lift, seen) : null;
+      /* Held at the bottom before and after -- or brought there by the
+         owner's own message landing now, which scrolls the conversation down
+         from wherever it stood (see `moved` in answer). */
+      const mends = !reaction && (pinnedWas || (pending.length && ownSend(list))) &&
+        pinnedAt(scroller) ? strays(lift, seen) : null;
       marksOn(lift);
       answer(lift, seen, scrolled, handed, !handed && reaction, reshaped);
       /* Each stray arrives with the conversation: on the list's own glide if

@@ -117,7 +117,10 @@ const glideAt = element => {
  * were and given their own 280ms glide down, which only began two frames
  * later -- so they rose 25px with the list and then sank 15px back, a bounce
  * the size of the divider, on the one send that has it. Joined, on the same
- * send, they went 10.7px up in one motion, no frame more than 2px.
+ * send, they went 10.7px up in one motion, no frame more than 2px. (The
+ * divider itself now leaves with the message -- see dropDividers in
+ * src/page/inject.js -- and this is for whatever else changes on its own a
+ * few frames into a glide: a picture finishing, a message deleted.)
  *
  * Nothing to join when the leader has not started (one started in the same
  * frame starts with it anyway), has finished, or is all but done: the last
