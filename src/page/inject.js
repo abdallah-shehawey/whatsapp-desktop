@@ -3348,10 +3348,11 @@ const start = ({ send, on }) => {
    * beside the rows and not one of them, announcing itself to a screen
    * reader. The day's date is the other such box, and announces nothing.
    */
+  const isDivider = node => node.nodeType === 1 && !node.matches('[role="row"]') &&
+    !node.querySelector('[role="row"]') && (node.matches('[aria-live]') || !!node.querySelector('[aria-live]'));
   const dropDividers = list => {
     for (const child of list.children) {
-      if (child.style.display === 'none' || child.querySelector('[role="row"]') ||
-          !child.querySelector('[aria-live]')) continue;
+      if (child.style.display === 'none' || !isDivider(child)) continue;
       child.style.display = 'none';
     }
   };
@@ -4064,6 +4065,9 @@ const start = ({ send, on }) => {
     /* Rows a reaction has just come to or gone from, waiting for the frame
        that changes their height. */
     let pills = [];
+    /* WhatsApp's unread divider put in over messages already on screen, until
+       the frame that lays it out: see `parting` in settled. */
+    let parted = null;
     /* WhatsApp can replace the reacting row while keeping its message ID. */
     const heights = new Map();
     /* Where each row on screen or near it was at the last reading, by its
@@ -4237,6 +4241,16 @@ const start = ({ send, on }) => {
         }
         if (sizes) for (const one of pills) sizes.observe(one.row);
         backstop();
+      }
+      if (performance.now() - since >= ARRIVAL_SETTLE_MS && !stillnessAsked() &&
+          document.visibilityState === 'visible') {
+        for (const record of records) {
+          if (record.type !== 'childList') continue;
+          for (const node of record.addedNodes) {
+            if (node.parentElement !== list || !isDivider(node)) continue;
+            parted = { node, at: performance.now() };
+          }
+        }
       }
       if (!candidates.size) return;
       const rows = list.querySelectorAll('[role="row"]');
@@ -4618,6 +4632,9 @@ const start = ({ send, on }) => {
      * a conversation drawn again, and is left as WhatsApp draws it.
      */
     const STRAYS_MAX = 64;
+    /* From a divider put in to the frame that lays it out, where the list's
+       own resize answers it: one frame, and room for a slow one. */
+    const PARTED_MS = 250;
     const strays = (lift, seen) => {
       const reach = scroller.clientHeight;
       if (seen === null || Math.abs(seen) >= reach || !tops.size || stillnessAsked() ||
@@ -4669,11 +4686,32 @@ const start = ({ send, on }) => {
         }
       }
       const scrolled = Math.round(scroller.scrollTop - scrolledFrom);
+      /*
+       * WhatsApp's "N unread messages" divider, put in over messages that
+       * have already landed. It marks where the unread ones start once the
+       * owner has left the client alone a while -- window in front or not,
+       * WhatsApp's presence gone to unavailable -- and comes after them, in
+       * a commit of its own, without a scroll for it. Measured on the live
+       * client: two messages landing 96ms apart, each gliding in, and 169ms
+       * after the second the divider went in over them and both fell 54px in
+       * one frame.
+       *
+       * They are drawn where they were instead and let down into their new
+       * place, with the divider coming in over them. The conversation is left
+       * where WhatsApp leaves it, short of its bottom by the divider: where an
+       * unread chat is scrolled to is WhatsApp's business, and the owner's
+       * next send glides it the rest of the way (see `moved` in answer).
+       */
+      const parting = !!parted && performance.now() - parted.at <= PARTED_MS &&
+        parted.node.isConnected && !pending.length && !handed && !reaction &&
+        pinnedWas && !pinnedAt(scroller) ? parted.node : null;
+      parted = null;
       /* Held at the bottom before and after -- or brought there by the
          owner's own message landing now, which scrolls the conversation down
-         from wherever it stood (see `moved` in answer). */
+         from wherever it stood (see `moved` in answer). With a divider put in,
+         read against the rows over it, which stood still. */
       const mends = !reaction && (pinnedWas || (pending.length && ownSend(list))) &&
-        pinnedAt(scroller) ? strays(lift, seen) : null;
+        pinnedAt(scroller) ? strays(lift, seen) : parting ? strays(lift, 0) : null;
       marksOn(lift);
       answer(lift, seen, scrolled, handed, !handed && reaction, reshaped);
       /* Each stray arrives with the conversation: on the list's own glide if
@@ -4681,8 +4719,13 @@ const start = ({ send, on }) => {
          taken away a few frames after the message does not set the rows over
          it bouncing -- see glideBy. */
       if (mends) {
-        const lead = motionOn(list) || motion.gliding(scroller);
+        const lead = parting ? null : motionOn(list) || motion.gliding(scroller);
         for (const [row, off] of mends) motion.glideBy(row, off, ARRIVAL_GLIDE_MS, ARRIVAL_EASE, lead);
+        if (parting) {
+          try {
+            parting.animate([{ opacity: 0 }, { opacity: 1 }], { duration: ARRIVAL_GLIDE_MS, easing: ARRIVAL_EASE });
+          } catch (err) { /* shown as it is */ }
+        }
       }
     };
 
