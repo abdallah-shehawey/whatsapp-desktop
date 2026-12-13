@@ -102,9 +102,8 @@ grep -q '"id": "%{app_id}"' %{buildroot}%{_datadir}/%{name}/data/brand.json
 
 %changelog
 * Sun Dec 13 2026 Abdallah Shehawey <shehawey9@gmail.com> - 1.10.28-1
-- Keep a sent message in one smooth motion when WhatsApp scrolls the
-  conversation to its bottom part way through, the first send after a
-  while away included
+- Move new messages down smoothly when the unread marker appears over them
+  after a while away
 
 * Sun Dec 13 2026 Abdallah Shehawey <shehawey9@gmail.com> - 1.10.27-1
 - Keep an account's unread count on the switcher while that account is open
