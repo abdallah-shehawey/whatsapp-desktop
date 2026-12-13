@@ -26,7 +26,7 @@
 %global upstream whatsapp-desktop
 %global app_id io.github.abdallah_shehawey.dardasha
 Name:           dardasha
-Version:        1.10.31
+Version:        1.10.32
 Release:        1%{?dist}
 Summary:        Independent desktop client for WhatsApp Web
 # The Dardasha artwork is GPL-3.0-or-later and the AppStream metadata CC0-1.0.
@@ -101,6 +101,10 @@ grep -q '"id": "%{app_id}"' %{buildroot}%{_datadir}/%{name}/data/brand.json
 %{_mandir}/man1/%{name}.1*
 
 %changelog
+* Mon Dec 14 2026 Abdallah Shehawey <shehawey9@gmail.com> - 1.10.32-1
+- Point the website links in About, the update notice and the AppStream
+  data at the site's new address, whatsappdesktop.vercel.app
+
 * Sun Dec 13 2026 Abdallah Shehawey <shehawey9@gmail.com> - 1.10.31-1
 - Keep a chat opened on its unread messages still as it rises, and glide
   the jump to the latest message with no jump and no blank screen
