@@ -31,6 +31,7 @@ const navigation = require('./navigation.js');
 const motion = require('./motion.js');
 const wallpaper = require('./wallpaper.js');
 const warmup = require('./warmup.js');
+const picking = require('./picking.js');
 const find = require('./find.js');
 const calling = require('./calling.js');
 const registry = require('./registry.js');
@@ -2205,6 +2206,8 @@ const start = ({ send, on }) => {
      drawn its first frames there -- see whenShown in navigation.js. */
   const whenShown = fn => sections.whenShown(fn, { frames: 2 });
   warmup.start({ log, window });
+  /* The chat list's way into and out of picking chats -- see picking.js. */
+  picking.start({ log, window });
   find.start({ press, log, window });
 
   /* Answers the app's one question at notification time: what just arrived, and

@@ -220,6 +220,7 @@ test:
 	@node tools/test-motion.js
 	@node tools/test-wallpaper.js
 	@node tools/test-warmup.js
+	@node tools/test-picking.js
 	@node tools/test-find.js
 	@node tools/test-keys.js
 	@node tools/test-portal-keys.js
