@@ -26,7 +26,7 @@
 %global upstream whatsapp-desktop
 %global app_id io.github.abdallah_shehawey.dardasha
 Name:           dardasha
-Version:        1.10.32
+Version:        1.10.33
 Release:        1%{?dist}
 Summary:        Independent desktop client for WhatsApp Web
 # The Dardasha artwork is GPL-3.0-or-later and the AppStream metadata CC0-1.0.
@@ -101,6 +101,12 @@ grep -q '"id": "%{app_id}"' %{buildroot}%{_datadir}/%{name}/data/brand.json
 %{_mandir}/man1/%{name}.1*
 
 %changelog
+* Tue Dec 15 2026 Abdallah Shehawey <shehawey9@gmail.com> - 1.10.33-1
+- Keep the reply box under a story clear of the Send arrow, which covered
+  the first letters of an Arabic reply
+- Send a voice recording with Enter when "Enter is send" is on, instead of
+  deleting it
+
 * Mon Dec 14 2026 Abdallah Shehawey <shehawey9@gmail.com> - 1.10.32-1
 - Point the website links in About, the update notice and the AppStream
   data at the site's new address, whatsappdesktop.vercel.app
