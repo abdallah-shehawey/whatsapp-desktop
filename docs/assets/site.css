@@ -822,9 +822,14 @@ td:first-child { color: var(--ink); }
   .dl-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
-@media (max-width: 980px) {
+/* Below this the window drawn beside the headline is too narrow for its chat
+   list to show whole names, so it moves under the words instead. */
+@media (max-width: 1100px) {
   .hero-grid { grid-template-columns: minmax(0, 1fr); }
   .mock { max-width: 760px; }
+}
+
+@media (max-width: 980px) {
   .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .bento { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-flow: dense; }
   .feat.split { grid-template-columns: minmax(0, 1fr); }
