@@ -115,9 +115,14 @@ ipcMain.on('about:close', () => {});
    of them the picture was a strip 2082px high: on the site it towered over the
    words beside it, and in the README, held to the height of the other two, it
    was a sliver. The first screen is the window a reader meets when they open
-   it; the rows under it are named in the words beside the picture. */
+   it; the rows under it are named in the words beside the picture.
+
+   The site takes the grown one too, as settings-full: there the picture stands
+   as tall as the words beside it and is cut at their end, so it shows as many
+   rows as there is room for and never a scrollbar. */
 const WINDOWS = [
   { name: 'settings', file: 'settings.html', preload: 'settings-preload.js', width: 560, height: 660, asOpened: true },
+  { name: 'settings-full', file: 'settings.html', preload: 'settings-preload.js', width: 560, height: 660 },
   { name: 'fonts',    file: 'fonts.html',    preload: 'settings-preload.js', width: 560, height: 720 },
   { name: 'about',    file: 'about.html',    preload: 'about-preload.js',    width: 430, height: 610 },
 ];

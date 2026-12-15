@@ -203,7 +203,7 @@ og:
 # row, and commit what comes out. The site reads the same files: docs/ is served
 # from main, by GitHub Pages and by Vercel, and nothing fetches them from
 # elsewhere.
-SHOTS = settings fonts about
+SHOTS = settings settings-full fonts about
 screenshots:
 	@env -u ELECTRON_RUN_AS_NODE npx electron tools/capture-windows.js
 	@for s in $(SHOTS); do cp screenshots/$$s.png docs/assets/$$s.png; done

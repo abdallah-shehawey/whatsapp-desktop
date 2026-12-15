@@ -596,6 +596,26 @@ kbd {
 }
 .show.narrow img { max-width: 330px; margin-inline: auto; }
 
+/* A window as tall as the words beside it. The picture is the Settings window
+   grown to all its rows, and it is cut where the words end, so it shows as many
+   rows as there is room for and never a scrollbar. The card stretches to the
+   words' height but stops at the picture's own, 2082px tall at 560 wide: on a
+   narrow page the words run past the whole window, and the picture must not be
+   blown up to follow them; there the card stays in view, as the others do. */
+.show.fit { align-items: stretch; }
+.show.fit figure {
+  --pad: clamp(20px, 3vw, 36px);
+  padding: var(--pad);
+  max-height: calc(2 * var(--pad) + 2px + (440px - 2 * var(--pad) - 2px) * 2082 / 560);
+}
+.show.fit img {
+  position: absolute; top: var(--pad); left: var(--pad);
+  width: calc(100% - 2 * var(--pad)); height: calc(100% - 2 * var(--pad));
+  object-fit: cover; object-position: top;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 56px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 56px), transparent);
+}
+
 .show-copy h3 {
   margin: 0 0 14px; font-size: clamp(1.45rem, 2.2vw, 1.85rem); line-height: 1.18;
   font-weight: 400;
@@ -867,6 +887,9 @@ td:first-child { color: var(--ink); }
   .show, .show.flip { grid-template-columns: minmax(0, 1fr); }
   .show.flip figure { order: 0; }
   .show figure { position: static; max-width: 480px; }
+  /* One column: nothing beside it to match, so the window's first screen. */
+  .show.fit figure { position: relative; max-height: none; }
+  .show.fit img { position: static; width: 100%; height: auto; aspect-ratio: 560 / 660; }
   .foot-grid { grid-template-columns: 1fr 1fr; }
   .foot-grid > div:first-child { grid-column: 1 / -1; }
 }
