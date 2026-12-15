@@ -71,6 +71,32 @@ const ARABIC_CLIP = `
 }`;
 
 /*
+ * Room for the Send arrow in the reply box under a story.
+ *
+ * Measured on the live client (WhatsApp Web, December 2026): the box is a pill
+ * with 16px of padding at each end, the editable fills it, and once there is
+ * text in it a Send button is mounted as a direct child of the pill,
+ * position:absolute, inset-inline-end 8px, 24px wide. Nothing reserves room for
+ * it. English starts at the far end from it and only runs underneath once the
+ * line is long. Arabic starts at the right margin, right where the button sits,
+ * so the arrow covered the first letter typed: "ال send بتبقي جايه علي الكلام".
+ *
+ * So the editable gives up the space the arrow takes, at the end of the pill
+ * the arrow is on. That is inline-end, the same side WhatsApp positions it on.
+ * Before anything is typed the same slot holds the quick-reaction emoji, also
+ * buttons that are children of the pill, and the box is empty then, so the
+ * margin costs nothing.
+ *
+ * The chat composer is NOT matched: its buttons sit in flex columns beside the
+ * editable, never as children of the box around it. Checked on the live page
+ * with text in both, and only the story box matched.
+ */
+const STORY_REPLY = `
+div:has(> button) > div > [contenteditable="true"] {
+  margin-inline-end: 28px !important;
+}`;
+
+/*
  * Which way each line of a message reads, and which margin it sits against.
  *
  * All of this was measured on the live client, on the very messages that were
@@ -1162,7 +1188,7 @@ html {
  */
 const build = ({ fontSize, chatCards }, before) => {
   const rules = [CONVERSATION_SCROLL, DRAWER_MOTION, PANEL_MOUNT, SETTINGS_PANEL, TOOLTIP,
-    ARABIC_CLIP, MESSAGE_BIDI, BUBBLE_MIN, ICON_FIT, RAIL_ANCHOR, SCREEN_CLIP];
+    ARABIC_CLIP, STORY_REPLY, MESSAGE_BIDI, BUBBLE_MIN, ICON_FIT, RAIL_ANCHOR, SCREEN_CLIP];
 
   /* Switched off is switched OUT, not overridden: see the note on CHAT_CARDS.
      This is also why the sheet still takes what the last one said -- turning
