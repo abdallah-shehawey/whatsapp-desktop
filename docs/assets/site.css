@@ -833,7 +833,16 @@ td:first-child { color: var(--ink); }
 .foot-grid h4 { margin: 0 0 4px; font: 600 .9rem/1.4 var(--sans); color: var(--ink); }
 .foot-grid nav a { color: var(--ink-2); font-size: .92rem; }
 .foot-grid nav a:hover { color: var(--ink); }
-.foot-legal { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 24px; margin: 22px 0 0; color: var(--ink-3); font-size: .85rem; }
+.foot-legal { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; margin: 22px 0 0; color: var(--ink-3); font-size: .85rem; }
+.to-top {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 16px;
+  border-radius: 999px; border: 1px solid var(--line-2); background: var(--surface);
+  color: var(--ink-2); font-size: .88rem;
+  transition: color .15s, border-color .15s, background-color .15s;
+}
+.to-top .ico { width: 16px; height: 16px; transition: transform .2s; }
+.to-top:hover { text-decoration: none; color: var(--ink); border-color: var(--accent-line); background: var(--accent-soft); }
+.to-top:hover .ico { transform: translateY(-2px); color: var(--accent); }
 
 /* ----------------------------------------------------------- narrow -- */
 

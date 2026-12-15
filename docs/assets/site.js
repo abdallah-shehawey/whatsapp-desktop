@@ -282,11 +282,29 @@
     });
   }
 
+  /* ------------------------------------------------------ to the top --- */
+
+  /* The brand and "Back to top" glide to the top of the page. The header a
+     #top link aims at is sticky, so it went nowhere, and the brand's "./"
+     reloaded the page instead of scrolling. */
+  function initTop() {
+    var still = window.matchMedia("(prefers-reduced-motion: reduce)");
+    $$("[data-top]").forEach(function (a) {
+      a.addEventListener("click", function (e) {
+        if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        window.scrollTo({ top: 0, behavior: still.matches ? "auto" : "smooth" });
+        if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+      });
+    });
+  }
+
   /* --------------------------------------------------------------- go --- */
 
   $$("[data-year]").forEach(function (el) {
     el.textContent = String(new Date().getFullYear());
   });
+  initTop();
   initBar();
   initTabs();
   initCopy();
