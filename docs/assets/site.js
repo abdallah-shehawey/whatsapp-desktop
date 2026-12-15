@@ -55,7 +55,7 @@
     var version = tag.replace(/^v/, "");
     var assets = release.assets || [];
 
-    $$("[data-tag]").forEach(function (el) { el.textContent = tag; });
+    $$("[data-tag], [data-tag-pill]").forEach(function (el) { el.textContent = tag; });
     $$("[data-version]").forEach(function (el) { el.textContent = version; });
     $$("[data-release-link]").forEach(function (el) { el.href = RELEASES + "/tag/" + tag; });
 
@@ -220,24 +220,65 @@
 
   /* -------------------------------------------------------- nav marker -- */
 
+  /* The link of the last section whose top has passed 40% of the window, or
+     the last one of all once the page can scroll no further: the Report
+     section is too short to ever reach that line. Worked out from the scroll
+     position rather than an IntersectionObserver band, which a jump of a
+     whole page could fly over without reporting the section it landed in. */
   function initNavMarker() {
     var links = $$(".topnav a");
-    if (!links.length || !("IntersectionObserver" in window)) return;
+    var pairs = links.map(function (a) {
+      return { link: a, section: document.getElementById(a.getAttribute("href").slice(1)) };
+    }).filter(function (p) { return p.section; });
+    if (!pairs.length) return;
 
-    var byId = {};
-    links.forEach(function (a) { byId[a.getAttribute("href").slice(1)] = a; });
-
-    var seen = new IntersectionObserver(function (entries) {
-      entries.forEach(function (entry) {
-        var link = byId[entry.target.id];
-        if (!link) return;
-        link.style.color = entry.isIntersecting ? "var(--accent)" : "";
+    function mark() {
+      var line = window.innerHeight * 0.4;
+      var root = document.documentElement;
+      var atEnd = window.scrollY + window.innerHeight >= root.scrollHeight - 2;
+      var current = null;
+      pairs.forEach(function (p) {
+        if (p.section.getBoundingClientRect().top <= line) current = p;
       });
-    }, { rootMargin: "-45% 0px -50% 0px" });
+      if (atEnd) current = pairs[pairs.length - 1];
+      pairs.forEach(function (p) { p.link.classList.toggle("on", p === current); });
+    }
+    window.addEventListener("scroll", mark, { passive: true });
+    window.addEventListener("resize", mark);
+    mark();
+  }
 
-    Object.keys(byId).forEach(function (id) {
-      var section = document.getElementById(id);
-      if (section) seen.observe(section);
+  /* ------------------------------------------------------- top bar ---- */
+
+  /* A hairline under the bar once the page has moved under it, and the menu
+     that stands in for the section links on a narrow window. */
+  function initBar() {
+    var bar = document.querySelector(".topbar");
+    var btn = document.querySelector(".menu-btn");
+    var menu = document.getElementById("mnav");
+    if (!bar) return;
+
+    var onScroll = function () { bar.classList.toggle("scrolled", window.scrollY > 8); };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    onScroll();
+
+    if (!btn || !menu) return;
+    function setOpen(open) {
+      menu.hidden = !open;
+      bar.classList.toggle("open", open);
+      btn.setAttribute("aria-expanded", open ? "true" : "false");
+      btn.setAttribute("aria-label", open ? "Close menu" : "Menu");
+    }
+    btn.addEventListener("click", function () { setOpen(menu.hidden); });
+    $$("a", menu).forEach(function (a) {
+      a.addEventListener("click", function () { setOpen(false); });
+    });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && !menu.hidden) { setOpen(false); btn.focus(); }
+    });
+    /* Widened past the point where the links fit in the bar again. */
+    window.matchMedia("(min-width: 1121px)").addEventListener("change", function (q) {
+      if (q.matches) setOpen(false);
     });
   }
 
@@ -246,6 +287,7 @@
   $$("[data-year]").forEach(function (el) {
     el.textContent = String(new Date().getFullYear());
   });
+  initBar();
   initTabs();
   initCopy();
   initNavMarker();

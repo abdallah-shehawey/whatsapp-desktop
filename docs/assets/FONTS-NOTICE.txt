@@ -1,26 +1,20 @@
-The two web fonts in this directory, and where they come from.
+The web fonts in this directory, and where they come from.
 
-poetsen-one.woff2
-  Poetsen One, by Pablo Impallari and Rodrigo Fuenzalida.
-  Copyright (c) 2012, Pablo Impallari (www.impallari.com | impallari@gmail.com)
-  and Rodrigo Fuenzalida (www.rfuenzalida.com), with Reserved Font Name Poetsen.
+inter-400.woff2, inter-600.woff2, inter-display-700.woff2
+  Inter (Regular and SemiBold) and Inter Display (Bold), by Rasmus Andersson.
+  Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter).
   Licensed under the SIL Open Font License, Version 1.1:
-  https://scripts.sil.org/OFL
-  Subsetted to Latin and Latin Extended-A; no other change.
+  https://openfontlicense.org
+  Subsetted to Latin, Latin-1 and general punctuation, from Fedora's
+  rsms-inter-fonts 4.001; no other change.
 
-poetsen-arabic.woff2
-  "Poetsen Arabic" -- Playpen Sans Arabic, instanced at weight 649 and matched
-  to Poetsen One on three axes: body height (heh at 0.510 em, 89% of Poetsen's
-  x-height), line box (Poetsen's hhea and OS/2 metrics copied verbatim: ascent
-  1.000, descent -0.200, gap 0) and charset (the Latin subsetted out, so this
-  face can never win a Latin lookup).
-  Playpen Sans Arabic is Copyright (c) 2023 The Playpen Sans Arabic Project
-  Authors (https://github.com/googlefonts/playpen-sans-arabic), licensed under
-  the SIL Open Font License, Version 1.1: https://scripts.sil.org/OFL
-  It is a modification of an OFL font, so it carries the OFL and, under clause
-  3, a name that is not the original's.
+plex-arabic-600.woff2
+  "Page Arabic" -- IBM Plex Sans Arabic SemiBold, subsetted to the handful of
+  Arabic letters the page shows in its samples, and renamed under clause 3 of
+  the licence because "Plex" is a Reserved Font Name.
+  IBM Plex Sans Arabic is Copyright (c) 2017 IBM Corp., with Reserved Font
+  Name "Plex", licensed under the SIL Open Font License, Version 1.1:
+  https://openfontlicense.org
 
-Both are the fonts this project's author reads their own desktop in -- the
-pairing is the reason the two faces have the same line box. They are declared
-as one family split by `unicode-range`, exactly the way the client itself
-draws a conversation; see src/style.js.
+All are self-hosted rather than fetched from a font service: one origin, no
+third party told who reads the page, and nothing to go wrong offline.

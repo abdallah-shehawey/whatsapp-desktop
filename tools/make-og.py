@@ -15,15 +15,22 @@ ICON = ROOT / "data/icons/256/apps/io.github.shehawey.whatsapp-desktop.png"
 OUT = ROOT / "docs/assets/og.png"
 
 W, H = 1200, 630
-BG = (10, 16, 13)
-FG = (233, 242, 236)
-DIM = (147, 168, 159)
+BG = (10, 16, 20)
+FG = (233, 237, 239)
+DIM = (170, 183, 190)
 ACCENT = (37, 211, 102)
 
 FONTS = "/usr/share/fonts/dejavu-sans-fonts"
+# The page's own faces, from Fedora's rsms-inter-fonts; DejaVu where it is not
+# installed, so the script still runs anywhere.
+INTER = pathlib.Path("/usr/share/fonts/rsms-inter-fonts")
+FACES = {"DejaVuSans-Bold.ttf": "InterDisplay-Bold.ttf", "DejaVuSans.ttf": "Inter-Regular.ttf"}
 
 
 def font(name, size):
+    inter = INTER / FACES.get(name, "")
+    if name in FACES and inter.exists():
+        return ImageFont.truetype(str(inter), size)
     return ImageFont.truetype(f"{FONTS}/{name}", size)
 
 
@@ -51,13 +58,10 @@ def glow(img, centre, radius, colour, strength):
 
 
 card = Image.new("RGB", (W, H), BG)
-card = glow(card, (140, 90), 720, (18, 140, 126), 0.55)
-card = glow(card, (1120, 610), 620, (37, 211, 102), 0.30)
+card = glow(card, (140, 90), 720, (0, 168, 132), 0.40)
+card = glow(card, (1080, 560), 680, (37, 211, 102), 0.28)
 
 draw = ImageDraw.Draw(card)
-
-# A hairline of accent down the left edge, the same green as the page's buttons.
-draw.rectangle([0, 0, 7, H], fill=ACCENT)
 
 icon = Image.open(ICON).convert("RGBA").resize((176, 176), Image.LANCZOS)
 card.paste(icon, (88, 96), icon)
