@@ -21,16 +21,20 @@ DIM = (170, 183, 190)
 ACCENT = (37, 211, 102)
 
 FONTS = "/usr/share/fonts/dejavu-sans-fonts"
-# The page's own faces, from Fedora's rsms-inter-fonts; DejaVu where it is not
-# installed, so the script still runs anywhere.
-INTER = pathlib.Path("/usr/share/fonts/rsms-inter-fonts")
-FACES = {"DejaVuSans-Bold.ttf": "InterDisplay-Bold.ttf", "DejaVuSans.ttf": "Inter-Regular.ttf"}
+# The page's own face, Poetsen One, wherever it is installed; DejaVu where it
+# is not, so the script still runs anywhere. It has one weight, so the title
+# and the line under it differ by size alone, as on the page.
+POETSEN = [
+    pathlib.Path.home() / ".local/share/fonts/Poetsen_One/PoetsenOne-Regular.ttf",
+    pathlib.Path.home() / ".fonts/Poetsen_One/PoetsenOne-Regular.ttf",
+    pathlib.Path("/usr/share/fonts/poetsen-one/PoetsenOne-Regular.ttf"),
+]
 
 
 def font(name, size):
-    inter = INTER / FACES.get(name, "")
-    if name in FACES and inter.exists():
-        return ImageFont.truetype(str(inter), size)
+    for path in POETSEN:
+        if path.exists():
+            return ImageFont.truetype(str(path), size)
     return ImageFont.truetype(f"{FONTS}/{name}", size)
 
 

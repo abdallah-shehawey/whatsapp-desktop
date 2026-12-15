@@ -3,33 +3,55 @@
    One centred column of 1240px for the content, with every band's background
    running to the edges of the window. Dark by default, light when the reader's
    system asks for it; code blocks and the app illustration stay dark in both,
-   because that is how a terminal and the client look on most desktops.
+   because that is how a terminal and the client look on most desktops. */
 
-   Inter for the text and Inter Display for the headings, self-hosted (see
-   FONTS-NOTICE.txt). "Page Arabic" holds only the Arabic letters the page
-   shows in its samples, so a page with none of it costs 7 KB, not 100. */
+/* The page is drawn in the font this client's author reads their own desktop
+   in -- Poetsen One for Latin, and beside it a face built for the Arabic it has
+   none of. Two @font-face faces of ONE family, split by `unicode-range`: an
+   Arabic character matches both, and CSS breaks the tie by declaration order,
+   so the Arabic one is written SECOND and moving it is a bug. It is the same
+   mechanism the client uses on a conversation, for the same reason -- a
+   selector cannot say "the Arabic words in this paragraph", and a rule that
+   could would have to match every element on the page.
 
+   Self-hosted rather than fetched from Google: one origin, no third party
+   watching who reads this page, and nothing to go wrong offline. Subsetted, so
+   the pair is 81 KB. Licences and how the Arabic face was built: FONTS-NOTICE.txt.
+
+   `local()` first, because the machine this was written on already has both
+   installed and there is no reason to send it the files again.
+
+   One weight, 400 -- Poetsen One has no bold face and the heavier text on this
+   page is Chromium's synthesis, which is what it looks like on that desktop too. */
 @font-face {
-  font-family: "Inter";
-  src: url("inter-400.woff2") format("woff2");
-  font-weight: 300 500; font-style: normal; font-display: swap;
+  font-family: "Poetsen";
+  src: local("PoetsenOne"), local("Poetsen One"),
+       url("poetsen-one.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0100-017F, U+0131, U+0152-0153, U+02BB-02BC,
+                 U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F,
+                 U+20AC, U+2122, U+2190-2193, U+2212, U+2215, U+2713-2714,
+                 U+FEFF, U+FFFD;
 }
 @font-face {
-  font-family: "Inter";
-  src: url("inter-600.woff2") format("woff2");
-  font-weight: 550 900; font-style: normal; font-display: swap;
+  font-family: "Poetsen";
+  src: local("Poetsen Arabic"),
+       url("poetsen-arabic.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  /* From the Arabic comma, not from U+0600: the Latin punctuation below it
+     reads better in the Latin face. The same list src/style.js ships. */
+  unicode-range: U+060C-06FF, U+0750-077F, U+0870-08FF, U+FB50-FDFF,
+                 U+FE70-FEFF, U+10E60-10E7E, U+1EE00-1EEFF;
 }
-@font-face {
-  font-family: "Inter Display";
-  src: url("inter-display-700.woff2") format("woff2");
-  font-weight: 600 900; font-style: normal; font-display: swap;
-}
-@font-face {
-  font-family: "Page Arabic";
-  src: url("plex-arabic-600.woff2") format("woff2");
-  font-weight: 300 900; font-style: normal; font-display: swap;
-  unicode-range: U+0600-06FF, U+0750-077F, U+FB50-FDFF, U+FE70-FEFF;
-}
+
+/* Poetsen One has one weight, and it is already a heavy one: a bold made by
+   smearing it would only blur the rounded letters. So nothing on the page is
+   drawn heavier than the face itself; headings stand out by size and colour. */
+html { font-synthesis: style; }
 
 /* ------------------------------------------------------------ tokens -- */
 
@@ -72,8 +94,8 @@
   --card-shadow: inset 0 1px 0 rgb(255 255 255 / .03);
   --lift-shadow: 0 24px 48px -28px rgb(0 0 0 / .7);
 
-  --sans: "Inter", "Page Arabic", system-ui, -apple-system, "Segoe UI", Roboto, Cantarell, "Noto Sans", sans-serif;
-  --display: "Inter Display", "Inter", "Page Arabic", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --sans: "Poetsen", system-ui, -apple-system, "Segoe UI", Cantarell, Roboto, sans-serif;
+  --display: var(--sans);
   --mono: ui-monospace, "JetBrains Mono", "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
 
   --radius: 14px;
@@ -128,7 +150,7 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--ink);
-  font: 400 16px/1.65 var(--sans);
+  font: 400 16px/1.7 var(--sans);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
@@ -200,7 +222,7 @@ kbd {
 
 .brand {
   display: flex; align-items: center; gap: 10px; flex: none;
-  color: var(--ink); font: 700 1.02rem/1 var(--display); letter-spacing: -.015em;
+  color: var(--ink); font: 400 1.05rem/1 var(--display);
   white-space: nowrap;
 }
 .brand:hover { text-decoration: none; }
@@ -302,13 +324,13 @@ kbd {
 .announce .ico { width: 15px; height: 15px; }
 
 .hero h1 {
-  margin: 0 0 20px;
-  font-size: clamp(2.7rem, 5.4vw, 4.6rem); line-height: 1.02;
-  letter-spacing: -.035em; font-weight: 700;
+  margin: 0 0 22px;
+  font-size: clamp(2.5rem, 4.8vw, 4rem); line-height: 1.08;
+  letter-spacing: -.01em; font-weight: 400;
 }
 .lead {
   margin: 0 0 32px; max-width: 58ch;
-  color: var(--ink-2); font-size: clamp(1.04rem, 1.2vw, 1.15rem); line-height: 1.65;
+  color: var(--ink-2); font-size: clamp(1.02rem, 1.15vw, 1.1rem); line-height: 1.7;
 }
 
 .cta-row { display: flex; flex-wrap: wrap; gap: 12px; }
@@ -338,7 +360,7 @@ kbd {
     0 0 0 1px rgb(0 0 0 / .25),
     0 50px 100px -40px rgb(0 0 0 / .65),
     0 30px 60px -30px rgb(0 0 0 / .45);
-  font-size: 13px; line-height: 1.4;
+  font-size: 12.5px; line-height: 1.45;
 }
 .win-bar {
   position: relative; display: flex; align-items: center; justify-content: center;
@@ -443,7 +465,9 @@ kbd {
 .toast .top img { width: 14px; height: 14px; }
 .toast .top span:last-child { margin-left: auto; }
 .toast b { display: block; font-weight: 600; }
-.toast p { margin: 0; color: #d2dadd; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Two classes, so a card's own paragraph colour -- dark grey in the light
+   theme -- never reaches the text of a banner drawn inside it. */
+.toast p, .card .toast p { margin: 0; color: #d2dadd; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* ------------------------------------------------------------ facts -- */
 
@@ -464,10 +488,10 @@ kbd {
 
 .section-head { margin-bottom: clamp(28px, 3.5vw, 48px); max-width: 760px; }
 .section-head h2 {
-  margin: 0 0 12px; font-size: clamp(1.9rem, 3.4vw, 2.8rem); line-height: 1.08;
-  letter-spacing: -.03em; font-weight: 700;
+  margin: 0 0 14px; font-size: clamp(1.75rem, 3vw, 2.45rem); line-height: 1.12;
+  letter-spacing: -.005em; font-weight: 400;
 }
-.section-head .sub { margin: 0; color: var(--ink-2); font-size: 1.06rem; max-width: var(--measure); }
+.section-head .sub { margin: 0; color: var(--ink-2); font-size: 1.04rem; max-width: var(--measure); }
 
 /* ------------------------------------------------------------- card -- */
 
@@ -476,7 +500,7 @@ kbd {
   border-radius: var(--radius-lg); padding: clamp(22px, 2.4vw, 32px);
   box-shadow: var(--card-shadow); min-width: 0;
 }
-.card h3 { margin: 0 0 10px; font-size: 1.14rem; line-height: 1.3; letter-spacing: -.015em; font-weight: 700; }
+.card h3 { margin: 0 0 10px; font-size: 1.12rem; line-height: 1.35; font-weight: 400; }
 .card p { color: var(--ink-2); margin: 0 0 12px; }
 .card p:last-child { margin-bottom: 0; }
 
@@ -527,8 +551,7 @@ kbd {
   flex: 1; display: grid; gap: 6px; justify-items: start; padding: 14px 16px;
   border-radius: 14px; background: var(--surface-2); border: 1px solid var(--line);
 }
-.glyph b { font: 700 2.1rem/1 var(--display); letter-spacing: -.02em; color: var(--ink); }
-.glyph.ar b { font-family: "Page Arabic", var(--sans); font-weight: 600; line-height: 1.1; }
+.glyph b { font: 400 2rem/1.15 var(--display); color: var(--ink); }
 .glyph span { color: var(--ink-3); font-size: .8rem; }
 
 /* One bubble, two lines, each set by its own first word. */
@@ -538,7 +561,6 @@ kbd {
   max-width: 340px;
 }
 .bubble p { margin: 0 !important; color: inherit !important; text-align: start; }
-.bubble p[dir="auto"]:first-child { font-family: "Page Arabic", var(--sans); font-weight: 600; }
 
 /* The eight themes as dots, in their own background and accent. */
 .swatches { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 22px; }
@@ -575,8 +597,8 @@ kbd {
 .show.narrow img { max-width: 330px; margin-inline: auto; }
 
 .show-copy h3 {
-  margin: 0 0 14px; font-size: clamp(1.55rem, 2.5vw, 2.1rem); line-height: 1.12;
-  letter-spacing: -.028em; font-weight: 700;
+  margin: 0 0 14px; font-size: clamp(1.45rem, 2.2vw, 1.85rem); line-height: 1.18;
+  font-weight: 400;
 }
 .show-copy > p { color: var(--ink-2); max-width: var(--measure); margin: 0 0 14px; }
 
@@ -585,7 +607,7 @@ kbd {
   margin: 24px 0 20px; border-top: 1px solid var(--line);
 }
 .switches dt, .switches dd { padding: 13px 0; border-bottom: 1px solid var(--line); margin: 0; }
-.switches dt { font-weight: 600; font-size: .95rem; padding-right: 20px; }
+.switches dt { font-size: .95rem; padding-right: 20px; color: var(--ink); }
 .switches dd { color: var(--ink-2); font-size: .94rem; }
 
 /* ------------------------------------------------------------- tabs -- */
@@ -621,7 +643,7 @@ kbd {
   content: ""; position: absolute; left: 15px; top: 36px; bottom: -22px; width: 1px;
   background: var(--line-2);
 }
-.st h3 { margin: 0 0 12px; font: 600 1rem/1.6 var(--sans); letter-spacing: 0; }
+.st h3 { margin: 0 0 12px; font: 400 1.02rem/1.6 var(--sans); }
 .st h3 .opt { color: var(--ink-3); font-weight: 400; }
 .st.solo { padding-left: 0; }
 .st .note { margin: 12px 0 0; }
