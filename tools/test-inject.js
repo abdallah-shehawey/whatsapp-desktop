@@ -378,6 +378,8 @@ const sandbox = {
        which is the same day-WhatsApp-renames-it shape. */
     if (name === './warmup.js') return require('../src/page/warmup.js');
     if (name === './find.js') return require('../src/page/find.js');
+    /* Enter in the voice recorder: a keydown listener, and nothing else until a key. */
+    if (name === './voice-send.js') return require('../src/page/voice-send.js');
     /* Picking chats: it listens for presses and finds no #side here. */
     if (name === './picking.js') return require('../src/page/picking.js');
     /* The calls hook goes onto this sandbox's window like any other: nothing

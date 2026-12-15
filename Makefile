@@ -223,6 +223,7 @@ test:
 	@node tools/test-warmup.js
 	@node tools/test-picking.js
 	@node tools/test-find.js
+	@node tools/test-voice-send.js
 	@node tools/test-keys.js
 	@node tools/test-portal-keys.js
 	@node tools/test-bidi.js

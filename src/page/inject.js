@@ -33,6 +33,7 @@ const wallpaper = require('./wallpaper.js');
 const warmup = require('./warmup.js');
 const picking = require('./picking.js');
 const find = require('./find.js');
+const voiceSend = require('./voice-send.js');
 const calling = require('./calling.js');
 const registry = require('./registry.js');
 const notificationKinds = require('./notification-kinds.js');
@@ -2430,6 +2431,10 @@ const start = ({ send, on }) => {
     addEventListener('pointerdown', event => {
       if (isSendClick(event.target)) { noteSend(); sendingAt = sentAt; }
     }, true);
+    /* Enter in the voice recorder presses Send rather than the Cancel WhatsApp
+       focuses -- see voice-send.js. It presses the button from a script, with
+       no pointerdown, so it says it is sending itself. */
+    voiceSend.start({ log, window, sent: () => { noteSend(); sendingAt = sentAt; } });
   };
 
   /* ------------------------------------------ the desktop's media controls */
