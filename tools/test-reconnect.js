@@ -7,7 +7,7 @@
 'use strict';
 
 const assert = require('assert');
-const { start, isStuck, FIRST_MS, LATER_MS } = require('../src/page/reconnect.js');
+const { start, isStuck } = require('../src/page/reconnect.js');
 
 /* ---------------------------------------------------------- which states */
 
@@ -22,12 +22,9 @@ assert.strictEqual(isStuck({ info: 'CONNECTING', mode: 'MAIN' }), true, 'the str
 assert.strictEqual(isStuck({ info: 'NORMAL', mode: 'MAIN' }), false);
 assert.strictEqual(isStuck({}), false, 'a build with neither name does nothing');
 
-/* -------------------------------------------------------- the whole loop */
+/* ------------------------------------------- on the event, and only then */
 
 const rig = () => {
-  let clock = 0;
-  let next = 1;
-  const timers = new Map();
   const handlers = {};
   const listeners = {};
   const sent = [];
@@ -39,81 +36,70 @@ const rig = () => {
     require: name => ({ WAWebSocketModel: { Socket: socket }, WAWebStreamModel: { Stream: stream } })[name],
     addEventListener: (type, fn) => { listeners[type] = fn; },
   };
-  const api = start({
-    send: channel => sent.push(channel),
-    on: (channel, fn) => { handlers[channel] = fn; },
-    log: line => logs.push(line),
-    window: view,
-    setTimer: (fn, ms) => { const id = next++; timers.set(id, { fn, at: clock + ms }); return id; },
-    clearTimer: id => timers.delete(id),
-    now: () => clock,
-  });
-  const advance = ms => {
-    const until = clock + ms;
-    for (;;) {
-      const due = [...timers].filter(([, t]) => t.at <= until).sort((a, b) => a[1].at - b[1].at)[0];
-      if (!due) break;
-      timers.delete(due[0]);
-      clock = due[1].at;
-      due[1].fn();
-    }
-    clock = until;
-  };
-  return { api, handlers, listeners, sent, logs, socket, stream, view, advance, timers };
+  /* No timers are handed over: anything this module scheduled would throw. */
+  const realSetTimeout = global.setTimeout;
+  const realSetInterval = global.setInterval;
+  global.setTimeout = global.setInterval = () => { throw new Error('reconnect.js scheduled a timer'); };
+  try {
+    start({
+      send: channel => sent.push(channel),
+      on: (channel, fn) => { handlers[channel] = fn; },
+      log: line => logs.push(line),
+      window: view,
+    });
+  } finally {
+    global.setTimeout = realSetTimeout;
+    global.setInterval = realSetInterval;
+  }
+  return { handlers, listeners, sent, logs, socket, stream, view };
+};
+const noTimers = fn => {
+  const realSetTimeout = global.setTimeout;
+  const realSetInterval = global.setInterval;
+  global.setTimeout = global.setInterval = () => { throw new Error('reconnect.js scheduled a timer'); };
+  try { fn(); } finally { global.setTimeout = realSetTimeout; global.setInterval = realSetInterval; }
 };
 
-/* A wake whose socket comes back by itself: nothing is touched. */
-{
-  const r = rig();
-  r.handlers.woke();
-  r.advance(FIRST_MS + 1);
-  assert.deepStrictEqual(r.sent, [], 'a socket that reconnected by itself is left alone');
-  assert.strictEqual(r.socket.reconnects, 0);
-  assert.strictEqual(r.timers.size, 0, 'and nothing keeps watching');
-}
-
-/* A wake that leaves the socket stuck: stale connections dropped, then a
-   reconnect, and the help stops once it is connected. */
+/* The network comes back with WhatsApp stuck: dropped and reconnected at
+   once, in the same turn as the event, and once. */
 {
   const r = rig();
   r.socket.state = 'OPENING';
-  r.handlers.woke();
-  r.advance(FIRST_MS - 1);
-  assert.deepStrictEqual(r.sent, [], 'it gets a few seconds to come back on its own');
-  r.advance(1);
-  assert.deepStrictEqual(r.sent, ['drop-connections'], 'then the app drops the dead connections');
-  assert.strictEqual(r.socket.reconnects, 1, 'and WhatsApp is asked to reconnect');
-  r.socket.state = 'CONNECTED';
-  r.advance(LATER_MS[0]);
-  assert.deepStrictEqual(r.sent, ['drop-connections'], 'connected: no more help');
-  assert.ok(r.logs.some(line => /connected again/.test(line)), 'and the log says it came back');
+  noTimers(() => r.listeners.online());
+  assert.deepStrictEqual(r.sent, ['drop-connections'], 'the dead connections go the moment the network is back');
+  assert.strictEqual(r.socket.reconnects, 1, 'and WhatsApp reconnects at once');
+  assert.ok(r.logs.some(line => /reconnecting now/.test(line)));
 }
 
-/* Still stuck: helped a few more times, further apart, then left to WhatsApp. */
+/* Woke with the network already up: the same, straight away. */
 {
   const r = rig();
   r.socket.state = 'TIMEOUT';
-  r.handlers.woke();
-  r.advance(FIRST_MS + LATER_MS.reduce((a, b) => a + b, 0) + 600000);
-  assert.strictEqual(r.socket.reconnects, 1 + LATER_MS.length, 'one help per check, and a bounded number of them');
-  assert.strictEqual(r.sent.length, 1 + LATER_MS.length);
-  assert.ok(r.logs.some(line => /leaving the connection to WhatsApp/.test(line)));
-  assert.strictEqual(r.timers.size, 0);
+  noTimers(() => r.handlers.woke());
+  assert.deepStrictEqual(r.sent, ['drop-connections']);
+  assert.strictEqual(r.socket.reconnects, 1);
 }
 
-/* Woke without a network: it waits for the network rather than poking a dead
-   link, and the browser's online event starts the count again. */
+/* Woke with no network: nothing yet, nothing scheduled, and the online event
+   is what does it. */
 {
   const r = rig();
   r.socket.state = 'OPENING';
   r.view.navigator.onLine = false;
-  r.handlers.woke();
-  r.advance(FIRST_MS * 3);
-  assert.deepStrictEqual(r.sent, [], 'nothing while the network is down');
+  noTimers(() => r.handlers.woke());
+  assert.deepStrictEqual(r.sent, [], 'no network: nothing to reconnect to');
   r.view.navigator.onLine = true;
-  r.listeners.online();
-  r.advance(FIRST_MS);
-  assert.deepStrictEqual(r.sent, ['drop-connections'], 'helped once the network is back and it is still stuck');
+  noTimers(() => r.listeners.online());
+  assert.deepStrictEqual(r.sent, ['drop-connections'], 'the network back: reconnected then');
+  assert.strictEqual(r.socket.reconnects, 1);
+}
+
+/* Already connected when the network comes back: left alone. */
+{
+  const r = rig();
+  noTimers(() => { r.handlers.woke(); r.listeners.online(); });
+  assert.deepStrictEqual(r.sent, [], 'a connected socket is left alone');
+  assert.strictEqual(r.socket.reconnects, 0);
 }
 
 /* The QR page after a wake is not a connection to fix. */
@@ -121,8 +107,7 @@ const rig = () => {
   const r = rig();
   r.socket.state = 'UNPAIRED';
   r.stream.mode = 'QR';
-  r.handlers.woke();
-  r.advance(60000);
+  noTimers(() => { r.handlers.woke(); r.listeners.online(); });
   assert.deepStrictEqual(r.sent, []);
   assert.strictEqual(r.socket.reconnects, 0);
 }
@@ -131,8 +116,7 @@ const rig = () => {
 {
   const r = rig();
   r.view.require = () => undefined;
-  r.handlers.woke();
-  r.advance(60000);
+  noTimers(() => { r.handlers.woke(); r.listeners.online(); });
   assert.deepStrictEqual(r.sent, []);
 }
 

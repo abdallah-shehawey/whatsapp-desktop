@@ -15,15 +15,15 @@
  * it waits on the same thing. That is the shape of the report: a delay of
  * minutes, the same however it is poked, and gone by itself in the end.
  *
- * So this file watches one thing, WhatsApp's socket, and only when there is a
- * reason to: the machine woke, or the browser heard the network come back. If
- * a few seconds after the network is up the socket is still not connected,
- * the app is asked to close every connection of this page's session
- * (session.closeAllConnections in main.js), which gives WhatsApp's websocket a
- * clean failure at once instead of a silence, and WhatsApp's socket is asked
- * to reconnect -- the call its own Retry now makes. A socket that comes back by
- * itself is left alone; one that does not is helped again a few times, further
- * apart, and then left to WhatsApp.
+ * So the moment the connection comes back -- the browser's online event, or
+ * the machine waking with the network already up -- this asks WhatsApp's
+ * socket once: if it is not connected, the app is asked to close every
+ * connection of this page's session (session.closeAllConnections in main.js),
+ * which gives WhatsApp's websocket a clean failure instead of a silence, and
+ * the socket is asked to reconnect -- the call its own Retry now makes. Like
+ * an interrupt: it runs on the event and only then. There is no timer and no
+ * polling; a wake with no network waits for the online event, and a socket
+ * that is already connected is left alone.
  *
  * Nothing here runs on the QR page, a session WhatsApp has logged out, or a
  * conflict with another device: those are states, not a stuck connection.
@@ -33,13 +33,6 @@
 'use strict';
 
 const registry = require('./registry.js');
-
-/* How long the socket gets to come back by itself after the network does,
-   and the checks after that. Each one that still finds it stuck helps once. */
-const FIRST_MS = 5000;
-const LATER_MS = [10000, 20000, 40000];
-/* A wake whose network is not back yet keeps checking until this long. */
-const GIVE_UP_MS = 180000;
 
 /* WhatsApp's socket states that are not a connection on its way. CONNECTED is
    the answer; the rest are the QR page, a logout, another device having taken
@@ -63,8 +56,7 @@ const isStuck = ({ state, info, mode, online } = {}) => {
   return false;
 };
 
-const start = ({ send, on, log = () => {}, window: view = window,
-                 setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now } = {}) => {
+const start = ({ send, on, log = () => {}, window: view = window } = {}) => {
   const grab = name => registry.grab(view, name);
 
   const socket = () => {
@@ -87,62 +79,30 @@ const start = ({ send, on, log = () => {}, window: view = window,
   const describe = s => [s.state && 'socket ' + s.state, s.info && 'stream ' + s.info]
     .filter(Boolean).join(', ') || 'no state';
 
-  let timer = null;
-  let since = 0;        // when the reason to watch arrived
-  let reason = '';
-  let step = 0;         // which of LATER_MS comes next
-  let helped = 0;
-
-  const stop = () => {
-    if (timer !== null) clearTimer(timer);
-    timer = null;
-  };
-
-  const help = s => {
-    helped++;
-    log('reconnect: still ' + describe(s) + ' ' + Math.round((now() - since) / 1000) +
-        's after ' + reason + '; closing stale connections and reconnecting (' + helped + ')');
-    send('drop-connections');
-    try {
-      const s2 = socket();
-      if (s2 && typeof s2.reconnect === 'function') s2.reconnect();
-    } catch (e) { log('reconnect: WhatsApp refused the reconnect: ' + e.message); }
-  };
-
-  const check = () => {
-    timer = null;
+  /* The connection is back: one look, and one reconnect if it is needed. */
+  const connected = why => {
     const s = read();
     if (!s.online) {
-      /* The network is not back. The browser's online event starts the clock
-         again; this keeps a quiet watch in case that event never comes. */
-      if (now() - since < GIVE_UP_MS) timer = setTimer(check, FIRST_MS);
-      return;
+      log('reconnect: ' + why + ', no network yet; waiting for it to come back');
+      return false;
     }
-    if (!isStuck(s)) {
-      if (helped) log('reconnect: connected again (' + describe(s) + ')');
-      return;
-    }
-    help(s);
-    if (step < LATER_MS.length) timer = setTimer(check, LATER_MS[step++]);
-    else log('reconnect: leaving the connection to WhatsApp');
+    if (!isStuck(s)) return false;
+    log('reconnect: ' + why + ' and WhatsApp is ' + describe(s) +
+        '; closing stale connections and reconnecting now');
+    send('drop-connections');
+    try {
+      const live = socket();
+      if (live && typeof live.reconnect === 'function') live.reconnect();
+    } catch (e) { log('reconnect: WhatsApp refused the reconnect: ' + e.message); }
+    return true;
   };
 
-  const watch = why => {
-    stop();
-    since = now();
-    reason = why;
-    step = 0;
-    helped = 0;
-    log('reconnect: ' + why + '; watching WhatsApp\'s connection');
-    timer = setTimer(check, FIRST_MS);
-  };
-
-  on('woke', () => watch('the machine woke'));
+  on('woke', () => connected('the machine woke'));
   if (typeof view.addEventListener === 'function') {
-    view.addEventListener('online', () => watch('the network came back'));
+    view.addEventListener('online', () => connected('the network came back'));
   }
 
-  return { watch, check: () => { stop(); check(); }, stop };
+  return { connected };
 };
 
-module.exports = { start, isStuck, FIRST_MS, LATER_MS };
+module.exports = { start, isStuck };
