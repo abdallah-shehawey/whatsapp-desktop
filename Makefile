@@ -227,6 +227,7 @@ test:
 	@node tools/test-keys.js
 	@node tools/test-portal-keys.js
 	@node tools/test-bidi.js
+	@node tools/test-phone-numbers.js
 	@node tools/test-wording.js
 	@node tools/test-style.js
 	@node tools/test-themes.js

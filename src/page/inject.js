@@ -27,6 +27,7 @@ const store = require('./store.js');
 const media = require('./media.js');
 const pictures = require('./pictures.js');
 const arabicDigits = require('./arabic-digits.js');
+const phoneNumbers = require('./phone-numbers.js');
 const navigation = require('./navigation.js');
 const motion = require('./motion.js');
 const wallpaper = require('./wallpaper.js');
@@ -63,6 +64,7 @@ const start = ({ send, on }) => {
 
   fixVideo();
   arabicDigits.start();
+  phoneNumbers.start();
   /* Before any of WhatsApp's own scripts, because the rail is drawn once: see
      calling.js. */
   calling.install(window, log);
