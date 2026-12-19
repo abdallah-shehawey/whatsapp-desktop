@@ -323,8 +323,110 @@ const runStuckRead = async () => {
   delete require.cache[require.resolve('../src/page/store.js')];
 };
 
+/*
+ * Issue #31: a reaction not seen yet keeps a mark on its chat after its banner
+ * has gone, kept apart from the unread count, and the banner hands over the
+ * parts the app needs to say it in the desktop's language.
+ */
+const runUnseenReactions = async () => {
+  const wid = id => ({ _serialized: id, server: id.split('@')[1] });
+  const friend = chat('friend@c.us', { formattedTitle: 'Friend' });
+  const quiet = chat('quiet@c.us', { formattedTitle: 'Quiet', mute: { expiration: -1 } });
+  const chats = collection([friend, quiet]);
+  const msgs = collection([]);
+  const reactions = collection([]);
+  const modules = {
+    WAWebChatCollection: { ChatCollection: chats },
+    WAWebMsgCollection: { MsgCollection: msgs },
+    WAWebReactionsCollection: { ReactionsCollection: reactions },
+    WAWebUserPrefsNotifications: {
+      getGlobalNotificationReactionsEnabled: () => true,
+      getGlobalGroupNotificationReactionsEnabled: () => true,
+    },
+  };
+  global.window = { require: name => {
+    if (!(name in modules)) throw new Error('unknown ' + name);
+    return modules[name];
+  } };
+
+  const sent = [];
+  const marks = [];
+  const store = require('../src/page/store.js').start({
+    send: (channel, payload) => sent.push([channel, payload]),
+    log: () => {}, fetchAvatar: async () => '', faceFor: () => '',
+    onReactions: list => marks.push(list),
+  });
+  await wait(1000);
+  check('the store comes up for reactions', store.ready, true);
+  const realNow = Date.now;
+  Date.now = () => realNow() + 10000;
+
+  const row = (chatId, id, senders) => ({
+    id: { fromMe: true, remote: wid(chatId), id, _serialized: 'true_' + chatId + '_' + id },
+    unreadSenders: senders,
+  });
+  const latest = () => marks[marks.length - 1];
+  const counted = () => {
+    const said = sent.filter(([channel]) => channel === 'store-reactions');
+    return said.length ? said[said.length - 1][1].chats : null;
+  };
+
+  msgs.models.push({ id: { fromMe: true, remote: wid('friend@c.us'), id: 'P1', _serialized: 'true_friend@c.us_P1' },
+                     type: 'chat', body: 'see you at five' });
+  const thumbs = row('friend@c.us', 'P1', [{ senderUserJid: wid('friend@c.us'), reactionText: '👍' }]);
+  const beforeReaction = sent.length;
+  reactions.trigger('add', thumbs);
+  await wait(300);
+  check('an unseen reaction marks its chat, with the emoji', latest(), [{ chat: 'friend@c.us', title: 'Friend', emoji: '👍' }]);
+  check('and the app hears how many chats hold one', counted(), 1);
+  check('it is not an unread message', sent.slice(beforeReaction).some(([channel]) => channel === 'store-count'), false);
+  const banner = sent.find(([channel]) => channel === 'store-message');
+  check('the banner carries the emoji for the app to word', banner && banner[1].emoji, '👍');
+  check('and the message it landed on', banner && banner[1].about, 'see you at five');
+
+  /* Seen on the phone: WhatsApp empties unreadSenders and the mark goes. */
+  thumbs.unreadSenders = [];
+  reactions.trigger('change', thumbs);
+  await wait(300);
+  check('seen elsewhere: the mark goes', latest(), []);
+  check('and the app hears none are left', counted(), 0);
+
+  /* Seen by opening the chat here, whatever WhatsApp records. */
+  const heart = row('friend@c.us', 'P2', [{ senderUserJid: wid('friend@c.us'), reactionText: '❤️' }]);
+  reactions.trigger('add', heart);
+  await wait(300);
+  check('a new reaction marks the chat again', latest(), [{ chat: 'friend@c.us', title: 'Friend', emoji: '❤️' }]);
+  friend.active = true;
+  chats.trigger('change:active', friend, true);
+  await wait(300);
+  check('opening the chat takes the mark down', latest(), []);
+  friend.active = false;
+  chats.trigger('change:active', friend, false);
+  reactions.trigger('change', heart);
+  await wait(300);
+  check('and the same reaction does not put it back', latest(), []);
+
+  /* A muted chat is one the user asked not to hear about. */
+  reactions.trigger('add', row('quiet@c.us', 'P3', [{ senderUserJid: wid('quiet@c.us'), reactionText: '😂' }]));
+  await wait(300);
+  check('a muted chat gets no mark', latest(), []);
+
+  /* The last reaction taken back: only the parent message says so. */
+  const laugh = row('friend@c.us', 'P4', [{ senderUserJid: wid('friend@c.us'), reactionText: '😂' }]);
+  reactions.trigger('add', laugh);
+  await wait(300);
+  check('marked for the new one', latest().length, 1);
+  msgs.trigger('change:hasReaction', { id: laugh.id }, false);
+  await wait(300);
+  check('taken back: the mark goes', latest(), []);
+
+  Date.now = realNow;
+  delete require.cache[require.resolve('../src/page/store.js')];
+};
+
 (async () => {
   await run({ withGetter: true });
+  await runUnseenReactions();
   await runFallback();
   await runArchive();
   await runStuckRead();

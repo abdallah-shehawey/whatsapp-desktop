@@ -18,7 +18,7 @@ const { Config, CUSTOM_CSS_PATH, settable } = require('./config.js');
 const desktop = require('./desktop.js');
 const style = require('./style.js');
 const { TrayIcon } = require('./tray.js');
-const { createTranslator, pickLocale, supportedLanguage } = require('./i18n');
+const { createTranslator, pickLocale, supportedLanguage, reactionWords } = require('./i18n');
 const { Banners, askServer: askNotificationServer, sweepAvatars } = require('./notify.js');
 const bidi = require('./bidi.js');
 const { kindOf, pushName, readBody, mediaFromWords } = require('./wording.js');
@@ -418,6 +418,8 @@ const makePage = (account, contents, view) => ({
   /* Chats with something waiting, which is what the rail shows on an account's
      picture -- the same count WhatsApp puts on its own Chats button. */
   waitingChats: 0,
+  /* Chats holding a reaction not seen yet: see wa:store-reactions (issue #31). */
+  unseenReactions: 0,
   lastArrivalAt: 0,
   pageBanners: new Map(),               // page notification id -> the banner raised for it
   /* The conversation on screen and the chats that still have something waiting,
@@ -3068,12 +3070,16 @@ const onTitle = (page, title) => {
 let railCounts = '';
 const refreshUnread = () => {
   let total = 0;
+  let reactions = 0;
   const counts = {};
   for (const page of pages.values()) {
     total += page.unreadMessages === null ? page.unreadChats : page.unreadMessages;
+    reactions += page.unseenReactions || 0;
     counts[page.id] = page.waitingChats;
   }
-  if (tray) tray.setAttention(total > 0);
+  /* A reaction not seen yet marks the tray too, but adds nothing to the count:
+     it is not an unread message (issue #31). */
+  if (tray) tray.setAttention(total > 0 ? true : reactions > 0 ? 'reactions' : false);
   setBadge(total);
   const said = JSON.stringify(counts);
   if (said === railCounts) return;
@@ -3778,6 +3784,14 @@ const announceStoreMessage = (page, note) => {
   if (!page || !note || !note.chat || !note.title) return;
   if (!storeBannersAreOurs(page)) return;
 
+  /* A reaction is described, not quoted, so it is described in the desktop's
+     language: the page hands over who, with what and to which message, and the
+     words come from src/i18n.js (issue #31). */
+  if (note.why === 'reaction' && typeof note.emoji === 'string' && note.emoji.trim()) {
+    const words = reactionWords(desktopLocale(), note.emoji, typeof note.about === 'string' ? note.about : '');
+    note = { ...note, text: words.text, redacted: words.redacted };
+  }
+
   page.chatTitles.set(note.chat, note.title);
   if (page.chatTitles.size > 512) page.chatTitles.delete(page.chatTitles.keys().next().value);
 
@@ -4437,6 +4451,9 @@ const wireIpc = () => {
     /* Before the early return: storeLive outlives a reload, and the boot watch
        needs to hear from every WhatsApp that comes up. */
     if (ready && page.connection) page.connection.ready();
+    /* A store that has just come up has not reported any reactions yet; what
+       the last one said went with it. */
+    if (page.unseenReactions) { page.unseenReactions = 0; refreshUnread(); }
     if (ready === page.storeLive) return;
     page.storeLive = ready;
     if (!ready) {
@@ -4570,6 +4587,17 @@ const wireIpc = () => {
                 page.chatTitles.get(state.chat) || state.chat || 'a chat',
                 String(state.msg).startsWith('reaction') ? 'the reaction is gone'
                                                          : 'the message was deleted');
+  });
+
+  /* How many chats hold a reaction the user has not seen (issue #31). Not
+     unread messages, so the number on the launcher stays as it is; the tray
+     is marked for them, and says why. See src/page/reaction-marks.js for the
+     mark on the chat's row. */
+  ipcMain.on('wa:store-reactions', (event, state) => {
+    const page = pageFor(event.sender);
+    if (!page || !state) return;
+    page.unseenReactions = Number(state.chats) || 0;
+    refreshUnread();
   });
 
   ipcMain.on('wa:store-count', (event, count) => {

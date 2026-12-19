@@ -237,7 +237,7 @@ class ElectronTray {
      build another, for a change that never touched a single item of it. */
   renderIcon() {
     if (!this.tray) return;
-    this.tray.setToolTip(this.unread ? this.t('{{title}} — unread messages', { title: this.title }) : this.title);
+    this.tray.setToolTip(this.unread ? this.t(this.unread === 'reactions' ? '{{title}} — unseen reactions' : '{{title}} — unread messages', { title: this.title }) : this.title);
     this.tray.setImage(this.unread ? this.icons.attention : this.icons.normal);
   }
 
@@ -258,7 +258,11 @@ class ElectronTray {
   /* Marked, never counted: WhatsApp's own title counts unread CHATS, not
      messages, so a number drawn from it would be wrong for exactly the case a
      number is wanted. The state is kept whether or not there is an icon to draw
-     it on yet, because a host arriving later renders from it. */
+     it on yet, because a host arriving later renders from it.
+   *
+   * `unread` is false, true for unread messages, or 'reactions' when all that
+   * waits is a reaction not seen yet (issue #31): the same mark on the icon,
+   * and a tooltip that says which. */
   setAttention(unread) {
     if (unread === this.unread) return;
     this.unread = unread;

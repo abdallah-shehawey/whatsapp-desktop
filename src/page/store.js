@@ -100,7 +100,7 @@ const PENDING = 'ciphertext';
    `case "call_log"` among the message types it writes a body for. */
 const CALL = 'call_log';
 
-const start = ({ send, log, fetchAvatar, faceFor, readCheckMs = 12000 }) => {
+const start = ({ send, log, fetchAvatar, faceFor, onReactions = () => {}, readCheckMs = 12000 }) => {
   /* `window` itself is checked, not just the registry on it. This module is a
      plain CommonJS file and the test rig loads it as one, outside the sandbox it
      builds for the page -- so the first thing it meets is a world with no window
@@ -1074,6 +1074,61 @@ const start = ({ send, log, fetchAvatar, faceFor, readCheckMs = 12000 }) => {
     } catch (e) { return; }
     if (!parentKey || !chatId) return;
     dropReactions(parentKey, chatId);
+    if (unseen.delete(parentKey)) sayUnseen();
+  };
+
+  /* ------------------------------------------------ reactions not seen yet */
+
+  /* Issue #31: once a reaction's banner has gone, nothing in the window said
+     it was there. Which of the user's messages still hold an unseen reaction,
+     by message, kept from the same unreadSenders the banners are withdrawn
+     on: seen here, seen on the phone or taken back, it leaves the list.
+     Opening the chat counts as seeing it too, whatever WhatsApp records. */
+  const unseen = new Map();           // parent key -> { chat, wid, seats: Map(seat -> emoji) }
+  const seen = new Set();             // seat + emoji the user has opened the chat on
+  let unseenTimer = 0;
+  let unseenSaid = '';
+
+  /* The chats that get the mark on their row and on the tray: the ones a
+     reaction banner would be raised for, minus the one on screen. */
+  const sayUnseen = () => {
+    if (unseenTimer) return;
+    unseenTimer = setTimeout(() => {
+      unseenTimer = 0;
+      if (!S) return;
+      const byChat = new Map();
+      for (const entry of unseen.values()) {
+        const chat = chatOf(entry.wid);
+        if (!chat || onScreen(chat)) continue;
+        if (!wanted(chat) || !reactionsWanted(chat) || isMuted(chat) || archivedQuietForReaction(chat)) continue;
+        const emojis = [...entry.seats.values()];
+        if (!emojis.length) continue;
+        /* The name as the chat list draws it, which is what the row is found
+           by: formattedTitle, not the address-book ladder a banner uses. */
+        let title = '';
+        try { title = String(chat.formattedTitle || '').trim(); } catch (e) {}
+        byChat.set(entry.chat, { chat: entry.chat, title: title || titleOf(chat), emoji: emojis[emojis.length - 1] });
+      }
+      const list = [...byChat.values()];
+      const key = JSON.stringify(list);
+      if (key === unseenSaid) return;
+      unseenSaid = key;
+      onReactions(list);
+      send('store-reactions', { chats: list.length });
+    }, 250);
+  };
+
+  /* The chat opened: every reaction waiting in it has been seen. */
+  const sawChat = chatId => {
+    let changed = false;
+    for (const [parentKey, entry] of [...unseen]) {
+      if (entry.chat !== chatId) continue;
+      for (const [seat, emoji] of entry.seats) seen.add(seat + SEP + emoji);
+      unseen.delete(parentKey);
+      changed = true;
+    }
+    if (seen.size > 512) seen.delete(seen.values().next().value);
+    if (changed) sayUnseen();
   };
 
   const reaction = async row => {
@@ -1102,6 +1157,7 @@ const start = ({ send, log, fetchAvatar, faceFor, readCheckMs = 12000 }) => {
      * back by whoever left it.
      */
     const live = new Set();
+    const waiting = new Map();
     for (const sender of senders) {
       try {
         /* A reaction taken back does NOT leave unreadSenders. WhatsApp keeps the
@@ -1111,8 +1167,23 @@ const start = ({ send, log, fetchAvatar, faceFor, readCheckMs = 12000 }) => {
            nothing would ever take down. The text is what says a reaction is
            still there. */
         if (!String(sender.reactionText || '').trim()) continue;
-        live.add(parentKey + '|' + widOf(sender.senderUserJid));
+        const seat = parentKey + '|' + widOf(sender.senderUserJid);
+        live.add(seat);
+        const emoji = String(sender.reactionText).trim();
+        if (!seen.has(seat + SEP + emoji)) waiting.set(seat, emoji);
       } catch (e) {}
+    }
+    /* What is still unseen on this message, for the mark on the row. A reaction
+       landing in the chat the user is reading is seen as it lands. */
+    {
+      const here = chatOf(row.id.remote);
+      if (here && onScreen(here)) {
+        for (const [seat, emoji] of waiting) seen.add(seat + SEP + emoji);
+        waiting.clear();
+      }
+      if (waiting.size) unseen.set(parentKey, { chat: chatId, wid: row.id.remote, seats: waiting });
+      else unseen.delete(parentKey);
+      sayUnseen();
     }
     for (const [seat, emoji] of [...reacted]) {
       if (!seat.startsWith(parentKey + '|') || live.has(seat)) continue;
@@ -1177,6 +1248,11 @@ const start = ({ send, log, fetchAvatar, faceFor, readCheckMs = 12000 }) => {
         mark: '',
         text: said,
         redacted: emoji + ' Reaction',
+        /* The parts, so the app can say it in the desktop's language: "reacted"
+           reached a Spanish desktop in English (issue #31). text and redacted
+           above are the English, for an app that does not read these. */
+        emoji,
+        about,
         mention: false,
         muted: false,
         avatar: await pictureFor(chat),
@@ -1494,7 +1570,11 @@ const start = ({ send, log, fetchAvatar, faceFor, readCheckMs = 12000 }) => {
       }
       send('store-active', { chat: widOf(chat && chat.id) });
       if (focused) scheduleRead();
+      sawChat(widOf(chat && chat.id));
     });
+    /* A chat muted or unmuted takes its mark with it. */
+    chats.on('change:mute.expiration', sayUnseen);
+    chats.on('change:archive', sayUnseen);
 
     if (reactions && typeof reactions.on === 'function') {
       /* Three events and one handler, because all three ask the same question:
@@ -1658,7 +1738,11 @@ const start = ({ send, log, fetchAvatar, faceFor, readCheckMs = 12000 }) => {
     setFocus: value => {
       const was = focused;
       focused = !!value;
-      if (S && focused && !was) { sayActive(); scheduleRead(); }
+      if (S && focused && !was) {
+        sayActive(); scheduleRead();
+        const active = activeChat();
+        if (active) sawChat(active);
+      }
     },
     setEnabled: value => { enabled = !!value; },
   };

@@ -17,7 +17,7 @@
  */
 const fs = require('fs');
 const path = require('path');
-const { createTranslator, pickLocale, supportedLanguage, translations } = require('../src/i18n.js');
+const { createTranslator, pickLocale, supportedLanguage, translations, reactionWords } = require('../src/i18n.js');
 
 const read = name => fs.readFileSync(path.join(__dirname, '..', 'src', name), 'utf8');
 const spanish = translations.es;
@@ -232,6 +232,26 @@ check('and says what language it is in', inSpanish.lang, 'es');
 const inEnglish = runPanel('en');
 check('in English the page is not touched', inEnglish.text, '\n      Quit\n    ');
 check('nor its titles', inEnglish.title, 'Close');
+
+/* ---------------------------------------------------- reaction banners */
+
+/* Issue #31: "reacted" reached a Spanish desktop in English. The tray's
+   tooltip picks its sentence with a ternary, which the t(…) scan above cannot
+   read, so its two keys are named here. */
+for (const key of ['{{title}} — unseen reactions', '{{title}} — unread messages',
+                   'reacted {{emoji}} to: {{about}}', 'reacted {{emoji}} to your message', '{{emoji}} Reaction']) {
+  check('Spanish has "' + key + '"', Object.hasOwn(spanish, key), true);
+}
+check('a reaction in Spanish, in the words the report asked for',
+      reactionWords('es_ES.UTF-8', '\u{1F44D}', '').text, 'reaccionó con \u{1F44D} a tu mensaje');
+check('with the message it landed on',
+      reactionWords('es', '\u2764\uFE0F', 'nos vemos').text, 'reaccionó con \u2764\uFE0F a tu mensaje: nos vemos');
+check('and with message text hidden',
+      reactionWords('es-MX', '\u{1F602}').redacted, 'Reacción \u{1F602}');
+check('English keeps its words',
+      reactionWords('en_US.UTF-8', '\u{1F602}', 'hola').text, 'reacted \u{1F602} to: hola');
+check('a message is put in as it is, never read as a template',
+      reactionWords('en', '\u{1F44D}', '{{emoji}} $& costs').text, 'reacted \u{1F44D} to: {{emoji}} $& costs');
 
 if (failures) {
   console.log(`\n${failures} translation check(s) failed`);

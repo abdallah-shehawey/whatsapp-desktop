@@ -234,6 +234,19 @@ span.selectable-text.copyable-text[data-wa-phone-number] {
 html[dir="rtl"] span.selectable-text.copyable-text[data-wa-phone-number] {
   text-align: right !important;
 }
+/* A reaction not seen yet in this chat -- marked by src/page/reaction-marks.js
+   with the emoji itself, because CSS cannot know which (issue #31). It stands
+   in front of the name, where a long name's ellipsis cannot cut it off, and
+   is gone once the reaction is seen. It is not the unread number and does not
+   look like it. */
+#pane-side span[title][data-wa-reaction]::before {
+  content: attr(data-wa-reaction);
+  display: inline-block;
+  margin-inline-end: 0.3em;
+  font-size: 0.9em;
+  line-height: 1;
+  vertical-align: baseline;
+}
 /*
  * FOUR, and it is the last line of every message: the piece WhatsApp leaves
  * INLINE, which is the one line above that cannot place itself.

@@ -10,6 +10,12 @@ const spanish = {
   'About {{title}} — {{version}} is out': 'Acerca de {{title}} — disponible la versión {{version}}',
   'Quit': 'Salir',
   '{{title}} — unread messages': '{{title}} — mensajes sin leer',
+  '{{title}} — unseen reactions': '{{title}} — reacciones sin ver',
+  /* A reaction banner: the name in front of it is the person who reacted, and
+     the message reacted to follows the colon (issue #31). */
+  'reacted {{emoji}} to: {{about}}': 'reaccionó con {{emoji}} a tu mensaje: {{about}}',
+  'reacted {{emoji}} to your message': 'reaccionó con {{emoji}} a tu mensaje',
+  '{{emoji}} Reaction': 'Reacción {{emoji}}',
   "WhatsApp Settings": "Ajustes de WhatsApp",
   "WhatsApp Fonts": "Fuentes de WhatsApp",
   "About WhatsApp": "Acerca de WhatsApp",
@@ -202,4 +208,23 @@ const createTranslator = locale => {
   };
 };
 
-module.exports = { createTranslator, pickLocale, supportedLanguage, translations };
+/*
+ * The words of a reaction banner, in the desktop's language (issue #31). The
+ * page knows who reacted, with what, and to which message; this says it. The
+ * name goes in front of the line elsewhere (bidi.did), with a space and no
+ * colon, so every template starts with the verb: "Mega reacted 😂 to: hola",
+ * "Mega reaccionó con 😂 a tu mensaje: hola". `redacted` is the line used when
+ * banners hide message text, so it leaves the message out.
+ */
+const reactionWords = (locale, emoji, about = '') => {
+  const t = createTranslator(locale);
+  const what = String(emoji || '').trim();
+  const message = String(about || '').trim();
+  return {
+    text: message ? t('reacted {{emoji}} to: {{about}}', { emoji: what, about: message })
+                  : t('reacted {{emoji}} to your message', { emoji: what }),
+    redacted: t('{{emoji}} Reaction', { emoji: what }),
+  };
+};
+
+module.exports = { createTranslator, pickLocale, supportedLanguage, translations, reactionWords };

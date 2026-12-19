@@ -372,6 +372,7 @@ const sandbox = {
     if (name === './pictures.js') return require('../src/page/pictures.js');
     if (name === './arabic-digits.js') return require('../src/page/arabic-digits.js');
     if (name === './phone-numbers.js') return require('../src/page/phone-numbers.js');
+    if (name === './reaction-marks.js') return require('../src/page/reaction-marks.js');
     if (name === './navigation.js') return require('../src/page/navigation.js');
     if (name === './motion.js') return require('../src/page/motion.js');
     if (name === './wallpaper.js') return require('../src/page/wallpaper.js');
