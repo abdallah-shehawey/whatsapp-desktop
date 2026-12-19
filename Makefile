@@ -214,6 +214,7 @@ screenshots:
 test:
 	@node tools/test-relaunch.js
 	@node tools/test-connection.js
+	@node tools/test-reconnect.js
 	@node tools/test-inject.js
 	@node tools/test-store.js
 	@node tools/test-registry.js

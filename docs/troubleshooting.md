@@ -42,6 +42,15 @@ Some Wayland compositors give a black screen share. Set
 Some graphics drivers hang with GPU acceleration. Set
 `[system] hardware-acceleration = false`, then restart the client.
 
+## "Connecting to WhatsApp…" stays up after waking from sleep
+
+The connections the client had open die while the computer sleeps or
+hibernates, and nothing notices until they time out. If WhatsApp still isn't
+connected a few seconds after the network comes back, the client closes those
+connections and asks WhatsApp to reconnect. It tries a few times over about a
+minute, then leaves it to WhatsApp. Run `whatsapp-desktop 2>&1 | grep
+reconnect:` to see each step.
+
 ## Global shortcuts don't work
 
 If the desktop has already assigned the same key combination to something else,

@@ -2097,6 +2097,11 @@ const createWindow = () => {
      account. */
   const retryAll = () => { for (const one of pages.values()) if (one.connection) one.connection.retryNow(); };
   powerMonitor.on('resume', retryAll);
+  /* And a WhatsApp that did load is told the machine woke, so it can watch its
+     own socket come back -- see src/page/reconnect.js (issue #32). */
+  powerMonitor.on('resume', () => {
+    for (const one of pages.values()) if (alive(one)) one.contents.send('wa:woke');
+  });
   win.on('show', retryAll);
 
   /* ------------------------------------------------------ closing and hiding */
@@ -3900,6 +3905,22 @@ const fromPanel = event => sentBy(event, settingsWin, fontsWin);
 
 const wireIpc = () => {
   ipcMain.on('wa:log', (event, message) => console.log('page: %s', message));
+
+  /* Issue #32: a page whose WhatsApp is still not connected a few seconds after
+     the network came back, out of a sleep. Its session's connections died with
+     the sleep and nothing has noticed yet; closing them gives WhatsApp's
+     websocket a failure it can act on now instead of minutes from now. Only
+     WhatsApp's own pages ask, and only for their own session. See
+     src/page/reconnect.js. */
+  ipcMain.on('wa:drop-connections', event => {
+    const page = pageFor(event.sender);
+    if (!alive(page)) return;
+    const ses = page.contents.session;
+    if (!ses || typeof ses.closeAllConnections !== 'function') return;
+    console.log('closing the stale connections of %s after a wake',
+                page.id === MAIN ? 'the window\'s WhatsApp' : 'another account');
+    ses.closeAllConnections().catch(err => console.warn('could not close connections: %s', err.message));
+  });
 
   /* One small response at document-start, before either loading screen paints.
      The preload installs the current palette; waiting for did-finish-load lets
