@@ -243,6 +243,7 @@ test:
 	@node tools/test-downloads.js
 	@node tools/test-tray.js
 	@node tools/test-window.js
+	@node tools/test-unmaximise.js
 	@node tools/test-x11.js
 	@node tools/test-display.js
 	@node tools/test-desktop.js

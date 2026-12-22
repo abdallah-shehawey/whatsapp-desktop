@@ -18,10 +18,13 @@
  * of the chat list in its corner for a frame and back. From a connection of
  * its own, the request goes past Chromium and nothing is drawn.
  *
- * Only what the resize and XSettings wait need is here: a local display, the
- * MIT-MAGIC-COOKIE-1 that every desktop's Xauthority carries. No extensions, no
- * events, no big-endian server -- the byte order is the client's to choose,
- * and this one chooses little-endian.
+ * Beside it are the wait for XSettings, and what src/unmaximise.js asks for: a
+ * window's bounds, and whether the pointer is dragging it.
+ *
+ * Only what these need is here: a local display, the MIT-MAGIC-COOKIE-1 that
+ * every desktop's Xauthority carries. No extensions, no events, no big-endian
+ * server -- the byte order is the client's to choose, and this one chooses
+ * little-endian.
  */
 'use strict';
 
@@ -102,8 +105,12 @@ const setupRequest = cookie => {
 };
 
 const OP = { GET_WINDOW_ATTRIBUTES: 3, CONFIGURE_WINDOW: 12, INTERN_ATOM: 16,
-             GET_PROPERTY: 20, GET_SELECTION_OWNER: 23, GET_INPUT_FOCUS: 43 };
+             GET_PROPERTY: 20, GET_SELECTION_OWNER: 23, QUERY_POINTER: 38, GET_INPUT_FOCUS: 43 };
+/* The five mouse buttons, in the state a pointer is answered with. */
+const BUTTONS = 0x1f00;
 const VIEWABLE = 2;
+const CONFIGURE_X = 0x1;
+const CONFIGURE_Y = 0x2;
 const CONFIGURE_WIDTH = 0x4;
 const CONFIGURE_HEIGHT = 0x8;
 
@@ -279,6 +286,16 @@ const waitForXSettings = async ({ display, within = 5000, every = 40 } = {}) => 
   }
 };
 
+/* A ConfigureWindow, which goes to the window manager. Nothing comes back for
+   one but an error, so a round trip follows it: an error for it -- the window
+   gone in between -- has arrived by the time it is asked about. */
+const configure = async (connection, xid, mask, values) => {
+  const sent = connection.send(request(OP.CONFIGURE_WINDOW, 0, [xid, mask, ...values]));
+  await connection.ask(request(OP.GET_INPUT_FOCUS, 0, []));
+  const error = connection.errors.get(sent);
+  if (error) throw error;
+};
+
 /*
  * The size `xid` goes back to when it is un-maximised, told to the window
  * manager once it has the window up maximised -- and only then.
@@ -312,13 +329,7 @@ const sizeToUnmaximiseTo = async (xid, width, height, { display, within = 3000, 
         const count = reply[1] === 32 ? reply.readUInt32LE(16) : 0;
         const atoms = new Set(Array.from({ length: count }, (_, i) => reply.readUInt32LE(32 + i * 4)));
         if (!atoms.has(vert) || !atoms.has(horz)) return 'not maximised';
-        const sent = connection.send(request(OP.CONFIGURE_WINDOW, 0,
-          [xid, CONFIGURE_WIDTH | CONFIGURE_HEIGHT, width, height]));
-        /* A round trip, so that an error for the resize -- the window gone in
-           between -- has arrived by the time it is asked about. */
-        await connection.ask(request(OP.GET_INPUT_FOCUS, 0, []));
-        const error = connection.errors.get(sent);
-        if (error) throw error;
+        await configure(connection, xid, CONFIGURE_WIDTH | CONFIGURE_HEIGHT, [width, height]);
         return 'sent';
       }
       if (Date.now() >= until) return 'not up';
@@ -329,4 +340,50 @@ const sizeToUnmaximiseTo = async (xid, width, height, { display, within = 3000, 
   }
 };
 
-module.exports = { sizeToUnmaximiseTo, waitForXSettings, displayNumber, findCookie };
+/* Where a window goes, asked past Chromium for the same reason as above: a
+   window manager may turn this down without a word, or take half a second over
+   it, and Chromium would have the page at the new size all the while. */
+const moveResize = async (xid, { x, y, width, height }, { display } = {}) => {
+  const connection = await connect(display);
+  try {
+    await configure(connection, xid, CONFIGURE_X | CONFIGURE_Y | CONFIGURE_WIDTH | CONFIGURE_HEIGHT,
+                    [x, y, width, height]);
+  } finally {
+    connection.close();
+  }
+};
+
+/*
+ * Whether a mouse button is held, and how far the pointer went, in pixels,
+ * until none was.
+ *
+ * Asked as a window leaves maximised, to tell the ways apart. Pulled out by its
+ * title bar it is under a held button, which goes on moving, and where it ends
+ * up is the owner's choice. Un-maximised from its button, the keyboard or a
+ * double click, the pointer stands still and is let go at once, if it was held
+ * at all. The page cannot say: the title bar is the window manager's, and so is
+ * the pointer while it drags a window.
+ *
+ * The travel is null when a button is still held after `within` ms.
+ */
+const untilLetGo = async (xid, { display, within = 10000, every = 40 } = {}) => {
+  const connection = await connect(display);
+  try {
+    const until = Date.now() + within;
+    let first = null;
+    for (;;) {
+      const reply = await connection.ask(request(OP.QUERY_POINTER, 0, [xid]));
+      const now = { x: reply.readInt16LE(16), y: reply.readInt16LE(18),
+                    held: (reply.readUInt16LE(24) & BUTTONS) !== 0 };
+      first = first || now;
+      if (!now.held)
+        return { held: first.held, travel: Math.round(Math.hypot(now.x - first.x, now.y - first.y)) };
+      if (Date.now() >= until) return { held: true, travel: null };
+      await sleep(every);
+    }
+  } finally {
+    connection.close();
+  }
+};
+
+module.exports = { sizeToUnmaximiseTo, moveResize, untilLetGo, waitForXSettings, displayNumber, findCookie };

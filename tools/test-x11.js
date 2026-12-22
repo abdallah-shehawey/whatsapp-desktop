@@ -9,7 +9,8 @@ const fs = require('fs');
 const net = require('net');
 const os = require('os');
 const path = require('path');
-const { sizeToUnmaximiseTo, waitForXSettings, displayNumber, findCookie } = require('../src/x11.js');
+const { sizeToUnmaximiseTo, moveResize, untilLetGo, waitForXSettings, displayNumber,
+        findCookie } = require('../src/x11.js');
 
 let failures = 0;
 const check = (label, got, want) => {
@@ -62,7 +63,8 @@ check('nor is no display at all', displayNumber(undefined), null);
 /*
  * The fake server. `script` answers what the window looks like on each poll:
  * an array of { mapped, maximised } consumed one per GetWindowAttributes, the
- * last one repeated.
+ * last one repeated. `pointer` is the same for where the pointer is, each
+ * [x, y, state] with the buttons and modifiers held in the state.
  */
 const NUMBER = '987';
 const COOKIE = Buffer.from('0123456789abcdef');
@@ -70,8 +72,9 @@ const WINDOW = 0x400004;
 const ATOMS = { _NET_WM_STATE: 300, _NET_WM_STATE_MAXIMIZED_VERT: 301, _NET_WM_STATE_MAXIMIZED_HORZ: 302,
                 _XSETTINGS_S0: 303, _XSETTINGS_SETTINGS: 304 };
 
-const serve = (script, { cookie = COOKIE, settingsAfter = Infinity, stallSettings = false } = {}) => new Promise(resolve => {
-  const seen = { configures: [], polls: 0, settingsReads: 0, setup: null };
+const serve = (script, { cookie = COOKIE, settingsAfter = Infinity, stallSettings = false,
+                         pointer = [[0, 0, 0]] } = {}) => new Promise(resolve => {
+  const seen = { configures: [], polls: 0, settingsReads: 0, pointerReads: 0, setup: null };
   const server = net.createServer(socket => {
     /* A client that gives up at its deadline hangs up mid-reply. */
     socket.on('error', () => {});
@@ -153,9 +156,9 @@ const serve = (script, { cookie = COOKIE, settingsAfter = Infinity, stallSetting
           reply(value, out => { out[1] = 32; out.writeUInt32LE(4, 8); out.writeUInt32LE(atoms.length, 16); });
         } else if (opcode === 12) {
           const window = request.readUInt32LE(4);
-          seen.configures.push({ window, mask: request.readUInt16LE(8),
-                                 size: [request.readUInt32LE(12), request.readUInt32LE(16)],
-                                 afterPolls: seen.polls });
+          const values = [];
+          for (let at = 12; at < request.length; at += 4) values.push(request.readInt32LE(at));
+          seen.configures.push({ window, mask: request.readUInt16LE(8), values, afterPolls: seen.polls });
           if (window !== WINDOW) {
             const error = Buffer.alloc(32);
             error[0] = 0;
@@ -164,6 +167,14 @@ const serve = (script, { cookie = COOKIE, settingsAfter = Infinity, stallSetting
             error[10] = 12;
             socket.write(error);
           }
+        } else if (opcode === 38) {
+          const [x, y, state] = pointer[Math.min(seen.pointerReads++, pointer.length - 1)];
+          reply(Buffer.alloc(0), out => {
+            out[1] = 1;
+            out.writeInt16LE(x, 16);
+            out.writeInt16LE(y, 18);
+            out.writeUInt16LE(state, 24);
+          });
         } else if (opcode === 43) {
           reply(Buffer.alloc(0));
         }
@@ -198,7 +209,7 @@ const run = async () => {
           seen.setup, { order: 'l', major: 11, name: 'MIT-MAGIC-COOKIE-1', data: COOKIE.toString() });
     check('a window that comes up maximised is told its own size', result, 'sent');
     check('and only once the server says it is up, never before',
-          seen.configures, [{ window: WINDOW, mask: 0xc, size: [1600, 968], afterPolls: 3 }]);
+          seen.configures, [{ window: WINDOW, mask: 0xc, values: [1600, 968], afterPolls: 3 }]);
   }
   {
     const { result, seen } = await attempt([{ mapped: true, maximised: false }]);
@@ -220,6 +231,47 @@ const run = async () => {
     check('a refused connection says why and sends nothing',
           [result, seen.configures.length],
           ['error: the X server refused the connection: No protocol specified', 0]);
+  }
+  /* Its own bounds, for a window that is out of maximised: at once, whatever it
+     looks like, and at a place that may be left of the first monitor. */
+  for (const [what, xid] of [['a window', WINDOW], ['one that is gone', WINDOW + 1]]) {
+    const { server, seen } = await serve([]);
+    let result = 'asked';
+    try {
+      await moveResize(xid, { x: -300, y: 40, width: 1300, height: 800 }, { display });
+    } catch (error) {
+      result = error.message;
+    }
+    await new Promise(resolve => server.close(resolve));
+    check(`${what} is asked to be moved and resized in one request` + (xid === WINDOW ? '' : ', and the error is reported'),
+          [seen.configures[0].mask, seen.configures[0].values, xid === WINDOW ? result : /^X error 3/.test(result)],
+          [0xf, [-300, 40, 1300, 800], xid === WINDOW ? 'asked' : true]);
+  }
+
+  /* The pointer, asked about as a window leaves maximised: under a held button
+     it is dragging it, and what it is asked for is told once the button is up. */
+  const LEFT = 0x100;
+  const SUPER = 0x40;
+  for (const [what, pointer, want, reads] of [
+    ['no button held is no drag', [[1700, 12, 0]], { held: false, travel: 0 }, 1],
+    ['a key held is not a button', [[1700, 12, SUPER]], { held: false, travel: 0 }, 1],
+    ['a click is a button that is let go where it was pressed',
+     [[1700, 12, LEFT], [1701, 12, LEFT], [1701, 12, 0]], { held: true, travel: 1 }, 3],
+    ['a drag is how far it went until it was let go',
+     [[1700, 12, LEFT], [1500, 90, LEFT], [1400, 412, LEFT | SUPER], [1400, 412, SUPER]], { held: true, travel: 500 }, 4],
+    ['off the left of the first monitor too', [[100, 12, LEFT], [-200, 412, 0]], { held: true, travel: 500 }, 2],
+    ['a button never let go is not waited for forever', [[1700, 12, LEFT]], { held: true, travel: null }, null],
+  ]) {
+    const { server, seen } = await serve([], { pointer });
+    let result;
+    try {
+      result = await untilLetGo(WINDOW, { display, within: 100, every: 5 });
+    } catch (error) {
+      result = 'error: ' + error.message;
+    }
+    await new Promise(resolve => server.close(resolve));
+    check(`the pointer: ${what}`, [result, reads === null ? seen.pointerReads > 3 : seen.pointerReads],
+          [want, reads === null ? true : reads]);
   }
   {
     const { server, seen } = await serve([], { settingsAfter: 3 });

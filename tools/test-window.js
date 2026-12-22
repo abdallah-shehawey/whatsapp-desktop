@@ -35,6 +35,8 @@ const build = ({ wayland = true, strategy = 'auto', values = {} } = {}) => {
   let nextTimer = 0;
   const timers = new Map();
   const calls = [];
+  /* What unmaximise.js hears of the window; its own work is in test-unmaximise.js. */
+  const way = { wentUp: 0, settled: 0, pending: false, options: null };
   const state = { visible: false, minimized: false, focused: false, destroyed: false, maximized: false };
   const win = new EventEmitter();
   Object.assign(win, {
@@ -44,7 +46,7 @@ const build = ({ wayland = true, strategy = 'auto', values = {} } = {}) => {
     isDestroyed: () => state.destroyed,
     isMaximized: () => state.maximized,
     isFullScreen: () => false,
-    getBounds: () => ({ x: 0, y: 0, width: 958, height: 1047 }),
+    getBounds: () => state.bounds || { x: 0, y: 0, width: 958, height: 1047 },
     getNormalBounds: () => ({ x: 0, y: 0, width: 958, height: 1047 }),
     hide() {
       calls.push('hide');
@@ -101,6 +103,11 @@ const build = ({ wayland = true, strategy = 'auto', values = {} } = {}) => {
       calls.push(`x11 ${xid.toString(16)} ${width}x${height}`);
       return Promise.resolve('sent');
     } },
+    unmaximise: { create: options => {
+      way.options = options;
+      return { wentUp: window => { if (window === win) way.wentUp++; }, pending: () => way.pending,
+               settle: () => { way.settled++; } };
+    } },
     Date: { now: () => now },
     setTimeout(fn, delay) {
       const id = ++nextTimer;
@@ -133,7 +140,7 @@ const build = ({ wayland = true, strategy = 'auto', values = {} } = {}) => {
   const focus = () => { state.focused = true; win.emit('focus'); };
   const blur = () => { state.focused = false; win.emit('blur'); };
   const minimize = () => { state.minimized = true; state.focused = false; win.emit('minimize'); };
-  return { ...context.controls, state, calls, tick, showEvent: show, focus, blur, minimize,
+  return { ...context.controls, state, calls, way, tick, showEvent: show, focus, blur, minimize,
            values, saves: () => saves };
 };
 
@@ -391,7 +398,7 @@ const build = ({ wayland = true, strategy = 'auto', values = {} } = {}) => {
   /* Two monitors side by side: the primary on the left, a larger one right of it. */
   const left = { id: 1, scaleFactor: 1, workArea: { x: 0, y: 0, width: 1920, height: 1080 } };
   const right = { id: 2, scaleFactor: 1, workArea: { x: 1920, y: 0, width: 2560, height: 1373 } };
-  const close = ({ remember = true, maximized = false, noted = true, visible = true,
+  const close = ({ remember = true, maximized = false, noted = true, visible = true, leaving = false,
                    was = {}, chosen = null, page = 1, wayland = true, normalAt = [2100, 100] } = {}) => {
     const values = Object.assign({ 'window.remember-size': remember, 'window.maximized': false,
                                    'window.width': 1200, 'window.height': 800, 'view.zoom': 1 }, was);
@@ -423,6 +430,7 @@ const build = ({ wayland = true, strategy = 'auto', values = {} } = {}) => {
       calls.push(`x11 ${xid.toString(16)} ${width}x${height}`);
       return Promise.resolve('sent');
     } },
+      unmaximise: { create: () => ({ pending: () => leaving }) },
     });
     vm.runInContext(controller + '\nglobalThis.keep = keepWindowState;' +
                     '\nglobalThis.note = noteNormalBounds;' +
@@ -459,6 +467,15 @@ const build = ({ wayland = true, strategy = 'auto', values = {} } = {}) => {
         close({ visible: false, chosen: 1.1,
                 was: { 'window.maximized': true, 'window.width': 958, 'window.height': 1047 } }),
         { size: [958, 1047], maximized: true, zoom: 1.1, saves: 1 });
+  /* What KWin gives a window that went up maximised is the width of the screen.
+     It has its own back a moment later, see unmaximise.js; written down now,
+     the client would open that wide from then on. */
+  check('a window on its way out of maximised is not written down as it is just then',
+        close({ leaving: true, chosen: 1.1, was: { 'window.maximized': true } }),
+        { size: [1200, 800], maximized: true, zoom: 1.1, saves: 1 });
+  check('and still is as maximised, for as long as it is',
+        close({ leaving: true, maximized: true, chosen: 1.1, noted: false }),
+        { size: [2560, 1373], maximized: true, zoom: 1.1, saves: 1 });
   check('a window already written down as it is writes nothing',
         close({ maximized: true, chosen: 1.1, was: { 'window.maximized': true, 'window.width': 958,
                                                      'window.height': 1047, 'view.zoom': 1.1 } }),
@@ -506,6 +523,8 @@ const build = ({ wayland = true, strategy = 'auto', values = {} } = {}) => {
     const context = vm.createContext({
       config: { get: key => values[key] === undefined ? '' : values[key] },
       onWayland: wayland,
+      x11: {},
+      unmaximise: { create: () => ({}) },
       electronScreen: {
         getPrimaryDisplay: () => ({ ...left, workAreaSize: { width: 1920, height: 1080 } }),
         getAllDisplays: () => [left, right],
@@ -555,8 +574,60 @@ const build = ({ wayland = true, strategy = 'auto', values = {} } = {}) => {
   for (let i = 0; i < 20; i++) { t.keepSoon(); t.tick(20); }
   check('a stream of changes is not written while it is still coming',
         t.saves(), 0);
+  check('nor is a window on its way out of maximised looked at yet', t.way.settled, 0);
   t.tick(600);
   check('and is written once it has settled', [t.saves(), t.values['window.width']], [1, 958]);
+  check('after unmaximise.js has had its look at it', t.way.settled, 1);
+}
+
+/* The bounds a maximised window goes back to are the ones it had when it last
+   stood still. xfwm4 makes a window the size of the screen before it says that
+   it is maximised, and noted as it came that was the size it went back to. */
+{
+  const t = build({ wayland: false });
+  const own = { x: 100, y: 50, width: 958, height: 1047 };
+  const right = { workArea: { x: 1920, y: 0, width: 2560, height: 1373 } };
+  t.showEvent();
+  t.state.bounds = own;
+  t.keepSoon();
+  t.tick(600);
+  t.state.bounds = { x: 5, y: 29, width: 1919, height: 1079 };
+  t.keepSoon();
+  t.tick(1);
+  t.state.maximized = true;
+  t.keepSoon();
+  t.tick(600);
+  check('a window the size of the screen on its way to maximised is not noted',
+        [t.values['window.maximized'], t.values['window.width'], t.values['window.height']], [true, 958, 1047]);
+  t.state.maximized = false;
+  t.way.pending = true;
+  t.keepSoon();
+  t.tick(600);
+  t.state.maximized = true;
+  t.keepSoon();
+  t.tick(600);
+  check('nor is what it is given on its way out of it', t.values['window.width'], 958);
+  check('what it goes back to on this display is what it had',
+        t.way.options.ownBounds({ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }), { width: 958, height: 1047, x: 100, y: 33 });
+  check('and on the one it was carried to, the same place there', t.way.options.ownBounds(right),
+        { width: 958, height: 1047, x: 2020, y: 50 });
+  t.state.maximized = false;
+  t.state.bounds = { x: 300, y: 20, width: 1000, height: 700 };
+  t.way.pending = false;
+  t.way.options.back();
+  check('back at its own bounds, it is noted and written down at once',
+        [t.values['window.maximized'], t.values['window.width'], t.values['window.x']], [false, 1000, '300']);
+  t.way.options.settleSoon();
+  t.tick(600);
+  check('and what unmaximise.js asks to be called for, it is', t.way.settled > 0, true);
+}
+{
+  const events = main.match(/for \(const event of \[([^\]]*)\]\) \{\s*win\.on\(event, keepSoon\);/);
+  check('every change of the window is looked at once it has settled',
+        events && events[1].match(/[\w-]+/g).sort(),
+        ['maximize', 'move', 'resize', 'restore', 'show', 'unmaximize']);
+  check('and unmaximise.js hears the moment it leaves maximised',
+        main.includes("win.on('unmaximize', wayBack.left);"), true);
 }
 
 /* Put away, a window keeps its size -- maximised or not, X11 or Wayland: a
@@ -581,6 +652,8 @@ for (const [wayland, maximized] of [[false, true], [true, true], [false, false]]
         (!wayland && maximized ? 'tells mutter its own size' : 'tells mutter nothing'),
         t.calls.filter(call => call.startsWith('x11')),
         !wayland && maximized ? ['x11 400004 958x1047'] : []);
+  check(`${name} back from the tray is ` + (!wayland && maximized ? '' : 'not ') + 'owed its own bounds',
+        t.way.wentUp, !wayland && maximized ? 1 : 0);
 }
 
 /* The same on the way back from a re-map, which takes the window down too. */
@@ -625,6 +698,8 @@ for (const wayland of [false, true]) {
   check(`${wayland ? 'Wayland' : 'X11'}: and ` +
         (wayland ? 'mutter is told nothing' : 'mutter is told its own size once it is up'),
         t.calls.filter(call => call.startsWith('x11')), wayland ? [] : ['x11 400004 958x1047']);
+  check(`${wayland ? 'Wayland' : 'X11'}: and it is ` + (wayland ? 'not ' : '') + 'owed its own bounds',
+        t.way.wentUp, wayland ? 0 : 1);
   t.hide();
   t.calls.length = 0;
   t.show('the tray was asked for it');

@@ -36,6 +36,7 @@ const connectionPage = require('./connection.js');
 const restart = require('./relaunch.js');
 const { LockManager } = require('./lock.js');
 const x11 = require('./x11.js');
+const unmaximise = require('./unmaximise.js');
 const { shortcutKey } = require('./keys.js');
 const portal = require('./portal-keys.js');
 const { Accounts, MAIN, partitionOf, words: accountWords, tagged: accountTag,
@@ -550,13 +551,36 @@ let openMaximized = false;
    manager had done the maximising -- which is every time, from a double click
    on the title or Super+Up -- so un-maximising a window opened that way went
    back to the whole screen. Cache the window's bounds while it is visible
-   in its normal state. */
+   in its normal state, once it has settled there: some window managers give a
+   window the size of the screen first and say that it is maximised second. And
+   not while one that went up maximised is on its way back, see unmaximise.js. */
 let normalBounds = null;
 const noteNormalBounds = () => {
-  if (!win || win.isDestroyed() || !win.isVisible() || openMaximized ||
+  if (!win || win.isDestroyed() || !win.isVisible() || openMaximized || wayBack.pending() ||
       win.isMaximized() || win.isMinimized() || win.isFullScreen()) return;
   normalBounds = win.getBounds();
 };
+
+/* What a window maximised on `display` goes back to: the size and the place it
+   had, or the same place on this display if it had it on another, and the
+   middle of it if it had none. */
+const ownBounds = display => {
+  const own = normalBounds || win.getNormalBounds();
+  const area = display.workArea;
+  if (own.x === undefined || own.y === undefined)
+    return fitMainWindow(centeredBounds(own.width, own.height, area), area);
+  const source = electronScreen.getDisplayMatching(own).workArea;
+  return fitMainWindow({ ...own, x: own.x + area.x - source.x, y: own.y + area.y - source.y }, area);
+};
+
+const wayBack = unmaximise.create({
+  screen: electronScreen,
+  x11,
+  ownBounds,
+  settleSoon: () => keepSoon(),
+  back: () => { noteNormalBounds(); keepWindowState(); },
+  trace: (...args) => debug.trace(...args),
+});
 
 /* Whether the window went down maximised, on X11 -- where the window manager
    forgets a window once it is taken down, and maps it next time as one it has
@@ -587,8 +611,8 @@ const takeDown = () => {
  * So the window goes up at the size it will be, and once mutter has it up
  * maximised it is told the window's own size -- which it takes as the size to
  * un-maximise to, and draws nothing for. Not through Electron: see src/x11.js.
- * Failing costs only what it would have without it, an un-maximise to the
- * whole screen.
+ * Where that does not work -- KDE, for one -- the window is given its own size
+ * as it leaves maximised, and everywhere its place: see src/unmaximise.js.
  */
 const giveNormalSize = () => {
   if (!normalBounds) return;
@@ -617,7 +641,10 @@ const putUpNow = () => {
   } else {
     win.show();
   }
-  if (maximized && !onWayland) giveNormalSize();
+  if (maximized && !onWayland) {
+    wayBack.wentUp(win);
+    giveNormalSize();
+  }
 };
 
 /*
@@ -683,7 +710,8 @@ const putUp = () => {
    A maximised window is written down as maximised, with the size it had before
    -- not as a window the size of the screen. That is what used to happen: the
    owner's config read 2560x1373, so the client came back covering the screen
-   without being maximised, and un-maximising it had nowhere smaller to go.
+   without being maximised, and un-maximising it had nowhere smaller to go. One
+   on its way out of maximised has no size of its own to write yet.
 
    A window that is not up has no state to write: the one it had when it was
    last up stands. That is the tray, and the case that matters is a client
@@ -702,9 +730,10 @@ let zoomChosen = null;
 const keepWindowState = () => {
   if (!win || win.isDestroyed()) return;
   const state = zoomChosen === null ? {} : { 'view.zoom': zoomChosen };
-  const up = win.isVisible() && !win.isMinimized() && !win.isFullScreen();
+  const maximized = win.isMaximized();
+  const up = win.isVisible() && !win.isMinimized() && !win.isFullScreen() &&
+             (maximized || !wayBack.pending());
   if (config.get('window.remember-size') !== false && up) {
-    const maximized = win.isMaximized();
     const visibleBounds = win.getBounds();
     const bounds = maximized ? normalBounds || win.getNormalBounds() : visibleBounds;
     state['window.maximized'] = maximized;
@@ -712,26 +741,9 @@ const keepWindowState = () => {
     state['window.height'] = bounds.height;
     if (!onWayland) {
       const display = electronScreen.getDisplayMatching(visibleBounds);
-      let position = bounds;
-      if (maximized) {
-        const area = display.workArea;
-        if (bounds.x === undefined || bounds.y === undefined) {
-          position = fitMainWindow({
-            ...bounds,
-            x: area.x + Math.floor((area.width - bounds.width) / 2),
-            y: area.y + Math.floor((area.height - bounds.height) / 2),
-          }, area);
-        } else {
-          const source = electronScreen.getDisplayMatching(bounds).workArea;
-          position = fitMainWindow({
-            ...bounds,
-            x: bounds.x + area.x - source.x,
-            y: bounds.y + area.y - source.y,
-          }, area);
-        }
-      }
-      state['window.x'] = String(position.x);
-      state['window.y'] = String(position.y);
+      const { x, y } = maximized ? ownBounds(display) : visibleBounds;
+      state['window.x'] = String(x);
+      state['window.y'] = String(y);
       state['window.display-id'] = String(display.id);
     }
   }
@@ -755,7 +767,12 @@ const KEEP_SETTLE_MS = 500;
 let keepTimer = null;
 const keepSoon = () => {
   clearTimeout(keepTimer);
-  keepTimer = setTimeout(() => { keepTimer = null; keepWindowState(); }, KEEP_SETTLE_MS);
+  keepTimer = setTimeout(() => {
+    keepTimer = null;
+    wayBack.settle();
+    noteNormalBounds();
+    keepWindowState();
+  }, KEEP_SETTLE_MS);
 };
 
 /* Raising a window on Wayland is done by taking it down and putting it back up
@@ -2129,10 +2146,10 @@ const createWindow = () => {
     }
   });
 
-  for (const event of ['move', 'resize', 'unmaximize']) {
-    win.on(event, () => { noteNormalBounds(); keepSoon(); });
+  for (const event of ['show', 'restore', 'move', 'resize', 'maximize', 'unmaximize']) {
+    win.on(event, keepSoon);
   }
-  win.on('maximize', keepSoon);
+  win.on('unmaximize', wayBack.left);
 
   win.on('minimize', event => {
     if (config.get('behaviour.minimize-to-tray')) {
