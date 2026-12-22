@@ -257,6 +257,7 @@ const rig = ({ reduced = false, rtl = false, registry = true, beforeHtml = false
     remountFilters: id => { filterRow.isConnected = false; filterRow = filterRowPressing(id); },
     listCommit: () => update([{ type: 'childList', target: { closest: selector => selector.includes('#pane-side') ? list : null } }]),
     clickOther: () => handlers.click({ target: other }),
+    clickChats: () => handlers.click({ target: chats }),
     selectOther: () => { selected = other; update(); },
     setListReady: ready => { list.firstElementChild = ready ? {} : null; update(); },
     setLayer: on => { layers = on ? [{ contains: () => false, getBoundingClientRect: () => ({ width: 20, height: 20 }), getClientRects: () => [1] }] : []; },
@@ -686,6 +687,53 @@ assert.ok(!rapidClose.state.last, 'closing then changing tabs before paint canno
   assert.equal(stays.attributes['data-wa-navigation-panel'], 'active');
   elsewhere.later(800); elsewhere.drain();
   assert.equal(stays.attributes['data-wa-navigation-panel'], 'inactive', 'past the longest hold the old section goes');
+}
+
+/* Media and Send feedback are buttons of the rail that open a window of their
+   own: the section they are pressed in stays the selected one. Waited for like
+   a section on its way, they took that section down 0.7s later, and neither
+   closing the window nor pressing its button brought it back. */
+{
+  const state = panel => panel.attributes['data-wa-navigation-panel'];
+  const media = rig();
+  media.clickSection(); media.selectSection();
+  const list = media.addPanel(false, 'status-tab-drawer');
+  media.settle();
+  const before = media.state.animations.length;
+  media.clickOther(); media.setMedia(true); media.update();
+  assert.equal(state(list), 'active');
+  media.later(800); media.drain();
+  assert.equal(state(list), 'active', 'the section Media was opened from is still there under it');
+  media.later(5000); media.drain(); media.setMedia(false); media.update();
+  assert.equal(state(list), 'active', 'and when it is closed');
+  assert.equal(media.state.animations.length, before, 'without a second entrance');
+  media.clickSection(); media.update();
+  assert.equal(state(list), 'active', 'and when its own button is pressed again');
+  media.clickOther(); media.removePanel(list); media.selectOther();
+  const next = media.addPanel(false, 'newsletter-tab-drawer');
+  assert.equal(state(next), 'active', 'a section that does come is still brought in');
+  assert.equal(media.state.animations.at(-1).target, next);
+
+  /* From the Chats tab, with one of its own drawers open. */
+  const chats = rig();
+  const newChat = chats.addPanel(false, 'new-chat-drawer');
+  assert.ok(!state(newChat), 'a drawer of the Chats tab is WhatsApp\'s to move');
+  chats.clickOther(); chats.update();
+  chats.later(800); chats.drain(); chats.drain();
+  assert.ok(!state(newChat), 'and is left alone by a Media window opened over it');
+  assert.equal(chats.state.animations.length, 0);
+  chats.pressFilter('unread-filter');
+  assert.equal(chats.state.animations.length, 1, 'the Chats tab moves as it did before');
+
+  /* A page with something unsaved in it: Chats is asked for, WhatsApp asks
+     first, and the owner stays. */
+  const unsaved = rig();
+  unsaved.clickSection(); unsaved.selectSection();
+  const page = unsaved.addPanel(false, 'profile-drawer');
+  unsaved.clickChats(); unsaved.update();
+  assert.equal(state(page), 'inactive', 'on the way to Chats the page is not left standing over the list');
+  unsaved.later(800); unsaved.drain(); unsaved.drain();
+  assert.equal(state(page), 'active', 'a page that was kept after all is put back');
 }
 
 /* A conversation whose history is still on its way. WhatsApp keeps one

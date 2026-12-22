@@ -567,12 +567,21 @@ const start = ({ press, log, prepareChat = () => {}, window: view = window }) =>
     if (record.animation) { record.animation.cancel(); record.animation = null; }
     if (record.timer) { view.clearTimeout?.(record.timer); record.timer = null; }
   };
+  const drawerOf = panel =>
+    panel.closest?.('[data-testid="drawer-left"], [data-testid="drawer-middle"]') || panel.parentElement;
   const changeSection = (button, state) => {
     if (button === state.selected) return;
     requestedSection = button;
     leftSection = state.selected;
     pendingList = button === state.chats;
     if (listMotion) { listMotion.cancel(); listMotion = null; }
+    /* New chat, Archived and the other drawers of the Chats tab are in the
+       same place as a section's page and are not the page being asked for:
+       they are written down as the Chats tab's, and left to WhatsApp. */
+    if (state.selected === state.chats)
+      for (const panel of doc.querySelectorAll(PANELS))
+        if (!panels.has(panel))
+          panels.set(panel, { owner: state.chats, group: drawerOf(panel), active: false, page: '', animation: null, timer: null });
     /* Back to Chats, the list is the destination and is already underneath:
        a section left standing would only cover it. Anywhere else, the page on
        screen stays until the next one has something to show -- see wait() --
@@ -631,7 +640,15 @@ const start = ({ press, log, prepareChat = () => {}, window: view = window }) =>
     return false;
   };
   const animateSections = state => {
-    if (requestedSection === state.selected) requestedSection = null;
+    /* Answered, or not going to be. Media and Send feedback open a window of
+       their own and are never the selected button, and a page with something
+       unsaved in it can be kept when WhatsApp asks before leaving it. Waited
+       for like a section on its way, such a button took the section it was
+       pressed from down for good: Status, then Media, and with the Media
+       window closed again the list of updates was gone, and pressing Status
+       did not bring it back. */
+    if (requestedSection === state.selected ||
+        (requestedSection === headingTo && now() - sectionAskedAt >= HOLD_MS)) requestedSection = null;
     const destination = requestedSection || state.selected;
     if (destination !== headingTo) {
       headingTo = destination;
@@ -648,15 +665,17 @@ const start = ({ press, log, prepareChat = () => {}, window: view = window }) =>
       }
     }
     if (destination === state.chats) {
-      for (const [panel, record] of panels)
-        if (panel.getAttribute?.('data-wa-navigation-panel') !== 'inactive' || record.active) retire(panel, record);
+      for (const [panel, record] of panels) {
+        if (record.owner === state.chats) panels.delete(panel);
+        else if (panel.getAttribute?.('data-wa-navigation-panel') !== 'inactive' || record.active) retire(panel, record);
+      }
       if (!requestedSection) leftSection = state.chats;
       return;
     }
     const fronts = new Set();
     let arrived = false;
     for (const panel of doc.querySelectorAll(PANELS)) {
-      const group = panel.closest?.('[data-testid="drawer-left"], [data-testid="drawer-middle"]') || panel.parentElement;
+      const group = drawerOf(panel);
       let record = panels.get(panel);
       if (record && record.owner !== destination) continue;
       /* The newest wrapper comes first, including nested You > Profile pages.
