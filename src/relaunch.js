@@ -3,14 +3,19 @@ const path = require('path');
 const fs = require('fs');
 const { spawn } = require('child_process');
 
+/* The AppImage this process was started from, or nothing. The variables alone
+ * do not say: an app started from a terminal inside another AppImage inherits
+ * that one's. */
+const imageOf = (env, executable) => (env.APPIMAGE && env.APPDIR &&
+  executable.startsWith(path.resolve(env.APPDIR) + path.sep) ? env.APPIMAGE : '');
+
 /* The AppImage runtime unmounts its temporary tree when this process exits.
  * Restart through the image itself so the next copy gets a fresh mount. */
 const options = (asked, env, executable, imageExecutable = true) => {
-  const bundled = env.APPIMAGE && env.APPDIR &&
-    executable.startsWith(path.resolve(env.APPDIR) + path.sep);
+  const image = imageOf(env, executable);
   /* Firejail can mount an image without permission to execute the image file.
    * Its AppDir remains mounted for the sandbox's lifetime, so use AppRun there. */
-  return bundled ? { ...asked, execPath: imageExecutable ? env.APPIMAGE :
+  return image ? { ...asked, execPath: imageExecutable ? image :
     path.join(env.APPDIR, 'AppRun') } : asked;
 };
 
@@ -40,4 +45,4 @@ const relaunch = (app, asked) => {
   waiter.unref();
 };
 
-module.exports = { options, relaunch };
+module.exports = { imageOf, options, relaunch };

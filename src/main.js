@@ -1372,8 +1372,10 @@ const setTheme = theme => {
 
 const setAutostart = enable => {
   autostart.setEnabled(enable);
+  /* What is true now, and not what was asked for: a switch over a file that
+     could not be written goes back. */
   if (settingsWin && !settingsWin.isDestroyed()) {
-    settingsWin.webContents.send('settings:changed', { autostart: enable });
+    settingsWin.webContents.send('settings:changed', { autostart: autostart.isEnabled() });
   }
 };
 
@@ -5074,6 +5076,7 @@ app.whenReady().then(() => {
      the window was created with, every time the network comes back, and that
      put the catalogue up again hours later after any dropped connection. */
   handleLinkArgv(process.argv, 'the link this client was started for');
+  if (autostart.refresh()) console.log('autostart: the login entry led nowhere; it starts this AppImage now');
 
   tray = new TrayIcon({
     locale: desktopLocale(),

@@ -213,6 +213,7 @@ screenshots:
 # account or live desktop session.
 test:
 	@node tools/test-relaunch.js
+	@node tools/test-autostart.js
 	@node tools/test-connection.js
 	@node tools/test-reconnect.js
 	@node tools/test-inject.js
