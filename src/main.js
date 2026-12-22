@@ -558,7 +558,32 @@ let normalBounds = null;
 const noteNormalBounds = () => {
   if (!win || win.isDestroyed() || !win.isVisible() || openMaximized || wayBack.pending() ||
       win.isMaximized() || win.isMinimized() || win.isFullScreen()) return;
-  normalBounds = win.getBounds();
+  const now = win.getBounds();
+  if (given && !given.got) given.got = now;
+  normalBounds = asGiven(now);
+};
+
+/* The bounds the window was given by this client, and what they came to once it
+   had settled. On a display scaled to 125, 150 or 175% they are not the same:
+   Chromium rounds a window out to where its pixels and the screen's meet, by up
+   to 6. Read back, written down and given to the next window, those were added
+   again at every start -- measured under KWin at 175%, 900x500 was 919x521 five
+   starts later, and there is no end to it. So a side that is still where the
+   given one came to is taken for the given one. */
+const ROUNDED_BY = 8;
+let given = null;
+const asGiven = now => {
+  if (!given) return now;
+  const { asked, got } = given;
+  if (!got) return { ...now, ...asked };
+  const own = { ...now };
+  for (const side of ['x', 'y', 'width', 'height']) {
+    /* Moved, a window that nobody resized may be one wider: it is rounded from
+       where it starts. */
+    if (Math.abs(asked[side] - got[side]) <= ROUNDED_BY && Math.abs(now[side] - got[side]) <= 1)
+      own[side] = asked[side];
+  }
+  return own;
 };
 
 /* What a window maximised on `display` goes back to: the size and the place it
@@ -642,6 +667,7 @@ const putUpNow = () => {
     win.show();
   }
   if (maximized && !onWayland) {
+    given = { asked: normalBounds, got: null };
     wayBack.wentUp(win);
     giveNormalSize();
   }
@@ -735,13 +761,13 @@ const keepWindowState = () => {
              (maximized || !wayBack.pending());
   if (config.get('window.remember-size') !== false && up) {
     const visibleBounds = win.getBounds();
-    const bounds = maximized ? normalBounds || win.getNormalBounds() : visibleBounds;
+    const bounds = maximized ? normalBounds || win.getNormalBounds() : asGiven(visibleBounds);
     state['window.maximized'] = maximized;
     state['window.width'] = bounds.width;
     state['window.height'] = bounds.height;
     if (!onWayland) {
       const display = electronScreen.getDisplayMatching(visibleBounds);
-      const { x, y } = maximized ? ownBounds(display) : visibleBounds;
+      const { x, y } = maximized ? ownBounds(display) : bounds;
       state['window.x'] = String(x);
       state['window.y'] = String(y);
       state['window.display-id'] = String(display.id);
@@ -2101,6 +2127,7 @@ const createWindow = () => {
   const restored = restoredPlacement('window', width, height, fitMainWindow);
   openMaximized = config.get('window.maximized') === true;
   normalBounds = restored || clampToScreen(width, height);
+  given = { asked: normalBounds, got: null };
   const made = madeBounds(openMaximized, normalBounds, restored);
 
   win = new BrowserWindow({

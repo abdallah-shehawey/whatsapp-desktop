@@ -119,7 +119,8 @@ const build = ({ wayland = true, strategy = 'auto', values = {} } = {}) => {
   vm.runInContext(controller + '\ntraceWindowState();\n' +
     'globalThis.controls = { show: showWindow, click: showWindowForClick, hide: hideWindow,\n' +
     '  leftMaximized: () => { openMaximized = true; }, keepSoon, note: noteNormalBounds,\n' +
-    '  made: () => { normalBounds = win.getBounds(); } };',
+    '  made: () => { normalBounds = win.getBounds(); }, keep: keepWindowState,\n' +
+    '  giveBounds: bounds => { normalBounds = bounds; given = { asked: bounds, got: null }; } };',
   context, { filename: 'main.js (window controller)' });
 
   const tick = duration => {
@@ -621,6 +622,63 @@ const build = ({ wayland = true, strategy = 'auto', values = {} } = {}) => {
   t.tick(600);
   check('and what unmaximise.js asks to be called for, it is', t.way.settled > 0, true);
 }
+
+/* On a display scaled to 175% a window comes to a few pixels more than it was
+   given, whatever it was given. Written down as it came, it was given that the
+   next time, and grew by as much at every start. */
+{
+  const asked = { x: 749, y: 82, width: 900, height: 500 };
+  const kept = t => ['x', 'y', 'width', 'height'].map(key => Number(t.values['window.' + key]));
+  const up = (bounds, given = asked) => {
+    const t = build({ wayland: false });
+    for (const [key, value] of Object.entries(asked))
+      t.values['window.' + key] = key.length === 1 ? String(value) : value;
+    Object.assign(t.values, { 'window.maximized': false, 'window.display-id': '1' });
+    t.giveBounds(given);
+    t.state.bounds = bounds;
+    t.showEvent();
+    return t;
+  };
+  const move = (t, bounds) => {
+    t.state.bounds = { ...t.state.bounds, ...bounds };
+    t.keepSoon();
+    t.tick(600);
+  };
+  const came = { x: 748, y: 81, width: 904, height: 506 };
+
+  const t = up(came);
+  t.keep();
+  check('closed before it has settled, a window is as it was given', [t.saves(), kept(t)], [0, [749, 82, 900, 500]]);
+  t.keepSoon();
+  t.tick(600);
+  check('rounded out on a scaled display, it is written down as it was given', [t.saves(), kept(t)],
+        [0, [749, 82, 900, 500]]);
+  move(t, { x: 723, y: 173, width: 905 });
+  check('moved, it is the place that is new', kept(t), [723, 173, 900, 500]);
+  t.state.maximized = true;
+  move(t, { x: 0, y: 0, width: 1920, height: 1080 });
+  check('and maximised from there, what it goes back to is the size it was given',
+        [t.values['window.maximized'], kept(t)], [true, [723, 173, 900, 500]]);
+  t.state.maximized = false;
+  move(t, { x: 723, y: 173, width: 1000, height: 506 });
+  check('made wider by hand, it is the width that is new', kept(t), [723, 173, 1000, 500]);
+  t.state.maximized = true;
+  move(t, { x: 0, y: 0, width: 1920, height: 1080 });
+  t.hide();
+  t.show('the tray was asked for it');
+  t.tick(100);
+  t.state.maximized = false;
+  move(t, { x: 722, y: 172, width: 1004, height: 506 });
+  check('and up again from the tray, and un-maximised, it has been given its own once more',
+        kept(t), [723, 173, 1000, 500]);
+
+  const tiled = up({});
+  move(tiled, { x: 2, y: 22, width: 956, height: 1056 });
+  check('put in a tile, it is written down as the tile', kept(tiled), [2, 22, 956, 1056]);
+  const centred = up({}, { width: 900, height: 500 });
+  move(centred, { x: 508, y: 286, width: 904, height: 506 });
+  check('and one that was given no place, with the place it got', kept(centred), [508, 286, 900, 500]);
+}
 {
   const events = main.match(/for \(const event of \[([^\]]*)\]\) \{\s*win\.on\(event, keepSoon\);/);
   check('every change of the window is looked at once it has settled',
@@ -628,6 +686,9 @@ const build = ({ wayland = true, strategy = 'auto', values = {} } = {}) => {
         ['maximize', 'move', 'resize', 'restore', 'show', 'unmaximize']);
   check('and unmaximise.js hears the moment it leaves maximised',
         main.includes("win.on('unmaximize', wayBack.left);"), true);
+  check('a window is noted as given what it is made with',
+        /normalBounds = restored \|\| clampToScreen\(width, height\);\s*given = \{ asked: normalBounds, got: null \};/.test(main),
+        true);
 }
 
 /* Put away, a window keeps its size -- maximised or not, X11 or Wayland: a
