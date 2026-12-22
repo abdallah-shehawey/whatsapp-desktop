@@ -44,12 +44,15 @@ Some graphics drivers hang with GPU acceleration. Set
 
 ## "Connecting to WhatsApp…" stays up after waking from sleep
 
-The connections the client had open die while the computer sleeps or
-hibernates, and nothing notices until they time out. The moment the network
-comes back, or the computer wakes with the network already up, the client checks
-WhatsApp once: if it isn't connected, the client closes those connections and
-asks WhatsApp to reconnect right away. There's no repeated checking. Run
-`whatsapp-desktop 2>&1 | grep reconnect:` to see what it did.
+When the network goes while WhatsApp is still connecting, WhatsApp keeps waiting
+for an answer that can no longer come, for up to four minutes. The client ends
+such an attempt as soon as the network goes, changes or comes back, and when the
+computer wakes, so WhatsApp makes a new one. **Retry now** in WhatsApp's banner
+does the same by hand.
+
+If it still takes long, quit the client, start it from a terminal with
+`whatsapp-desktop 2>&1 | grep reconnect:`, let the computer sleep and wake, and
+add the lines it prints to your issue.
 
 ## Global shortcuts don't work
 

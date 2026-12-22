@@ -57,7 +57,7 @@ const NETWORK_ERROR = /^net::ERR_(INTERNET_DISCONNECTED|NETWORK_|NAME_|CONNECTIO
 const BOOT_HOSTS = new Set(['web.whatsapp.com', 'static.whatsapp.net']);
 const BOOT_TYPES = new Set(['script', 'stylesheet']);
 
-const attach = (win, { url, file, ipcMain, probe, retryMs = 2000, bootMs = 30000,
+const attach = (win, { url, file, ipcMain, probe, beside, retryMs = 2000, bootMs = 30000,
                        gapMs = 2000, maxGapMs = 60000, stallMs = 8000, now = Date.now }) => {
   const contents = win.webContents;
   const localURL = pathToFileURL(file).href;
@@ -90,6 +90,8 @@ const attach = (win, { url, file, ipcMain, probe, retryMs = 2000, bootMs = 30000
   let stallTimer = null;
   let stallCheck = null;
   let stalls = 0;
+  /* Whether a request is out along with WhatsApp's own attempt to connect. */
+  let accompanied = false;
 
   const alive = () => !win.isDestroyed() && !contents.isDestroyed();
   const showLocal = () => win.loadFile(file).catch(() => {}); // settles with the error page's load too
@@ -297,6 +299,19 @@ const attach = (win, { url, file, ipcMain, probe, retryMs = 2000, bootMs = 30000
     ready: () => {
       forget();
       rescues = 0;
+    },
+    /* WhatsApp has started on its own connection (src/page/reconnect.js, issue
+     * #32). When the network changes under that with the page still online, the
+     * page is told nothing and the websocket goes on waiting, where Chromium
+     * drops an ordinary request there and then. So one is sent along, and if
+     * that is how it ends the page hears of it. Any other end says nothing about
+     * the websocket. */
+    dialling: () => {
+      if (accompanied || !alive()) return;
+      accompanied = true;
+      beside().catch(err => {
+        if (/ERR_NETWORK_CHANGED/.test(err && err.message) && alive()) contents.send('wa:network-changed');
+      }).finally(() => { accompanied = false; });
     },
   };
 };

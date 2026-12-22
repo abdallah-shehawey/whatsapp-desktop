@@ -31,6 +31,7 @@ const build = () => {
   let current = local;
   let destroyed = false;
   let probe = async () => false;
+  const besides = [];
   let clock = 1000;
   const probes = [];
   const calls = [];
@@ -55,9 +56,10 @@ const build = () => {
   const controller = module.exports.attach(win, {
     url: remote, file, ipcMain, now: () => clock,
     probe: (signal, target) => { probes.push(target); return probe(signal, target); },
+    beside: () => new Promise((resolve, reject) => { besides.push({ resolve, reject }); }),
   });
   return {
-    controller, calls, timers, contents, ipcMain, throttling, probes,
+    controller, calls, timers, contents, ipcMain, throttling, probes, besides,
     setProbe: value => { probe = value; },
     setLoading: value => { loading = value; },
     start: (url, inPlace = false, mainFrame = true) => {
@@ -341,6 +343,40 @@ const build = () => {
     });
     t.destroy();
     check('and closing leaves no watch behind', () => assert.strictEqual(t.timers.size, 0));
+  }
+  {
+    const t = build();
+    const told = () => t.calls.filter(call => call[0] === 'send').map(call => call[1]);
+    const end = async how => { how(t.besides[t.besides.length - 1]); await flush(); };
+    t.navigate(remote);
+    t.controller.dialling();
+    t.controller.dialling();
+    check('one request goes along with WhatsApp\'s own attempt to connect, and one at a time', () => {
+      assert.strictEqual(t.besides.length, 1);
+      assert.strictEqual(t.timers.size, 1, 'just the boot window: nothing is timed for it');
+    });
+    await end(({ reject }) => reject(new Error('net::ERR_NETWORK_CHANGED')));
+    check('dropped with the network, it tells the page its attempt is lost too', () => {
+      assert.deepStrictEqual(told(), ['wa:network-changed']);
+    });
+    t.controller.dialling();
+    await end(({ resolve }) => resolve({ status: 400 }));
+    t.controller.dialling();
+    await end(({ reject }) => reject(new Error('net::ERR_NAME_NOT_RESOLVED')));
+    t.controller.dialling();
+    await end(({ reject }) => reject(undefined));
+    check('answered, or failed any other way, it says nothing about the attempt', () => {
+      assert.strictEqual(t.besides.length, 4, 'and the next attempt has one of its own');
+      assert.deepStrictEqual(told(), ['wa:network-changed']);
+    });
+    t.controller.dialling();
+    t.destroy();
+    await end(({ reject }) => reject(new Error('net::ERR_NETWORK_CHANGED')));
+    t.controller.dialling();
+    check('and a page that is gone is neither told nor kept company', () => {
+      assert.strictEqual(t.besides.length, 5);
+      assert.deepStrictEqual(told(), ['wa:network-changed']);
+    });
   }
   console.log('\nconnection checks pass');
 })().catch(err => { console.error(err); process.exitCode = 1; });

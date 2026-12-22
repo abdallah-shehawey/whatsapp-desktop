@@ -2052,6 +2052,9 @@ const attachConnection = page => {
       });
       return response.status < 500;
     },
+    /* The request that goes along with WhatsApp's own attempt to connect. No
+       limit on this one: it is there to be dropped with the network. */
+    beside: () => ses.fetch(WHATSAPP_URL, { method: 'HEAD', cache: 'no-store' }),
   });
   /* What the boot watch in connection.js reads: requests of this page's own
      that never got an answer, and the ones that later did. Electron keeps one
@@ -2099,8 +2102,8 @@ const createWindow = () => {
      account. */
   const retryAll = () => { for (const one of pages.values()) if (one.connection) one.connection.retryNow(); };
   powerMonitor.on('resume', retryAll);
-  /* And a WhatsApp that did load is told the machine woke, so it can watch its
-     own socket come back -- see src/page/reconnect.js (issue #32). */
+  /* And a WhatsApp that did load is told, so that it gives up a connection it was
+     still making when the machine slept -- see src/page/reconnect.js (issue #32). */
   powerMonitor.on('resume', () => {
     for (const one of pages.values()) if (alive(one)) one.contents.send('wa:woke');
   });
@@ -3920,20 +3923,23 @@ const fromPanel = event => sentBy(event, settingsWin, fontsWin);
 const wireIpc = () => {
   ipcMain.on('wa:log', (event, message) => console.log('page: %s', message));
 
-  /* Issue #32: a page whose WhatsApp is still not connected a few seconds after
-     the network came back, out of a sleep. Its session's connections died with
-     the sleep and nothing has noticed yet; closing them gives WhatsApp's
-     websocket a failure it can act on now instead of minutes from now. Only
-     WhatsApp's own pages ask, and only for their own session. See
-     src/page/reconnect.js. */
+  /* Issue #32, and src/page/reconnect.js for both. WhatsApp in this page has
+     started on its connection: a request goes along with it, to say if the
+     network changes under the two of them. */
+  ipcMain.on('wa:connecting', event => {
+    const page = pageFor(event.sender);
+    if (page && page.connection) page.connection.dialling();
+  });
+
+  /* And a WhatsApp whose connection the page cannot reach, because it is made in
+     a worker, has it ended from here. That takes the rest of the session's
+     connections with it, so only WhatsApp's own pages ask, for their own
+     session, and only while WhatsApp is not connected anyway. */
   ipcMain.on('wa:drop-connections', event => {
     const page = pageFor(event.sender);
     if (!alive(page)) return;
-    const ses = page.contents.session;
-    if (!ses || typeof ses.closeAllConnections !== 'function') return;
-    console.log('closing the stale connections of %s after a wake',
-                page.id === MAIN ? 'the window\'s WhatsApp' : 'another account');
-    ses.closeAllConnections().catch(err => console.warn('could not close connections: %s', err.message));
+    page.contents.session.closeAllConnections()
+      .catch(err => console.warn('could not close connections: %s', err.message));
   });
 
   /* One small response at document-start, before either loading screen paints.
