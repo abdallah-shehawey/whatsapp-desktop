@@ -39,6 +39,10 @@
    page about one message. */
 const MESSAGE = '[data-testid="msg-container"]';
 
+/* And a reply to an announcement, in the window that has all of them: a face,
+   and beside it who, when and what. */
+const REPLY = '[data-testid="comment-row"]';
+
 /* A line of the conversation: a message, or the field the next one is written
    in, with the one it answers over it. */
 const SPOKEN = `:is(${MESSAGE}, footer)`;
@@ -66,7 +70,7 @@ const VIEWER = '[data-animate-media-viewer]';
 const STATUS = '[data-animate-status-viewer]';
 
 const LINE = `:is([role="row"], [role="gridcell"], [role="listitem"], button, ${PERSON}, ${MESSAGE},
-  ${VIEWER} > div, ${STATUS})`;
+  ${REPLY}, ${VIEWER} > div, ${STATUS})`;
 
 /* What is about to be sent, beside the list or, for a status, over the page. */
 const DRAFT = ':is([data-testid="drawer-middle"], [data-testid="status-media-editor-flow"])';
@@ -104,6 +108,7 @@ const FACE = ['img:not([src^="data:image/gif"])', 'image', 'foreignObject',
 const SAID = [
   /* All there is in a bubble, and not the bubble: its shape stays sharp. */
   [MESSAGE, ['> div > div'], 8, MESSAGE],
+  [REPLY, ['> div + div > div'], 8, REPLY],
   /* Not in the header, whose names and face are the ones below. */
   ['#main', ['div[data-pre-plain-text]', 'span.selectable-text:not(header *)',
     ...byId('quoted-message', 'compose-box-link-preview')], 8, SPOKEN],
@@ -136,6 +141,8 @@ const WHO = [
   [ASIDE, ['span[title]', 'span[dir]', 'span.selectable-text'], 7, LINE],
   [PERSON, ['span[title]', 'span[dir]'], 7, PERSON],
   ['header', ['span[title]', 'span[dir]'], 7, 'header'],
+  /* The chat that "View replies" is about, on a line under the title. */
+  ['[aria-modal="true"] header + div', ['> span'], 7],
   [NOTICE, ['span[dir]'], 7, NOTICE],
   [ROW, [...FACE, ...byId('chat_list_last_msg_media_thumb')], 10, ROW],
   [ASIDE, [...FACE, ...byId('status-row-cell')], 10, LINE],

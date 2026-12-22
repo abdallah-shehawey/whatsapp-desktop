@@ -293,6 +293,19 @@ checkPage('a message being changed, in a box over the page', app(`
   <span><div aria-modal="true"><h1>Edit message</h1><div data-testid="msg-container"><div><div>as it was</div></div></div>
     <div data-lexical-editor="true"><span data-lexical-text="true">as it will be</span></div></div></span>`), ['Edit message'], NAMED);
 
+/* The replies to an announcement: rows in a window over the page, and the
+   number after a name has no mark on it at all. */
+const REPLIES = `<span><div aria-modal="true"><header><h1>Replies</h1></header>
+  <div data-testid="comment-row"><div><div>${FACE}</div></div>
+    <div><div><div><div><span><div><span dir="auto" title="Mega">Mega</span></div><span>+20 100 000 0000</span></span></div>
+      <div><span>4:06 PM</span></div></div><div><span class="selectable-text" dir="auto">count me in</span></div></div></div></div>
+  <div data-lexical-editor="true"><span data-lexical-text="true">me too</span></div></div></span>`;
+checkPage('the replies to an announcement: what was said, and by whom', app(REPLIES), ['Replies']);
+checkPage('with the names left alone, a reply is covered the way a bubble is', app(REPLIES), ['Replies', 'her face'], NAMED);
+checkPage('and the chat that a thread is out of, named under the title', app(`
+  <span><div aria-modal="true"><header><h1>Replies</h1></header><div><span>Weekend</span></div>
+    <div data-testid="msg-container"><div><div><span>the plan</span></div></div></div></div></span>`), ['Replies']);
+
 check('and with the screen not covered, all of it is there to read',
       readable(draw(app(CHAT)), '').length, draw(app(CHAT)).all.filter(shows).length);
 
