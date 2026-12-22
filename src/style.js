@@ -590,48 +590,53 @@ ${BODY}.quoted-mention:not(:only-child) {
  * and none of them is a name. The title/label rules are the ones that widen;
  * the prefix rule stays exactly as narrow as it was.
  *
- * AND THE BIO IN THE INFO DRAWER, which is the same request one panel over --
- * "ما تظبط ال bio بالمره يعم يبقي تحت الاسم". The row rule fixed the About
- * that appears UNDER a name in a list; a contact's own panel draws that same
- * About with no row around it, and it was never reached. Measured with Contact
- * info open and the interface in English: the About "كَذَٰلِكَ كُنتُم مِّن
- * قَبْلُ" sat 213px off the left in a 465px box, under a name flush at 0.
- *
- * The drawer's furniture is all one shape -- span.selectable-text.copyable-
- * text -- and so is a real message, which is the difficulty: Message info
- * draws the message itself in this same panel, and starred messages do too. A
- * message must keep BODY's treatment, or an Arabic one goes flush left in the
- * one place it is being quoted back at the user. .copyable-area does NOT
- * separate them -- measured, all 4 of the drawer's furniture spans are inside
- * one. msg-container does: 14 of 14 message bodies in the conversation sit
- * in one, 0 of the drawer's name/About spans do, and Message info opened
- * through WhatsApp's own Cmd.msgInfoDrawer puts both of its bodies inside
- * one. Search results and Groups in common are rows, so cell-frame-* is
- * excluded with it and goes on being governed by the row rule above -- which
- * is what keeps a search MATCH (a secondary with no title) out of this.
- *
- * That leaves exactly the furniture: the contact's name, the push name under
- * it, the About, and in a group the subject and the description. Naming both
- * classes puts this at (0,4,1) against BODY's (0,3,2), the same lift the row
- * rule needed one paragraph up, so the bio settles on the same answer as the
- * name above it and the two can never disagree. */
+ * The info drawer has the same line with no row around it, and answers to a
+ * rule of its own: see DRAWER_TEXT below. */
 #pane-side span[title][dir],
 [data-testid^="cell-frame-"] span[title][dir],
 [data-testid^="cell-frame-"] span[title][dir].selectable-text,
 [data-testid="cell-frame-title"] span[dir],
-[data-testid="cell-frame-label"] span[dir],
-[data-testid="drawer-right"] span.selectable-text.copyable-text:not(
-  [data-testid="msg-container"] *, [data-testid^="cell-frame-"] *) {
+[data-testid="cell-frame-label"] span[dir] {
   text-align: left !important;
 }
 #pane-side:dir(rtl) span[title][dir],
 [data-testid^="cell-frame-"]:dir(rtl) span[title][dir],
 [data-testid^="cell-frame-"]:dir(rtl) span[title][dir].selectable-text,
 [data-testid="cell-frame-title"]:dir(rtl) span[dir],
-[data-testid="cell-frame-label"]:dir(rtl) span[dir],
-[data-testid="drawer-right"]:dir(rtl) span.selectable-text.copyable-text:not(
-  [data-testid="msg-container"] *, [data-testid^="cell-frame-"] *) {
+[data-testid="cell-frame-label"]:dir(rtl) span[dir] {
   text-align: right !important;
+}`;
+
+/*
+ * The names, the bio and the other single lines in a drawer, and the card a
+ * group opens with. Each is a span.selectable-text.copyable-text on a plain
+ * div, so BODY above takes it for a message and puts it at the start of its
+ * own words. That is a third side beside the two WhatsApp has: a bio in Arabic
+ * went to the right margin under a name at the left -- "ما تظبط ال bio بالمره
+ * يعم يبقي تحت الاسم" -- and the name of a group or a community, which WhatsApp
+ * centres under its picture, went to one side of it.
+ *
+ * So each stands where its own box puts it: in the middle where WhatsApp
+ * centres, and at the interface's side everywhere else. That is what
+ * match-parent means, and it is not inherit: an inherited `start` would ask the
+ * words for the side again. Chromium has it under the prefix only.
+ *
+ * A drawer draws real messages as well (Message info, starred messages), and
+ * rows with a name and a line under it. Those keep their own rules:
+ * msg-container and cell-frame-* are how the two are told apart. A description
+ * is a text and not a line, so its lines keep a side each. A selectable text
+ * has a second word in its data-testid, "pushname-input-read-only
+ * selectable-text", which is why neither name below is asked for whole.
+ */
+const IN_DRAWER = ':is([data-testid="drawer-left"], [data-testid="drawer-right"])';
+const GROUP_CARD = `${BODY}[data-testid~="group-notification-context-card-description"]`;
+const DRAWER_TEXT = `
+${IN_DRAWER} ${BODY}:not(
+  [data-testid="msg-container"] *, [data-testid^="cell-frame-"] *),
+${IN_DRAWER} ${BODY}[data-testid*="-read-only"]:not([data-testid*="description"]) > span,
+${GROUP_CARD},
+${GROUP_CARD} > span {
+  text-align: -webkit-match-parent !important;
 }`;
 
 /*
@@ -1225,7 +1230,8 @@ html {
  */
 const build = ({ fontSize, chatCards }, before) => {
   const rules = [CONVERSATION_SCROLL, DRAWER_MOTION, PANEL_MOUNT, SETTINGS_PANEL, TOOLTIP,
-    ARABIC_CLIP, STORY_REPLY, MESSAGE_BIDI, BUBBLE_MIN, ICON_FIT, RAIL_ANCHOR, SCREEN_CLIP];
+    ARABIC_CLIP, STORY_REPLY, MESSAGE_BIDI, DRAWER_TEXT, BUBBLE_MIN, ICON_FIT, RAIL_ANCHOR,
+    SCREEN_CLIP];
 
   /* Switched off is switched OUT, not overridden: see the note on CHAT_CARDS.
      This is also why the sheet still takes what the last one said -- turning

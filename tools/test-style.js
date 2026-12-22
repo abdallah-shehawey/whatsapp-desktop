@@ -82,7 +82,7 @@ assert.doesNotMatch(thread.slice(0, thread.indexOf('}')), /isolate/);
    as this one: the heavier of the two decides. Ids, then classes, attributes
    and pseudo-classes, then tags -- a :not() weighs what is in it. */
 const weight = selector => {
-  const plain = selector.replace(/:not\(([^)]*)\)/g, '$1');
+  const plain = selector.replace(/:(?:not|is)\(\s*([^,)]*)[^)]*\)/g, ' $1');
   const count = pattern => (plain.match(pattern) || []).length;
   return [count(/#[\w-]+/g), count(/\.[\w-]+|\[[^\]]*\]|:(?!:)[\w-]+/g),
     count(/(^|[\s>+])[a-z][\w-]*/g)];
@@ -212,9 +212,12 @@ assert.match(shipped, /\[data-testid="cell-frame-label"\]:dir\(rtl\) span\[dir\]
 assert.doesNotMatch(shipped, /\[data-testid\^="cell-frame-"\] span\[dir\][^\w]/);
 assert.doesNotMatch(shipped, /\[data-testid="cell-frame-secondary"\] span\[dir\]/);
 
-/* The bio in the info drawer -- the same request one panel over. A contact's
-   About is drawn there with no row around it, so the row rule never reached it:
-   measured at 213px off the left in a 465px box, under a name flush at 0.
+/* The lines a drawer draws with no row around them: a contact's About, your own
+   name, the name of a group under its picture. BODY takes them for messages and
+   sends each to the start of its own words -- an Arabic bio went right under a
+   name at the left, 213px off in a 465px box -- and a fixed side, which is what
+   answered that, took the name of a group and of a community out of the middle
+   WhatsApp now gives them. So the side is their box's.
 
    The drawer draws a real MESSAGE too (Message info, starred messages), and
    that must keep BODY's treatment or an Arabic one goes flush left in the one
@@ -223,16 +226,35 @@ assert.doesNotMatch(shipped, /\[data-testid="cell-frame-secondary"\] span\[dir\]
    does: 14 of 14 message bodies in the conversation are inside one and none of
    the drawer's name/About spans is. Rows are excluded with it, so a search
    MATCH stays governed by the row rule above. */
-assert.match(shipped, /\[data-testid="drawer-right"\] span\.selectable-text\.copyable-text:not\(/);
-assert.match(shipped, /\[data-testid="drawer-right"\]:dir\(rtl\) span\.selectable-text\.copyable-text:not\(/);
-const drawerRule = shipped.slice(shipped.indexOf('[data-testid="drawer-right"] span.selectable-text'));
-assert.match(drawerRule.slice(0, drawerRule.indexOf('{')), /\[data-testid="msg-container"\] \*/);
-assert.match(drawerRule.slice(0, drawerRule.indexOf('{')), /\[data-testid\^="cell-frame-"\] \*/);
-/* Both directions, or the bio is pinned to one margin in the other interface --
-   the same trap as the pane pair and the row pair above. */
-assert.strictEqual(
-  (shipped.match(/\[data-testid="drawer-right"\] span\.selectable-text/g) || []).length,
-  (shipped.match(/\[data-testid="drawer-right"\]:dir\(rtl\) span\.selectable-text/g) || []).length);
+const drawerRule = shipped.slice(shipped.indexOf('\n:is([data-testid="drawer-left"], [data-testid="drawer-right"])') + 1);
+const inDrawer = selectorOf(drawerRule).split(/,\n/);
+assert.strictEqual(inDrawer.length, 4);
+assert.match(drawerRule.slice(0, drawerRule.indexOf('}')), /\{\s*text-align: -webkit-match-parent !important;\s*$/);
+assert.match(inDrawer[0], /\[data-testid="msg-container"\] \*/);
+assert.match(inDrawer[0], /\[data-testid\^="cell-frame-"\] \*/);
+assert.doesNotMatch(shipped, /drawer-right"\][^{}]*\{\s*text-align: (left|right)/);
+/* A field is one line in a line of its own; a description is a text, and each
+   of its lines keeps the side of its own words. */
+assert.match(inDrawer[1], /\[data-testid\*="-read-only"\]:not\(\[data-testid\*="description"\]\) > span$/);
+/* The card a group opens with is in the conversation and in no bubble. */
+assert.match(inDrawer[2], /\[data-testid~="group-notification-context-card-description"\]$/);
+assert.match(inDrawer[3], /\[data-testid~="group-notification-context-card-description"\] > span$/);
+/* All of it is as important as the message rules it answers, so it has to be
+   the heavier: over the body and its lines, and over a line of nothing but
+   Arabic digits or a phone number, which are given a side as well. */
+const outweighs = (one, other) => {
+  const [a, b] = [weight(one), weight(other)];
+  assert.ok(a[0] > b[0] || (a[0] === b[0] && (a[1] > b[1] || (a[1] === b[1] && a[2] >= b[2]))), `${one} (${a}) against ${other} (${b})`);
+};
+const BODY = 'div:not([contenteditable]) > span.selectable-text.copyable-text';
+const NUMBER = 'html[dir="rtl"] :is(span, div).selectable-text.copyable-text[data-wa-phone-number]';
+for (const rule of [BODY, BODY + '[data-wa-arabic-numeric]', NUMBER]) {
+  assert.ok(shipped.includes(rule), rule);
+  outweighs(inDrawer[0], rule);
+}
+for (const line of [BODY + ' > span', BODY + ' > span[data-wa-arabic-numeric]']) outweighs(inDrawer[1], line);
+outweighs(inDrawer[2], BODY);
+outweighs(inDrawer[3], BODY + ' > span');
 /* Every one of these is an ALIGNMENT and says nothing about direction: which
    way a name or a bio reads is WhatsApp's answer to give, not this sheet's. */
 const wide = shipped.slice(shipped.indexOf('[data-testid="cell-frame-title"] span[dir]'));
