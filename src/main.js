@@ -18,7 +18,7 @@ const { Config, CUSTOM_CSS_PATH, settable } = require('./config.js');
 const desktop = require('./desktop.js');
 const style = require('./style.js');
 const { TrayIcon } = require('./tray.js');
-const { createTranslator, pickLocale, supportedLanguage, reactionWords } = require('./i18n');
+const { createTranslator, pickLocale, supportedLanguage, reactionWords, markWords } = require('./i18n');
 const { Banners, askServer: askNotificationServer, sweepAvatars } = require('./notify.js');
 const bidi = require('./bidi.js');
 const { kindOf, pushName, readBody, mediaFromWords } = require('./wording.js');
@@ -1481,6 +1481,8 @@ const redrawWhenShown = panel => {
 /* The first of the desktop's languages that the client has, not just the first
    -- see pickLocale in src/i18n.js. */
 const desktopLocale = () => pickLocale([...app.getPreferredSystemLanguages(), app.getLocale()]);
+/* What a banner calls the kind of thing that came, in the same language. */
+const inWords = mark => markWords(desktopLocale(), mark);
 const panelArguments = () => [
   `--panel-locale=${supportedLanguage(desktopLocale())}`,
   ...(onWayland ? ['--rounded-panel'] : []),
@@ -2563,6 +2565,7 @@ const popupOptions = features => {
  * was no way to see what it wanted instead.
  */
 const showContextMenu = (contents, params) => {
+  const t = createTranslator(desktopLocale());
   const flags = params.editFlags || {};
   const template = [];
   const rule = () => { if (template.length) template.push({ type: 'separator' }); };
@@ -2573,9 +2576,9 @@ const showContextMenu = (contents, params) => {
     for (const word of params.dictionarySuggestions || [])
       template.push({ label: word, click: () => contents.replaceMisspelling(word) });
     if (!(params.dictionarySuggestions || []).length)
-      template.push({ label: 'No spelling suggestions', enabled: false });
+      template.push({ label: t('No spelling suggestions'), enabled: false });
     template.push({
-      label: 'Add to dictionary',
+      label: t('Add to dictionary'),
       click: () => contents.session.addWordToSpellCheckerDictionary(params.misspelledWord),
     });
   }
@@ -2583,21 +2586,23 @@ const showContextMenu = (contents, params) => {
   if (params.isEditable) {
     rule();
     template.push(
-      { role: 'undo', enabled: !!flags.canUndo },
-      { role: 'redo', enabled: !!flags.canRedo },
+      /* Named here, because Electron's own names for its roles are English on
+         every desktop. */
+      { role: 'undo', label: t('Undo'), enabled: !!flags.canUndo },
+      { role: 'redo', label: t('Redo'), enabled: !!flags.canRedo },
       { type: 'separator' },
-      { role: 'cut', enabled: !!flags.canCut },
-      { role: 'copy', enabled: !!flags.canCopy },
-      { role: 'paste', enabled: !!flags.canPaste },
+      { role: 'cut', label: t('Cut'), enabled: !!flags.canCut },
+      { role: 'copy', label: t('Copy'), enabled: !!flags.canCopy },
+      { role: 'paste', label: t('Paste'), enabled: !!flags.canPaste },
       /* WhatsApp's composer is a rich-text editor and a paste carries the
          formatting of wherever it came from. */
-      { role: 'pasteAndMatchStyle', enabled: !!flags.canPaste },
-      { role: 'delete', enabled: !!flags.canDelete },
-      { role: 'selectAll' },
+      { role: 'pasteAndMatchStyle', label: t('Paste and Match Style'), enabled: !!flags.canPaste },
+      { role: 'delete', label: t('Delete'), enabled: !!flags.canDelete },
+      { role: 'selectAll', label: t('Select All') },
     );
   } else if (params.selectionText) {
     rule();
-    template.push({ role: 'copy' }, { role: 'selectAll' });
+    template.push({ role: 'copy', label: t('Copy') }, { role: 'selectAll', label: t('Select All') });
   }
 
   /* A link, and an image, on the pages a chat opens in a window of its own --
@@ -2608,20 +2613,20 @@ const showContextMenu = (contents, params) => {
     rule();
     template.push(
       /* Through the same gate as a click on the link: see browsable. */
-      { label: 'Open link in browser', enabled: browsable(params.linkURL),
+      { label: t('Open link in browser'), enabled: browsable(params.linkURL),
         click: () => shell.openExternal(params.linkURL).catch(() => {}) },
-      { label: 'Copy link', click: () => clipboard.writeText(params.linkURL) },
+      { label: t('Copy link'), click: () => clipboard.writeText(params.linkURL) },
     );
   }
   if (params.mediaType === 'image') {
     rule();
-    template.push({ label: 'Copy image', click: () => contents.copyImageAt(params.x, params.y) });
+    template.push({ label: t('Copy image'), click: () => contents.copyImageAt(params.x, params.y) });
   }
 
   /* Last, and always: the devtools are a documented Ctrl+Shift+I in this
      client, and a menu that can point at the element is the other half of it. */
   rule();
-  template.push({ label: 'Inspect', click: () => contents.inspectElement(params.x, params.y) });
+  template.push({ label: t('Inspect'), click: () => contents.inspectElement(params.x, params.y) });
 
   /* A native menu is drawn by the toolkit and never appears in a capturePage,
      so what it says is only ever readable from here. */
@@ -2980,7 +2985,7 @@ const describeThenNotify = page => setTimeout(async () => {
     key: tagged(page, chat),
     title: bannerTitle(page, chat),
     body: bidi.line(sender, message),
-    redacted: kindOf(message),
+    redacted: inWords(kindOf(message)),
     icon: avatar,
     /* A banner is a message, and clicking one is asking to read it. The banners
        WhatsApp Web raises have always done this -- the click goes back to the
@@ -3302,10 +3307,11 @@ let portalAsked = '';
 
 const globalKeys = () => {
   if (config.get('shortcuts.global') === false) return [];
+  const t = createTranslator(desktopLocale());
   return [
     {
       id: 'toggle-window', what: 'showing the window',
-      description: `Show ${TITLE}, or put it away`,
+      description: t('Show {{title}}, or put it away', { title: TITLE }),
       accelerator: config.get('shortcuts.toggle'),
       run: () => {
         if (!win || win.isDestroyed()) return;
@@ -3317,7 +3323,7 @@ const globalKeys = () => {
     },
     {
       id: 'mute-call', what: 'muting a call',
-      description: 'Mute or unmute the microphone in a call',
+      description: t('Mute or unmute the microphone in a call'),
       accelerator: config.get('shortcuts.mute-call'),
       run: () => {
         if (!win || win.isDestroyed() || !alive(shown)) return;
@@ -3821,20 +3827,21 @@ const announceStoreMessage = (page, note) => {
     note = { ...note, text: words.text, redacted: words.redacted };
   }
 
-  page.chatTitles.set(note.chat, note.title);
+  const from = note.from || note.title;
+  page.chatTitles.set(note.chat, from);
   if (page.chatTitles.size > 512) page.chatTitles.delete(page.chatTitles.keys().next().value);
 
-  const mark = note.mark ? note.mark.trim() : '';
+  const mark = note.mark ? inWords(note.mark.trim()) : '';
   /* The mark and the words, in that order, and either of them may be missing:
      a photo with no caption is its mark alone, and a message of words has none
      at all. */
-  const said = [mark, note.text].filter(Boolean).join(' ');
+  const said = [mark, note.text].filter(Boolean).join(' ') || inWords('New message');
   /* And a message aimed at the user says so in front of the sender, in
      WhatsApp's own words: "Replied to you: Mega: تيست". It opens the line
      rather than standing above it, and the line is all there is -- a banner
      broken into two paragraphs loses everything under the first one in the
      notification centre, which is the note on BREAKS in bidi.js. */
-  const aimed = note.aimed ? String(note.aimed).trim() : '';
+  const aimed = note.aimed ? inWords(String(note.aimed).trim()) : '';
 
   /* Two ways to put a name in front of a line, and the difference is not
      cosmetic. A message is "Mega: نتقابل بكرة" -- the colon says Mega SAID
@@ -3845,6 +3852,10 @@ const announceStoreMessage = (page, note) => {
      inside an isolate of its own. */
   const body = note.join === 'space' ? bidi.did(note.sender, said, aimed)
                                      : bidi.line(note.sender, said, aimed);
+  /* What the banner may say with previews turned off. The page names it when
+     the mark alone would not -- a reaction has no mark, and "New message" is
+     the wrong thing to call one. */
+  const redacted = bidi.words(aimed, note.redacted || mark || inWords('New message'));
   const banner = banners.show({
     /* The message and no other. This used to be the chat, the sender and the
        text hashed together, which is as close to a message's identity as
@@ -3858,11 +3869,9 @@ const announceStoreMessage = (page, note) => {
        name could not promise, with two chats sharing one. */
     key: tagged(page, note.chat),
     title: bannerTitle(page, note.title),
-    body,
-    /* What the banner may say with previews turned off. The page names it when
-       the mark alone would not -- a reaction has no mark, and "New message" is
-       the wrong thing to call one. */
-    redacted: bidi.words(aimed, note.redacted || mark || 'New message'),
+    /* `hidden` is "Show previews" turned off in WhatsApp's own settings. */
+    body: note.hidden ? redacted : body,
+    redacted,
     icon: note.avatar,
     onClick: () => {
       /* The account the message reached comes forward first, so the chat opens
@@ -3881,10 +3890,12 @@ const announceStoreMessage = (page, note) => {
   });
   if (!banner) return;
   console.log('raised: %s in %s%s%s', note.why === 'reaction' ? 'a reaction'
-              : mark || 'a message of words', note.title,
+              : note.mark || 'a message of words', from,
               note.mention ? ' (addressed to you)' : '',
               page.id === MAIN ? '' : ', for another account');
-  playTone(page);
+  /* WhatsApp has a sound switch of its own for direct chats, for groups and
+     for statuses. */
+  if (!note.silent) playTone(page);
 };
 
 /* --------------------------------------------------------------- the app */
@@ -4404,8 +4415,8 @@ const wireIpc = () => {
          down. */
       key: tagged(page, note.chat || note.title),
       title: bannerTitle(page, pushName(note.title)),
-      body: bidi.line(sender, message, mark),
-      redacted: bidi.words(mark, kindOf(message)),
+      body: bidi.line(sender, message, inWords(mark)),
+      redacted: bidi.words(inWords(mark), inWords(kindOf(message))),
       icon: note.avatar,
       onClick: () => {
         /* The account first, so the page WhatsApp opens the chat in is the one
@@ -4553,8 +4564,8 @@ const wireIpc = () => {
       /* Not a message, so nothing about the chat being read takes it down. */
       ongoing: true,
       title: bannerTitle(page, note.title),
-      body: bidi.line(note.sender, note.mark),
-      redacted: note.mark,
+      body: bidi.line(note.sender, inWords(note.mark)),
+      redacted: inWords(note.mark),
       icon: note.avatar,
       onClick: () => {
         showAccount(page.id, 'a ringing banner was clicked', { opening: true });

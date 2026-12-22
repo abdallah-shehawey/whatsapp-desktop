@@ -16,6 +16,57 @@ const spanish = {
   'reacted {{emoji}} to: {{about}}': 'reaccionó con {{emoji}} a tu mensaje: {{about}}',
   'reacted {{emoji}} to your message': 'reaccionó con {{emoji}} a tu mensaje',
   '{{emoji}} Reaction': 'Reacción {{emoji}}',
+  /* What a banner calls the kind of thing that came: the labels in
+     src/wording.js, without their glyphs. In the words WhatsApp's own
+     notifications use on a Spanish page, wherever it has one. */
+  'New message': 'Mensaje nuevo',
+  'Photo': 'Foto',
+  'Video': 'Video',
+  'Video note': 'Nota de video',
+  'GIF': 'GIF',
+  'Audio': 'Audio',
+  'Voice message': 'Mensaje de voz',
+  'Sticker': 'Sticker',
+  'Document': 'Documento',
+  'Album': 'Álbum',
+  'Location': 'Ubicación',
+  'Live location': 'Ubicación en tiempo real',
+  'Contact': 'Contacto',
+  'Contacts': 'Contactos',
+  'Poll': 'Encuesta',
+  'Group invite': 'Invitación a grupo',
+  'Payment': 'Pago',
+  'Order': 'Pedido',
+  'Product': 'Producto',
+  'List': 'Lista',
+  'Deleted message': 'Mensaje eliminado',
+  'Missed voice call': 'Llamada perdida',
+  'Missed video call': 'Videollamada perdida',
+  'Missed call': 'Llamada perdida',
+  'Incoming voice call': 'Llamada entrante',
+  'Incoming video call': 'Videollamada entrante',
+  'Incoming call': 'Llamada entrante',
+  'Mentioned you:': 'Te mencionaron:',
+  'Replied to you:': 'Te respondieron:',
+  'Mentioned you privately in their story': 'Te mencionó en privado en su estado',
+  /* The right-click menu over the message box, a link and a picture. */
+  'No spelling suggestions': 'Sin sugerencias de ortografía',
+  'Add to dictionary': 'Añadir al diccionario',
+  'Undo': 'Deshacer',
+  'Redo': 'Rehacer',
+  'Cut': 'Cortar',
+  'Copy': 'Copiar',
+  'Paste': 'Pegar',
+  'Paste and Match Style': 'Pegar sin formato',
+  'Delete': 'Eliminar',
+  'Select All': 'Seleccionar todo',
+  'Open link in browser': 'Abrir enlace en el navegador',
+  'Copy link': 'Copiar enlace',
+  'Copy image': 'Copiar imagen',
+  'Inspect': 'Inspeccionar',
+  /* The two keys, as the desktop's own dialog lists them. */
+  'Show {{title}}, or put it away': 'Mostrar u ocultar {{title}}',
+  'Mute or unmute the microphone in a call': 'Silenciar o activar el micrófono en una llamada',
   "WhatsApp Settings": "Ajustes de WhatsApp",
   "WhatsApp Fonts": "Fuentes de WhatsApp",
   "About WhatsApp": "Acerca de WhatsApp",
@@ -227,4 +278,15 @@ const reactionWords = (locale, emoji, about = '') => {
   };
 };
 
-module.exports = { createTranslator, pickLocale, supportedLanguage, translations, reactionWords };
+/*
+ * The kind of thing that arrived, as src/wording.js writes it, with its word in
+ * the desktop's language: a glyph, the word, and for a voice note its length
+ * -- "🎤 Voice message (0:41)" is "🎤 Mensaje de voz (0:41)". A word with no
+ * translation here is left as it is.
+ */
+const markWords = (locale, mark) => {
+  const [, glyph, word, length = ''] = /^([^\p{L}]*)(.*?)(\s*\([\d:]+\))?$/su.exec(String(mark || ''));
+  return glyph + createTranslator(locale)(word) + length;
+};
+
+module.exports = { createTranslator, pickLocale, supportedLanguage, translations, reactionWords, markWords };

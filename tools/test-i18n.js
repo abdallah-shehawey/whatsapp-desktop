@@ -17,14 +17,15 @@
  */
 const fs = require('fs');
 const path = require('path');
-const { createTranslator, pickLocale, supportedLanguage, translations, reactionWords } = require('../src/i18n.js');
+const { createTranslator, pickLocale, supportedLanguage, translations, reactionWords, markWords } = require('../src/i18n.js');
+const wording = require('../src/wording.js');
 
 const read = name => fs.readFileSync(path.join(__dirname, '..', 'src', name), 'utf8');
 const spanish = translations.es;
 
 let failures = 0;
 const check = (label, got, want) => {
-  if (got === want) { console.log('  ok   ' + label); return; }
+  if (JSON.stringify(got) === JSON.stringify(want)) { console.log('  ok   ' + label); return; }
   failures++;
   console.log('  FAIL ' + label +
               '\n         got  ' + JSON.stringify(got) +
@@ -126,6 +127,16 @@ all('every what\'s new word has a translation', newsSays, key => Object.hasOwn(s
 const unopened = 'This WhatsApp link ({{verb}}) cannot be opened here yet.';
 check('the client says so when a link cannot be opened', read('main.js').includes(`t('${unopened}'`), true);
 check('and says it in Spanish too', Object.hasOwn(spanish, unopened), true);
+
+/* The right-click menu, and the two keys as the desktop's own dialog lists
+   them. Electron names its roles in English on every desktop, so each entry of
+   the menu has a label of its own. */
+const mainSays = called(read('main.js'));
+check('the client translates its menu and its keys', ['Paste', 'Copy link', 'Inspect', 'Show {{title}}, or put it away']
+      .filter(label => !mainSays.includes(label)), []);
+all('every word of them has a translation', mainSays, key => Object.hasOwn(spanish, key));
+check('no entry of the menu is left to Electron to name',
+      [...read('main.js').matchAll(/\{ role: '(\w+)'(?!, label: t\()/g)].map(match => match[1]), []);
 
 const titles = called(read('main.js'), /createTranslator\([^()]*\(\)\)\(\s*/);
 check('the client translates its window titles', titles.length, 3);
@@ -252,6 +263,20 @@ check('English keeps its words',
       reactionWords('en_US.UTF-8', '\u{1F602}', 'hola').text, 'reacted \u{1F602} to: hola');
 check('a message is put in as it is, never read as a template',
       reactionWords('en', '\u{1F44D}', '{{emoji}} $& costs').text, 'reacted \u{1F44D} to: {{emoji}} $& costs');
+
+/* ----------------------------------------------- what a banner calls things */
+
+/* "Photo", "Missed voice call" and "Mentioned you:" reached a Spanish desktop
+   in English as well. Each is a glyph and a word, and only the word changes. */
+const marks = [...Object.values(wording.MARKS), ...Object.values(wording.MISSED), ...Object.values(wording.RINGING),
+               wording.STICKER, wording.MENTION_MARK, wording.REPLY_MARK, wording.STATUS_MENTION_MARK, 'New message'].filter(Boolean);
+const wordOf = mark => mark.replace(/^[^\p{L}]+/u, '');
+all('every kind of message has a translation', marks.map(wordOf), key => Object.hasOwn(spanish, key));
+all('and keeps its glyph', marks, mark => markWords('es', mark).startsWith(mark.slice(0, mark.length - wordOf(mark).length)));
+all('in English each is as it was written', marks, mark => markWords('en_US.UTF-8', mark) === mark);
+check('a voice note keeps its length', wordOf(markWords('es', wording.MARKS.ptt + ' (12:05)')), 'Mensaje de voz (12:05)');
+check('no mark at all is still none', [markWords('es', ''), markWords('es', undefined)], ['', '']);
+check('and what a person wrote is not one of ours', markWords('es', 'constructor'), 'constructor');
 
 if (failures) {
   console.log(`\n${failures} translation check(s) failed`);
