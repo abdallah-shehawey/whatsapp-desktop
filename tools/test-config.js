@@ -125,6 +125,60 @@ check('and a nought that was written is a nought', new Config().get('lock.timeou
   fs.renameSync(kept, CONFIG_PATH);
 }
 
+/* The client runs all day, and writes the file whenever its window changes: so
+   a key changed in the file with an editor was gone again by the next start. */
+{
+  const byHand = change => fs.writeFileSync(CONFIG_PATH, change(fs.readFileSync(CONFIG_PATH, 'utf8')));
+  const starts = (...wanted) => { const next = new Config(); return wanted.map(key => next.get(key)); };
+  fs.rmSync(CONFIG_PATH);
+  const running = new Config();
+  const resized = width => { running.set('window.width', width); running.save(); };
+  resized(900);
+
+  byHand(text => text.replace('toggle = Super+Alt+W', 'toggle = Super+Alt+Q').replace(/^font-size = .*$/m, 'font-size = 21'));
+  resized(910);
+  check('a key changed by hand while the client runs is there at the next start, next to what the client wrote',
+        starts('shortcuts.toggle', 'view.font-size', 'window.width'), ['Super+Alt+Q', 21, 910]);
+  check('and the client goes on with what it started with', running.get('shortcuts.toggle'), 'Super+Alt+W');
+  resized(920);
+  check('however often it writes the file after that', starts('shortcuts.toggle', 'view.font-size'), ['Super+Alt+Q', 21]);
+
+  byHand(text => text.replace('toggle = Super+Alt+Q', 'toggle = Super+Alt+N').replace(/^font-size = .*\n/m, ''));
+  resized(930);
+  check('changed again, it is the later one, and a line taken out is the default',
+        starts('shortcuts.toggle', 'view.font-size'), ['Super+Alt+N', 16]);
+
+  byHand(text => text.replace(/^zoom = .*$/m, 'zoom = 1.5').replace(/^theme = .*$/m, 'theme = nord'));
+  running.set('view.zoom', 1.2);
+  running.save();
+  check('the same thing changed in the client since is the client\'s', starts('view.zoom', 'view.theme'), [1.2, 'nord']);
+  running.set('view.theme', 'light');
+  running.save();
+  check('then or later', starts('view.zoom', 'view.theme'), [1.2, 'light']);
+
+  running.set('lock.enabled', true);
+  running.save();
+  byHand(text => text.replace(/(\[lock\][^[]*?enabled = )true/, '$1false'));
+  resized(940);
+  check('whether there is a passcode is the client\'s to write', starts('lock.enabled'), [true]);
+
+  byHand(() => '');
+  resized(950);
+  check('an empty file is one on its way, and takes nothing with it',
+        starts('shortcuts.toggle', 'view.theme', 'window.width'), ['Super+Alt+N', 'light', 950]);
+  fs.rmSync(CONFIG_PATH);
+  resized(960);
+  check('and neither does one that is gone', starts('shortcuts.toggle', 'view.theme'), ['Super+Alt+N', 'light']);
+
+  fs.rmSync(CONFIG_PATH);
+  const first = new Config();
+  fs.writeFileSync(CONFIG_PATH, '[behaviour]\nclose-to-tray = no\n');
+  first.set('window.width', 970);
+  first.save();
+  check('a file written by hand while there was none is kept too',
+        starts('behaviour.close-to-tray', 'window.width'), [false, 970]);
+}
+
 /* What the settings bridge may write. Every value the Settings and Fonts
    windows send is the type of the key's default -- a switch is a boolean, a
    zoom or a size a number, a family or a language list a string -- and

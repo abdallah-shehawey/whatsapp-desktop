@@ -222,31 +222,56 @@ const coerce = (value, fallback) => {
   return Number.isFinite(n) ? n : fallback;
 };
 
+/* The words of the file, key by key, or none where there is no file. */
+const readFile = () => {
+  try { return parse(fs.readFileSync(CONFIG_PATH, 'utf8')); } catch (e) { return {}; }
+};
+
 class Config {
   constructor() {
     this.values = { ...DEFAULTS };
+    this.known = {};           // the file as it was last read or written here
+    this.byHand = new Map();   // what has been written into it by hand since
+    this.changed = new Set();  // and what has been set here since
     this.reload();
   }
 
   reload() {
-    let text = '';
-    try { text = fs.readFileSync(CONFIG_PATH, 'utf8'); } catch (e) { return; }
-    const raw = parse(text);
+    this.known = readFile();
     for (const [key, fallback] of Object.entries(DEFAULTS)) {
-      if (raw[key] !== undefined) this.values[key] = coerce(raw[key], fallback);
+      if (this.known[key] !== undefined) this.values[key] = coerce(this.known[key], fallback);
     }
   }
 
   get(key) { return this.values[key]; }
 
-  set(key, value) { this.values[key] = value; }
+  set(key, value) {
+    this.values[key] = value;
+    this.changed.add(key);
+  }
 
-  /* Only what the client itself decides is written back -- the window's size
-     and whether it is maximised (unless window.remember-size is off) and the
-     zoom level. A hand-written config keeps its comments and its layout,
-     because the file is rewritten from the values it already held plus these. */
+  /* The client runs all day and writes the file whenever its window changes, so
+     that is when it gets edited: with the client running. What was written into
+     it by hand is kept in it, and read when the client next starts, unless the
+     same thing has been changed in the client since. A line taken out is its
+     default. A file with nothing in it is one being written, and says nothing. */
+  keepHandEdits() {
+    const now = readFile();
+    if (Object.keys(now).length) {
+      for (const [key, fallback] of Object.entries(DEFAULTS)) {
+        if (now[key] === this.known[key]) continue;
+        const value = now[key] === undefined ? fallback : coerce(now[key], fallback);
+        if (settable(key, value)) this.byHand.set(key, value);
+      }
+    }
+    for (const key of this.changed) this.byHand.delete(key);
+  }
+
+  /* The whole file is written each time, every key with what it is for, so a
+     comment of the owner's does not last in it. Their values do: see above. */
   save() {
-    const v = this.values;
+    this.keepHandEdits();
+    const v = { ...this.values, ...Object.fromEntries(this.byHand) };
     const text = [
       '# whatsapp-desktop -- every key is optional; delete one to get the default back.',
       '',
@@ -472,6 +497,8 @@ class Config {
         fs.closeSync(fd);
       }
       fs.renameSync(temp, target);
+      this.known = parse(text);
+      this.changed.clear();
     } catch (e) {
       console.warn('could not write %s: %s', CONFIG_PATH, e.message);
       if (temp) fs.rmSync(temp, { force: true });
