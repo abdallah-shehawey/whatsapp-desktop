@@ -123,7 +123,7 @@ To remove it, run `make uninstall`.
 | `Super+Alt+W` | Show or hide the window (global) |
 | `Super+Alt+M` | Mute or unmute your microphone in a call (global) |
 
-The first time you start the client on Wayland, the desktop asks you to confirm the global shortcuts. You can change them in the `[shortcuts]` section of the config file.
+You can change the global shortcuts in the `[shortcuts]` section of the config file. On Wayland they belong to the desktop: it asks you to confirm them the first time you start the client, and opens its own dialog when you change them later.
 
 ## Configuration
 

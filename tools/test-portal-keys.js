@@ -2,9 +2,14 @@
 
 /* The global keys through the desktop portal -- see src/portal-keys.js.
    Replayed against a fake bus that answers the way xdg-desktop-portal does:
-   a Request path at once, and the result later as that Request's Response. */
+   a Request path at once, and the result later as that Request's Response. And
+   the way GNOME's side of it does (xdg-desktop-portal-gnome 48 to 51): one bind
+   to a session, and the second turned down without a look at what is in it. */
 
 const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const { create, trigger, waylandSession } = require('../src/portal-keys.js');
 
 const ok = (what, fn) => Promise.resolve().then(fn).then(() => console.log('  ok   %s', what));
@@ -15,11 +20,13 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
 
 /* A portal with `bound` already remembered for this app, and `answer` as what
    the user does with the dialog: 0 bind, 1 cancel. `missing` is a compositor
-   with no GlobalShortcuts at all. */
-const fakePortal = ({ bound = [], answer = 0, missing = false, version = 2 } = {}) => {
+   with no GlobalShortcuts at all, and `forgetful` one that has let go of a
+   session by the time it is told to. */
+const fakePortal = ({ bound = [], answer = 0, missing = false, version = 2, forgetful = false } = {}) => {
   const seen = [];
   const handlers = [];
   const remembered = new Set(bound);
+  const taken = new Set();
   const bus = {
     name: ':1.42',
     closed: false,
@@ -50,13 +57,15 @@ const fakePortal = ({ bound = [], answer = 0, missing = false, version = 2 } = {
           return respond(tokenIn(msg.body[1]), 0,
             [['shortcuts', [...remembered].map(id => [id, [['trigger_description', 'Super+Alt+W']]])]]);
         case 'BindShortcuts': {
-          const [, shortcuts, , options] = msg.body;
+          const [session, shortcuts, , options] = msg.body;
+          if (taken.has(session)) return respond(tokenIn(options), 2, []);
+          taken.add(session);
           if (answer === 0) shortcuts.forEach(([id]) => remembered.add(id));
           return respond(tokenIn(options), answer,
             answer === 0 ? [['shortcuts', shortcuts.map(([id]) => [id, []])]] : []);
         }
         case 'ConfigureShortcuts': return cb(null, []);
-        case 'Close': return cb(null, []);
+        case 'Close': return forgetful ? cb(new Error('no such session')) : cb(null, []);
         default: return cb(new Error('unexpected ' + msg.member));
       }
     },
@@ -64,10 +73,22 @@ const fakePortal = ({ bound = [], answer = 0, missing = false, version = 2 } = {
   return { bus, seen, connect: cb => cb(null, bus) };
 };
 
-const keys = presses => [
-  { id: 'toggle-window', description: 'Show WhatsApp', accelerator: 'Super+Alt+W', run: () => presses.push('toggle') },
-  { id: 'mute-call', description: 'Mute', accelerator: 'Super+Alt+M', run: () => presses.push('mute') },
-];
+const keys = (presses, toggle = 'Super+Alt+W', mute = 'Super+Alt+M') => [
+  { id: 'toggle-window', description: 'Show WhatsApp', accelerator: toggle, run: () => presses.push('toggle') },
+  { id: 'mute-call', description: 'Mute', accelerator: mute, run: () => presses.push('mute') },
+].filter(one => one.accelerator);
+
+/* A file for what was asked for last, and a client started on it: the next
+   start is another client on the same file. */
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'portal-keys-'));
+process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }));
+const starts = (name, desktop = { bound: ['toggle-window', 'mute-call'] }) => async wanted => {
+  const said = [];
+  const client = create({ connect: fakePortal(desktop).connect, file: path.join(dir, name, 'global-keys.json'),
+                          log: line => said.push(line) });
+  const result = await client.bind(wanted);
+  return { ...result, said };
+};
 
 (async () => {
   await ok('Electron spells a key one way and the portal another', () => {
@@ -95,7 +116,7 @@ const keys = presses => [
     const fake = fakePortal();
     const client = create({ appId: 'io.github.shehawey.whatsapp-desktop', connect: fake.connect });
     const result = await client.bind(keys([]));
-    assert.deepStrictEqual(result, { declined: false, bound: ['toggle-window', 'mute-call'] });
+    assert.deepStrictEqual(result, { declined: false, bound: ['toggle-window', 'mute-call'], changed: false });
     assert.strictEqual(fake.seen[0].member, 'Register', 'the app id goes first, before any other portal call');
     assert.deepStrictEqual(fake.seen[0].body, ['io.github.shehawey.whatsapp-desktop', []]);
     const bind = fake.seen.find(m => m.member === 'BindShortcuts');
@@ -130,7 +151,7 @@ const keys = presses => [
     const fake = fakePortal({ answer: 1 });
     const client = create({ connect: fake.connect });
     const result = await client.bind(keys([]));
-    assert.deepStrictEqual(result, { declined: true, bound: [] });
+    assert.deepStrictEqual(result, { declined: true, bound: [], changed: false });
   });
 
   await ok('a compositor without the portal is an error, so the caller grabs from X', async () => {
@@ -146,11 +167,59 @@ const keys = presses => [
     await assert.rejects(client.bind(keys([])), /no session bus/);
   });
 
-  await ok('two binds in a row share one session', async () => {
+  await ok('each bind has a session of its own, and the one before is closed first', async () => {
     const fake = fakePortal();
     const client = create({ connect: fake.connect });
-    await Promise.all([client.bind(keys([])), client.bind(keys([]))]);
-    assert.strictEqual(fake.seen.filter(m => m.member === 'CreateSession').length, 1);
+    const presses = [];
+    const [, second] = await Promise.all([client.bind(keys([])), client.bind(keys(presses, 'Super+Alt+Q'))]);
+    assert.deepStrictEqual([second.declined, second.bound], [false, ['toggle-window', 'mute-call']]);
+    const order = fake.seen.map(m => m.member).filter(m => /Session|Bind|Close/.test(m));
+    assert.deepStrictEqual(order, ['CreateSession', 'BindShortcuts', 'Close', 'CreateSession', 'BindShortcuts']);
+    const [first, last] = fake.seen.filter(m => m.member === 'BindShortcuts').map(m => m.body[0]);
+    assert.strictEqual(fake.seen.find(m => m.member === 'Close').path, first);
+    fake.bus.emit({ interface: SHORTCUTS, member: 'Activated', body: [first, 'toggle-window', 0, []] });
+    fake.bus.emit({ interface: SHORTCUTS, member: 'Activated', body: [last, 'toggle-window', 0, []] });
+    assert.deepStrictEqual(presses, ['toggle'], 'and a press counts once');
+  });
+
+  await ok('a session the desktop let go of itself is not in the way of the next', async () => {
+    const fake = fakePortal({ forgetful: true });
+    const client = create({ connect: fake.connect });
+    await client.bind(keys([]));
+    assert.deepStrictEqual((await client.bind(keys([]))).bound, ['toggle-window', 'mute-call']);
+  });
+
+  await ok('a key changed in the config is told at the next start, and once', async () => {
+    const start = starts('changed');
+    assert.strictEqual((await start(keys([]))).changed, false, 'the first start has nothing to compare with');
+    assert.strictEqual((await start(keys([]))).changed, false, 'nor is there anything to tell on the next');
+    assert.strictEqual((await start(keys([], 'super + alt + w'))).changed, false, 'the same key, spelled another way');
+    assert.strictEqual((await start(keys([], 'Super+Alt+Q'))).changed, true);
+    assert.strictEqual((await start(keys([], 'Super+Alt+Q'))).changed, false, 'the dialog does not come up at every start');
+  });
+
+  await ok('a key taken out of the config and put back is still compared with the last one', async () => {
+    const start = starts('back');
+    await start(keys([]));
+    assert.strictEqual((await start(keys([], 'Super+Alt+W', ''))).changed, false, 'taking one out changes no key');
+    assert.strictEqual((await start(keys([]))).changed, false);
+    await start(keys([], 'Super+Alt+W', ''));
+    assert.strictEqual((await start(keys([], 'Super+Alt+W', 'Super+Alt+N'))).changed, true);
+  });
+
+  await ok('and one that was turned down was never on a key', async () => {
+    await starts('declined', { answer: 1 })(keys([]));
+    assert.strictEqual((await starts('declined')(keys([], 'Super+Alt+Q'))).changed, false);
+  });
+
+  await ok('a file that cannot be read or written costs the memory, not the keys', async () => {
+    fs.mkdirSync(path.join(dir, 'broken'));
+    fs.writeFileSync(path.join(dir, 'broken', 'global-keys.json'), '{"asked":');
+    assert.deepStrictEqual((await starts('broken')(keys([]))).bound, ['toggle-window', 'mute-call']);
+    fs.writeFileSync(path.join(dir, 'a-file'), '');
+    const { bound, said } = await starts('a-file')(keys([]));
+    assert.deepStrictEqual(bound, ['toggle-window', 'mute-call']);
+    assert.match(said.join(), /could not remember/);
   });
 
   await ok('a key changed later opens the desktop\'s own dialog', async () => {
@@ -164,11 +233,13 @@ const keys = presses => [
   });
 
   await ok('but not on a portal too old to have one', async () => {
+    const said = [];
     const fake = fakePortal({ bound: ['toggle-window', 'mute-call'], version: 1 });
-    const client = create({ connect: fake.connect });
+    const client = create({ connect: fake.connect, log: line => said.push(line) });
     await client.bind(keys([]));
     await client.configure();
     assert.ok(!fake.seen.some(m => m.member === 'ConfigureShortcuts'));
+    assert.match(said.join(), /own keyboard settings/, 'and the log says where they are changed');
   });
 
   await ok('closing lets the keys go and stops the presses', async () => {

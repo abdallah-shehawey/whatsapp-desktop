@@ -76,6 +76,11 @@ Global shortcuts work even when the window isn't focused. They use
 [Electron's accelerator syntax](https://www.electronjs.org/docs/latest/api/accelerator).
 Leave a value empty to turn that shortcut off.
 
+On Wayland the desktop owns the keys, and keeps the ones you confirmed the first
+time. After you change one here, the next start opens the desktop's own dialog,
+where you set the new key. If your desktop doesn't have one, use its keyboard
+settings.
+
 | Key | Default | Description |
 |---|---|---|
 | `global` | `true` | Set to `false` to turn off both global shortcuts. |

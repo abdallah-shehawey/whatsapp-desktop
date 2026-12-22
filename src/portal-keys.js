@@ -23,6 +23,8 @@
  */
 'use strict';
 
+const fs = require('fs');
+const path = require('path');
 const { Bus } = require('./dbus.js');
 
 const PORTAL = 'org.freedesktop.portal.Desktop';
@@ -76,24 +78,55 @@ const trigger = accelerator => {
   return keysym ? modifiers.concat(keysym).join('+') : '';
 };
 
+/* ------------------------------------------------- what was asked for last */
+
+/* The keys each shortcut was last asked for on, by its id, kept in a file
+   between one start and the next: the config is read when the client starts,
+   so that is when a key changed in it is first seen -- and nothing else says it
+   was changed. The desktop's answer to a bind has the key it already had, in
+   words of its own, and not that another was suggested. */
+const lastAsked = (file, log) => {
+  let asked = {};
+  try { asked = { ...JSON.parse(fs.readFileSync(file, 'utf8')).asked }; } catch (e) { /* never asked */ }
+
+  /* Whether one of these was asked for on another key before. They are what was
+     asked for last from here on, so a change is told once. */
+  return shortcuts => {
+    const now = Object.fromEntries(shortcuts.map(one => [one.id, trigger(one.accelerator) || one.accelerator]));
+    const other = Object.keys(now).filter(id => asked[id] !== now[id]);
+    if (!other.length) return false;
+    const changed = other.some(id => asked[id] !== undefined);
+    asked = { ...asked, ...now };
+    if (file) {
+      try {
+        fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+        const temp = `${file}.${process.pid}.tmp`;
+        fs.writeFileSync(temp, JSON.stringify({ asked }) + '\n', { mode: 0o600 });
+        fs.renameSync(temp, file);
+      } catch (err) { log(`keys: could not remember which keys were asked for (${err.message})`); }
+    }
+    return changed;
+  };
+};
+
 /* -------------------------------------------------------------- the client */
 
 const dict = entries => Object.fromEntries(entries || []);
 const str = value => ['s', String(value)];
 
 /*
- * One connection, one session, kept for the life of the client. The desktop
- * remembers which keys the user gave which shortcut, by the app's id and the
- * shortcut's own. A new session starts with none of them -- measured on GNOME
- * 51, ListShortcuts answers an empty list -- but binding the same ids again is
- * answered at once, with no dialog, from what the desktop remembers. Only the
- * very first bind asks.
+ * One connection, kept for the life of the client, and a session on it for each
+ * bind. The desktop remembers which keys the user gave which shortcut, by the
+ * app's id and the shortcut's own. A new session starts with none of them --
+ * measured on GNOME 51, ListShortcuts answers an empty list -- but binding the
+ * same ids again is answered at once, with no dialog, from what the desktop
+ * remembers. Only the very first bind asks.
  *
  * The other side of that: a bind for an id the desktop already has comes back
  * with the key it already has, whatever this one suggested. So a key changed
  * in the config is changed through `configure`, the desktop's own dialog.
  */
-const create = ({ appId = '', connect = cb => Bus.connect(cb), log = () => {} } = {}) => {
+const create = ({ appId = '', file = '', connect = cb => Bus.connect(cb), log = () => {} } = {}) => {
   let bus = null;
   let opening = null;
   let session = null;
@@ -102,6 +135,7 @@ const create = ({ appId = '', connect = cb => Bus.connect(cb), log = () => {} } 
   let serial = 0;
   let queue = Promise.resolve();
   const waiting = new Map();
+  const askedOtherwise = lastAsked(file, log);
 
   const token = () => `whatsapp_${process.pid}_${++serial}`;
 
@@ -181,8 +215,16 @@ const create = ({ appId = '', connect = cb => Bus.connect(cb), log = () => {} } 
     version = Number(answer) || 1;
   };
 
+  /* A session takes one bind. GNOME turns a second one down without looking at
+     it, and two sessions would each be told of every press: so the one before
+     goes first, and has gone before the next is asked for. */
   const startSession = async () => {
-    if (session) return session;
+    const before = session;
+    session = null;
+    if (before) {
+      try { await call('Close', undefined, undefined, SESSION, before); }
+      catch (err) { /* the desktop had let go of it already */ }
+    }
     const handleToken = token();
     const { response, results } = await request('CreateSession', 'a{sv}',
       [[['handle_token', str(handleToken)], ['session_handle_token', str(token())]]], handleToken);
@@ -190,11 +232,11 @@ const create = ({ appId = '', connect = cb => Bus.connect(cb), log = () => {} } 
       throw new Error(`the portal would not open a session (response ${response})`);
     }
     session = String(results.session_handle);
-    return session;
   };
 
   /* `wanted` is [{ id, description, accelerator, run }]. Answers with what
-     became of them: the ids the desktop bound, or turned down. */
+     became of them: the ids the desktop bound, or that it was turned down, and
+     whether one it bound was on another key when it was last asked for. */
   const bindNow = async wanted => {
     await open();
     await startSession();
@@ -209,8 +251,9 @@ const create = ({ appId = '', connect = cb => Bus.connect(cb), log = () => {} } 
     const handleToken = token();
     const { response, results } = await request('BindShortcuts', 'oa(sa{sv})sa{sv}',
       [session, shortcuts, '', [['handle_token', str(handleToken)]]], handleToken);
-    if (response !== 0) return { declined: true, bound: [] };
-    return { declined: false, bound: (results.shortcuts || []).map(([id]) => id) };
+    if (response !== 0) return { declined: true, bound: [], changed: false };
+    const bound = (results.shortcuts || []).map(([id]) => id);
+    return { declined: false, bound, changed: askedOtherwise(wanted.filter(one => bound.includes(one.id))) };
   };
 
   /* One at a time: a settings change arriving while the first bind's dialog is
@@ -223,12 +266,15 @@ const create = ({ appId = '', connect = cb => Bus.connect(cb), log = () => {} } 
 
   /* The desktop's own dialog for changing the keys, which is where a key the
      user has already been asked about is changed. Version 2 of the portal and
-     later; before that there is nothing to open. */
+     later; before that there is nothing to open, and the log says where to go. */
   const configure = () => {
     queue = queue.then(async () => {
-      if (!session || version < 2) return false;
+      if (!session) return;
+      if (version < 2) {
+        log('keys: the desktop keeps the keys it had; its own keyboard settings are where they are changed');
+        return;
+      }
       await call('ConfigureShortcuts', 'osa{sv}', [session, '', []]);
-      return true;
     }).catch(err => log(`keys: the desktop could not open its key settings (${err.message})`));
     return queue;
   };

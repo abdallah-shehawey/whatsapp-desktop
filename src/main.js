@@ -3308,10 +3308,10 @@ const applySpellcheck = ses => {
  * keys are grabbed from X as before.
  */
 const portalKeys = portal.waylandSession()
-  ? portal.create({ appId: APP_ID, log: line => console.log('%s', line) })
+  ? portal.create({ appId: APP_ID, file: path.join(app.getPath('userData'), 'global-keys.json'),
+                    log: line => console.log('%s', line) })
   : null;
 let portalBroken = false;
-let portalAsked = '';
 
 const globalKeys = () => {
   if (config.get('shortcuts.global') === false) return [];
@@ -3360,10 +3360,8 @@ const wireGlobalKeys = () => {
   const wanted = globalKeys();
   if (!portalKeys || portalBroken) { grabGlobalKeys(wanted); return; }
 
-  if (!wanted.length) { portalKeys.close(); portalAsked = ''; return; }
+  if (!wanted.length) { portalKeys.close(); return; }
   const asked = wanted.map(one => one.accelerator).join(', ');
-  const changed = portalAsked !== '' && portalAsked !== asked;
-  portalAsked = asked;
   portalKeys.bind(wanted).then(result => {
     if (result.declined) {
       console.log('keys: the desktop was asked for %s and the request was turned down', asked);
@@ -3371,8 +3369,11 @@ const wireGlobalKeys = () => {
     }
     console.log('keys: the desktop holds %s for this client', result.bound.join(', ') || 'none of them');
     /* The desktop answers with the key it already has for an id, not the one
-       just written in the config -- so the change is made in its own dialog. */
-    if (changed) portalKeys.configure();
+       now written in the config -- so the change is made in its own dialog. */
+    if (result.changed) {
+      console.log('keys: %s in the config is not what the desktop was last asked for, so it is asked to change them', asked);
+      portalKeys.configure();
+    }
   }).catch(err => {
     console.warn('keys: no desktop portal for global keys (%s), so they are grabbed from X', err.message);
     portalBroken = true;

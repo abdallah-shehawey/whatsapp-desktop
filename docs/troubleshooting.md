@@ -59,7 +59,8 @@ add the lines it prints to your issue.
 If the desktop has already assigned the same key combination to something else,
 the client logs a message at startup and runs without that shortcut. Set a
 different combination in `[shortcuts]`. On Wayland the desktop owns the
-binding, so you can also change it in your desktop's keyboard settings.
+binding: change it in your desktop's keyboard settings, or in `[shortcuts]`, and
+the desktop's own dialog opens the next time the client starts.
 
 ## Reporting a bug
 
