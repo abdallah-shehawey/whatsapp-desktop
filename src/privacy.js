@@ -17,6 +17,15 @@
  * -- see styleSheet in src/main.js -- and the classes on <body> decide which
  * parts of it apply.
  *
+ * What is covered is said once, in the lists below, and both rules -- the one
+ * that covers a thing and the one that uncovers it under the pointer -- are
+ * written from the same line. They used to be written out twice, by the class
+ * names and test ids of one WhatsApp, and by the next one half of them named
+ * nothing: a document's name and first page, a GIF, the names over the messages
+ * of a group, and the whole of a contact's page stood readable on a covered
+ * screen. So a message is covered as a bubble, whatever is in it, and a list by
+ * what a name and a face are drawn with in every list there is.
+ *
  * Nothing here uses :has(). It is the obvious way to reach the row around a
  * name, and it cost 22ms of the 27ms this sheet spent per style recalc on a
  * 300-row list: Chromium matches right to left, so `div:has(> span[title])`
@@ -26,94 +35,143 @@
  */
 'use strict';
 
-const PRIVACY_CSS = `
-/* WhatsApp Desktop - Privacy Shield */
-body.wa-privacy-active #main .message-in .copyable-text,
-body.wa-privacy-active #main .message-out .copyable-text,
-body.wa-privacy-active #main div[data-pre-plain-text],
-body.wa-privacy-active #main span.selectable-text {
-  filter: blur(8px) !important;
+/* A message, wherever one is drawn: in the chat, among the starred ones, on the
+   page about one message. */
+const MESSAGE = '[data-testid="msg-container"]';
+
+/* A line of the conversation: a message, or the field the next one is written
+   in, with the one it answers over it. */
+const SPOKEN = `:is(${MESSAGE}, footer)`;
+
+/* "Mega changed the group name to ...". */
+const NOTICE = '#main [data-testid="msg-notification-container"]';
+
+/* The chat list, by its rows: the search field and the filters over it say
+   nothing about anybody. */
+const ROW = ':is(#pane-side, #side) :is([role="row"], [role="gridcell"], [role="listitem"])';
+
+/* A face with a name beside it, which is what every list of people is made of,
+   and what stands over a picture or a profile photo to say whose it is. */
+const PERSON = '[data-testid="cell-frame-container"]';
+
+/* Everything WhatsApp opens beside the chat or over it: Archived, New chat,
+   Status and Calls on the left, contact info, a group's members and the search
+   of a chat on the right; "Forward to" and who reacted, over the page; the
+   names an @ brings up. */
+const OVER = '.app-wrapper-web > span';
+const ASIDE = `:is([data-testid^="drawer-"], ${OVER}, [aria-modal="true"], #wa-popovers-bucket)`;
+
+/* One picture, or one status, over the whole window. */
+const VIEWER = '[data-animate-media-viewer]';
+const STATUS = '[data-animate-status-viewer]';
+
+const LINE = `:is([role="row"], [role="gridcell"], [role="listitem"], button, ${PERSON}, ${MESSAGE},
+  ${VIEWER} > div, ${STATUS})`;
+
+/* What is about to be sent, beside the list or, for a status, over the page. */
+const DRAFT = ':is([data-testid="drawer-middle"], [data-testid="status-media-editor-flow"])';
+/* A field that words are written in, by the marks of the editor WhatsApp has in
+   all of them: under the chat, over a message that is being changed, with one
+   that is passed on, under a picture, for a status. */
+const FIELD = '[data-lexical-editor]';
+
+/* And one profile photo, which has no mark of its own: a box that is left to
+   right in every language, in what WhatsApp lays over the window. */
+const PHOTO = `${OVER} [dir="ltr"]`;
+
+const byId = (...ids) => ids.map(id => `[data-testid="${id}"]`);
+
+/* A face is an <img>, the <image> of an svg, or the letters that stand for one.
+   An emoji is an <img> too, of one empty pixel. */
+const FACE = ['img:not([src^="data:image/gif"])', 'image', 'foreignObject',
+  ...byId('profile-first-initial', 'profile-second-initial')];
+
+/*
+ * [where, what is covered there, by how many pixels, the line it is read with]
+ *
+ * The line is what the pointer has to be over to uncover it: the whole of what
+ * the eye takes for one -- a bubble, a row, the header. Where none is given,
+ * each thing is one by itself. Pointed at, a thing is always uncovered.
+ *
+ * The larger a thing is drawn, the more it takes: what hides the words of a
+ * picture in a bubble leaves them readable in the same picture over the window.
+ * Where two lines name one thing, the larger amount is the one it gets. Letters
+ * get half their own size where that is more -- a text status is written in
+ * ones four times as large as a message, and view.font-size is the reader's.
+ */
+
+/* What was said, and shown: covered whenever the screen is. */
+const SAID = [
+  /* All there is in a bubble, and not the bubble: its shape stays sharp. */
+  [MESSAGE, ['> div > div'], 8, MESSAGE],
+  /* Not in the header, whose names and face are the ones below. */
+  ['#main', ['div[data-pre-plain-text]', 'span.selectable-text:not(header *)',
+    ...byId('quoted-message', 'compose-box-link-preview')], 8, SPOKEN],
+  /* The pinned message, over the chat. */
+  ['#main', byId('conversation-subheader'), 8],
+  ['#main', ['img:not(header *)', 'image:not(header *)', 'video'], 20, SPOKEN],
+  /* The ones that are the background of a box: a video, a GIF, the first page
+     of a document. */
+  [MESSAGE, byId('video-content', 'image-thumb-gif', 'document-thumb'), 20, MESSAGE],
+  /* A picture, or the first page of a document, by where it comes from: it has
+     not been anywhere yet, and a face or a drawing is fetched. */
+  [DRAFT, ['img:not([src^="http"], [src^="data:image/gif"])', 'canvas', 'video'], 32],
+  /* The document's name. */
+  [DRAFT, ['[data-testid="media-editor-preview-close"] + div'], 8],
+  [FIELD, ['[data-lexical-text]'], 8, FIELD],
+  /* All of "Media, links and docs", and the strip under an open picture. */
+  ['', byId('media-canvas'), 20],
+  /* Not its first line, which has what can be done with the picture. */
+  [VIEWER, ['> div:not(:first-child)'], 32],
+  /* What is in the player, which has no height of its own: what a filter is put
+     on is what everything in it is laid out by. */
+  [STATUS, ['[data-testid="status-player-uie"] > div'], 32, STATUS],
+  [STATUS, byId('status-side-card'), 20, STATUS],
+];
+
+/* Who with, and the last thing they said: the chat list, the header, and every
+   other list there is. */
+const WHO = [
+  [ROW, ['span[title]', 'span[dir]', ...byId('cell-frame-title', 'last-msg-status')], 7, ROW],
+  [ASIDE, ['span[title]', 'span[dir]', 'span.selectable-text'], 7, LINE],
+  [PERSON, ['span[title]', 'span[dir]'], 7, PERSON],
+  ['header', ['span[title]', 'span[dir]'], 7, 'header'],
+  [NOTICE, ['span[dir]'], 7, NOTICE],
+  [ROW, [...FACE, ...byId('chat_list_last_msg_media_thumb')], 10, ROW],
+  [ASIDE, [...FACE, ...byId('status-row-cell')], 10, LINE],
+  [PERSON, FACE, 10, PERSON],
+  ['header', FACE, 10, 'header'],
+  [PHOTO, ['img', 'video'], 32],
+];
+
+const at = (...parts) => parts.filter(Boolean).join(' ');
+
+/* :not() of ids that nothing has, for their weight: the places above weigh one
+   at most, so a large amount wins over a small one and the pointer over both. */
+const cover = (classes, lines) => lines.map(([where, things, px]) => `
+${things.map(what => at(`body${px > 12 ? ':not(#_#_)' : ''}${classes}`, where, what)).join(',\n')} {
+  filter: blur(max(${px}px, 0.5em)) !important;
   transition: filter 0.18s cubic-bezier(0.4, 0, 0.2, 1);
   user-select: none !important;
-}
+}`).join('');
 
-body.wa-privacy-active #main img,
-body.wa-privacy-active #main video,
-body.wa-privacy-active #main div[data-testid="audio-player"],
-body.wa-privacy-active #main div[data-testid="ptt-draft-player"],
-body.wa-privacy-active #main div[data-testid="sticker"],
-body.wa-privacy-active #main div[data-testid="image-thumb"],
-body.wa-privacy-active #main span[data-icon="audio-play"],
-body.wa-privacy-active #main span[data-icon="audio-pause"] {
-  filter: blur(12px) !important;
-  transition: filter 0.18s cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-/* Chat list: contact names, last message preview, and status text */
-body.wa-privacy-active.wa-privacy-contacts #pane-side [role="row"] span[title],
-body.wa-privacy-active.wa-privacy-contacts #pane-side [role="row"] span[dir="auto"],
-body.wa-privacy-active.wa-privacy-contacts #pane-side [role="row"] span[dir="ltr"],
-body.wa-privacy-active.wa-privacy-contacts #pane-side [role="row"] span[dir="rtl"],
-body.wa-privacy-active.wa-privacy-contacts #pane-side [role="row"] [data-testid="last-msg-status"],
-body.wa-privacy-active.wa-privacy-contacts #pane-side [role="row"] div[data-testid="cell-frame-title"],
-body.wa-privacy-active.wa-privacy-contacts #pane-side [role="gridcell"] span[title],
-body.wa-privacy-active.wa-privacy-contacts #pane-side [role="gridcell"] span[dir="auto"],
-body.wa-privacy-active.wa-privacy-contacts #pane-side div[role="listitem"] span[title],
-body.wa-privacy-active.wa-privacy-contacts #side [role="row"] span[title],
-body.wa-privacy-active.wa-privacy-contacts #side [role="row"] span[dir="auto"] {
-  filter: blur(7px) !important;
-  transition: filter 0.18s cubic-bezier(0.4, 0, 0.2, 1);
-  user-select: none !important;
-}
-
-/* Chat list: profile pictures & avatars */
-body.wa-privacy-active.wa-privacy-contacts #pane-side [role="row"] img,
-body.wa-privacy-active.wa-privacy-contacts #pane-side img,
-body.wa-privacy-active.wa-privacy-contacts #side [role="row"] img,
-body.wa-privacy-active.wa-privacy-contacts #side div[role="button"] img {
-  filter: blur(10px) !important;
-  transition: filter 0.18s cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-/* Active chat header: contact title and avatar */
-body.wa-privacy-active.wa-privacy-contacts header span[title],
-body.wa-privacy-active.wa-privacy-contacts header [data-testid="conversation-info-header"] span[title],
-body.wa-privacy-active.wa-privacy-contacts header span[dir="auto"],
-body.wa-privacy-active.wa-privacy-contacts header img {
-  filter: blur(7px) !important;
-  transition: filter 0.18s cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-/* Hover reveal */
-body.wa-privacy-active.wa-privacy-hover #main .message-in:hover .copyable-text,
-body.wa-privacy-active.wa-privacy-hover #main .message-out:hover .copyable-text,
-body.wa-privacy-active.wa-privacy-hover #main div[data-pre-plain-text]:hover,
-body.wa-privacy-active.wa-privacy-hover #main span.selectable-text:hover,
-body.wa-privacy-active.wa-privacy-hover #main img:hover,
-body.wa-privacy-active.wa-privacy-hover #main video:hover,
-body.wa-privacy-active.wa-privacy-hover #main div[data-testid="audio-player"]:hover,
-body.wa-privacy-active.wa-privacy-hover #main div[data-testid="ptt-draft-player"]:hover,
-body.wa-privacy-active.wa-privacy-hover #main div[data-testid="sticker"]:hover,
-body.wa-privacy-active.wa-privacy-hover #main div[data-testid="image-thumb"]:hover,
-body.wa-privacy-active.wa-privacy-hover #pane-side [role="row"]:hover span[title],
-body.wa-privacy-active.wa-privacy-hover #pane-side [role="row"]:hover span[dir="auto"],
-body.wa-privacy-active.wa-privacy-hover #pane-side [role="row"]:hover span[dir="ltr"],
-body.wa-privacy-active.wa-privacy-hover #pane-side [role="row"]:hover span[dir="rtl"],
-body.wa-privacy-active.wa-privacy-hover #pane-side [role="row"]:hover [data-testid="last-msg-status"],
-body.wa-privacy-active.wa-privacy-hover #pane-side [role="row"]:hover div[data-testid="cell-frame-title"],
-body.wa-privacy-active.wa-privacy-hover #pane-side [role="row"]:hover img,
-body.wa-privacy-active.wa-privacy-hover #pane-side [role="gridcell"]:hover span[title],
-body.wa-privacy-active.wa-privacy-hover #pane-side [role="gridcell"]:hover span[dir="auto"],
-body.wa-privacy-active.wa-privacy-hover #pane-side [role="gridcell"]:hover img,
-body.wa-privacy-active.wa-privacy-hover #pane-side div[role="listitem"]:hover span[title],
-body.wa-privacy-active.wa-privacy-hover #side [role="row"]:hover span[title],
-body.wa-privacy-active.wa-privacy-hover #side [role="row"]:hover span[dir="auto"],
-body.wa-privacy-active.wa-privacy-hover #side [role="row"]:hover img,
-body.wa-privacy-active.wa-privacy-hover header:hover span[title],
-body.wa-privacy-active.wa-privacy-hover header:hover span[dir="auto"],
-body.wa-privacy-active.wa-privacy-hover header:hover img {
+const POINTED_AT = 'body:not(#_#_#_).wa-privacy-active.wa-privacy-hover';
+/* WhatsApp's svgs let the pointer through, to the box they stand in. */
+const pointed = what => (/^(image|foreignObject)/.test(what) ? `:hover > svg ${what}` : `${what}:hover`);
+/* :hover comes first, because next to nothing on the page is pointed at: that
+   settles most of these before the longer half is looked at. */
+const uncover = lines => `
+${lines.flatMap(([where, things, , line]) => things.flatMap(what => [
+    line !== where && at(POINTED_AT, where, pointed(what)),
+    line && at(POINTED_AT, line !== where && where, `:hover:is(${line})`, what),
+  ])).filter(Boolean).join(',\n')} {
   filter: none !important;
-}
+}`;
+
+const PRIVACY_CSS = `
+/* WhatsApp Desktop - Privacy Shield */${cover('.wa-privacy-active', SAID)}${
+  cover('.wa-privacy-active.wa-privacy-contacts', WHO)}
+${uncover([...SAID, ...WHO])}
 `;
 
 class PrivacyManager {

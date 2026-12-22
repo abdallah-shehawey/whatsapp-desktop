@@ -31,6 +31,7 @@ const phoneNumbers = require('./phone-numbers.js');
 const reactionMarks = require('./reaction-marks.js');
 const navigation = require('./navigation.js');
 const motion = require('./motion.js');
+const covered = require('./covered.js');
 const wallpaper = require('./wallpaper.js');
 const warmup = require('./warmup.js');
 const picking = require('./picking.js');
@@ -2902,6 +2903,9 @@ const start = ({ send, on }) => {
    *
    * A page taken out with the next put in its place -- contact info turning
    * into "Media, links and docs" -- changes no width and is not a close.
+   *
+   * On a covered screen it is covered as the drawer was (src/page/covered.js),
+   * and for that to be read the box passes for a drawer until it has been.
    */
   const DRAWER_OUT_MS = 180;
   const DRAWER_OUT_EASE = 'cubic-bezier(0.4, 0, 1, 1)';
@@ -2922,12 +2926,14 @@ const start = ({ send, on }) => {
       host.style.cssText = 'position: fixed; pointer-events: none; overflow: hidden; contain: strict; ' +
         `z-index: 2147483000; left: ${box.left}px; top: ${box.top}px; ` +
         `width: ${box.width}px; height: ${box.height}px;`;
-      for (const el of [page, ...page.querySelectorAll('[data-testid], [id]')]) {
+      host.setAttribute('data-testid', 'drawer-going');
+      host.append(page);
+      parent.append(host);
+      covered.wear(covered.coverOf(window, page));
+      for (const el of [host, page, ...page.querySelectorAll('[data-testid], [id]')]) {
         el.removeAttribute('data-testid');
         el.removeAttribute('id');
       }
-      host.append(page);
-      parent.append(host);
       let gone = false;
       const away = () => {
         if (gone) return;
@@ -3607,6 +3613,7 @@ const start = ({ send, on }) => {
         `left: ${box.left - footBox.left}px; top: ${box.top - footBox.top}px; ` +
         `width: ${box.width}px; height: ${box.height}px; clip-path: ${BAR_CLIP};`;
       copy = span.cloneNode(true);
+      covered.wear(covered.coverOf(window, span, copy));
       /* Nothing in the copy may answer to what the real bar answers to: not
          this file's mount hook, not WhatsApp's own lookups. */
       for (const el of [copy, ...copy.querySelectorAll('[data-testid], [id]')]) {

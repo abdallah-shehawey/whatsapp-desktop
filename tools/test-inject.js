@@ -378,6 +378,7 @@ const sandbox = {
     if (name === './reaction-marks.js') return require('../src/page/reaction-marks.js');
     if (name === './navigation.js') return require('../src/page/navigation.js');
     if (name === './motion.js') return require('../src/page/motion.js');
+    if (name === './covered.js') return require('../src/page/covered.js');
     if (name === './wallpaper.js') return require('../src/page/wallpaper.js');
     /* The warm-up too: with no Bootloader in this registry it never begins,
        which is the same day-WhatsApp-renames-it shape. */
@@ -1669,6 +1670,36 @@ const check = (label, got, want) => {
     check('a page taken out before the width goes slides itself',
           animations.length === 2 && sandbox.document.body.children.at(-1).children[0], again);
     await sleep(700);
+
+    /* On a covered screen. The blur goes by the marks a page drawn going is
+       stripped of, so for as long as it can be read off it, it has them all --
+       in a box the blur takes for a drawer. */
+    const styleOf = sandbox.getComputedStyle;
+    sandbox.document.body.classList = { contains: name => name === 'wa-privacy-active' };
+    sandbox.getComputedStyle = node => {
+      let over = node.parentNode;
+      while (over && !String(over.getAttribute('data-testid') || '').startsWith('drawer-')) over = over.parentNode;
+      return { ...styleOf(node), filter: over && node.getAttribute('data-testid') === 'photo' ? 'blur(10px)' : 'none' };
+    };
+    drawerWidth = 548;
+    const whose = el('div', { 'data-testid': 'contact-info-drawer' })
+      .append(el('img', { 'data-testid': 'photo' }), el('span', { 'data-testid': 'label' }));
+    for (const part of [whose, ...whose.children]) part.style = {};
+    whose.animate = page.animate;
+    whose.nodeType = 1;
+    span.append(whose);
+    resized();
+    whose.remove();
+    commit([{ type: 'childList', target: span, removedNodes: [whose], addedNodes: [] }]);
+    drawerWidth = 0;
+    resized();
+    const cover = sandbox.document.body.children.at(-1);
+    check('on a covered screen it is covered as the drawer was, and only what was',
+          [cover.children[0] === whose, ...whose.children.map(part => part.style.filter)].join(), 'true,blur(10px),');
+    check('and still nothing finds it by a mark',
+          [cover, whose, ...whose.children].some(part => part.getAttribute('data-testid') !== null), false);
+    await sleep(700);
+    delete sandbox.document.body.classList;
 
     drawer.remove();
     delete El.prototype.removeAttribute;

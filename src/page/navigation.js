@@ -1,6 +1,7 @@
 'use strict';
 
 const registry = require('./registry.js');
+const covered = require('./covered.js');
 
 /* The rail and the conversation have separate lifetimes. Closing a chat must
  * also clear the rail's restore target; hiding it behind another tab must not.
@@ -456,9 +457,10 @@ const start = ({ press, log, prepareChat = () => {}, window: view = window }) =>
    * The doodles keep theirs, which is what their bitmap is drawn by; the
    * scroller keeps its own, which nothing looks for outside #main. In place of
    * the id it carries a mark that the client's sheets read as #main (see
-   * alsoClosing in src/style.js), so it keeps the palette, the blur and every
-   * rule of the chat it was. Then it fades and sinks a little, the way the
-   * messages of a chat rise as it opens, and is taken down.
+   * alsoClosing in src/style.js), so it keeps the palette and every rule of the
+   * chat it was, and what the blur covered in it stays covered (covered.js).
+   * Then it fades and sinks a little, the way the messages of a chat rise as it
+   * opens, and is taken down.
    *
    * Where it stood and how far it was scrolled are read at the key or the
    * press that closes it, while it is still there to measure -- once it is out
@@ -488,10 +490,12 @@ const start = ({ press, log, prepareChat = () => {}, window: view = window }) =>
         ? Math.max(0, scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight) : 0;
       /* And how it lays out its header, conversation and composer, while it
          still has the id: the copy drawn going has none, and a rule that
-         reached the chat by #main would no longer reach it. */
+         reached the chat by #main would no longer reach it. The blur goes by
+         more than the id: see covered.js. */
       const shape = view.getComputedStyle?.(main);
       noted = { main, fromBottom, box: { left: box.left, top: box.top, width: box.width, height: box.height },
-        shape: shape ? { display: shape.display, flexDirection: shape.flexDirection } : null };
+        shape: shape ? { display: shape.display, flexDirection: shape.flexDirection } : null,
+        cover: covered.coverOf(view, main) };
     } catch (err) { noted = null; }
   };
   const dropFarewell = () => {
@@ -521,8 +525,9 @@ const start = ({ press, log, prepareChat = () => {}, window: view = window }) =>
         if (!FAREWELL_KEEP.test(el.getAttribute('data-testid') || '')) el.removeAttribute('data-testid');
         if (el.getAttribute('contenteditable') === 'true') el.setAttribute('contenteditable', 'false');
       }
+      covered.wear(note.cover);
       /* What every rule written against #main reaches it by now (alsoClosing
-         in src/style.js): the palette on it, the blur, the bubbles. */
+         in src/style.js): the palette on it, the bubbles. */
       main.setAttribute(FAREWELL_MAIN, '');
       host = doc.createElement('div');
       host.setAttribute(FAREWELL, '');

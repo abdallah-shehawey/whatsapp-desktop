@@ -1777,13 +1777,13 @@ const styleSheet = into => {
      *
      * They used to live in the sheet permanently, with a class on <body>
      * switching them on, so that Ctrl+Alt+P took effect in the frame it was
-     * pressed. That is wrong, and measurably so: several of these selectors end
-     * in `div:has(> span[title])`, and Chromium matches right to left -- so the
-     * :has() is evaluated against every div on the page on every style recalc,
-     * whether or not the ancestor `body.wa-privacy-active` is there to make the
-     * rule apply. On a chat list that redraws constantly that is 3.5x the
-     * style cost of the same page without them, bought for a feature that is
-     * switched off. See tools/test-privacy.js.
+     * pressed. That is wrong, and measurably so: Chromium matches right to
+     * left, so each of them is tried on every name and picture on the page on
+     * every style recalc, whether or not `body.wa-privacy-active` is there at
+     * the far end to make the rule apply. With the :has() some of them had
+     * then, on a chat list that redraws constantly, that was 3.5x the style
+     * cost of the same page without them, bought for a feature that is
+     * switched off.
      *
      * Now the sheet is redrawn when the shield turns on or off. The class still
      * goes on first, so the page is never left half-covered.

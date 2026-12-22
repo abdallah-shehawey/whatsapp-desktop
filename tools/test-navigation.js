@@ -3,7 +3,7 @@
 const assert = require('assert');
 const { start } = require('../src/page/navigation.js');
 
-const rig = ({ reduced = false, rtl = false, registry = true, beforeHtml = false, deferRestore = false, scheduled = false, preparation = false, scroll = null, farewell = false } = {}) => {
+const rig = ({ reduced = false, rtl = false, registry = true, beforeHtml = false, deferRestore = false, scheduled = false, preparation = false, scroll = null, farewell = false, blurred = false } = {}) => {
   const handlers = {};
   let update, selected, main = null, active = '', last = 'old', cancelled = 0;
   let layers = [], covered = false, back = false;
@@ -96,8 +96,12 @@ const rig = ({ reduced = false, rtl = false, registry = true, beforeHtml = false
     querySelectorAll: selector => selector.startsWith('[data-testid="drawer-left"]') ? panelNodes : layers,
     elementFromPoint: () => covered ? {} : media ? mediaPanel : chats,
   };
+  /* The blur, which goes by a mark, and by nothing out of the page. */
+  if (blurred) document.body = { classList: { contains: name => name === 'wa-privacy-active' } };
   const view = {
     document,
+    ...(blurred ? { getComputedStyle: el => ({
+      filter: main && el.attributes['data-testid'] === 'msg-container' ? 'blur(8px)' : 'none' }) } : {}),
     performance: { now: () => clock },
     matchMedia: () => ({ matches: reduced }),
     addEventListener: (type, cb) => { handlers[type] = cb; },
@@ -193,6 +197,7 @@ const rig = ({ reduced = false, rtl = false, registry = true, beforeHtml = false
           Object.assign(composer.attributes, { contenteditable: 'true', role: 'textbox', 'data-testid': 'conversation-compose-box-input' });
           const row = animatedElement('row');
           Object.assign(row.attributes, { role: 'row', 'data-testid': 'msg-container' });
+          for (const part of [messages, row, composer]) part.style = {};
           main.querySelectorAll = () => [messages, row, composer];
           main.parts = { messages, row, composer };
         }
@@ -1178,7 +1183,7 @@ const accountRig = ({ reduced = false, chats = null, sectionOpen = false } = {})
       'standing exactly where the chat stood');
     assert.ok(gone.attributes.id === undefined, 'with nothing left that answers to #main');
     assert.equal(gone.attributes[require('../src/style.js').CLOSING_MAIN], '',
-      'but the mark the sheets read as #main, so it keeps the palette and the blur as it goes');
+      'but the mark the sheets read as #main, so it keeps the palette as it goes');
     assert.equal(gone.parts.messages.attributes['data-testid'], 'conversation-panel-messages', 'its scroller keeps the mark the stylesheet draws it by');
     assert.ok(gone.parts.row.attributes['data-testid'] === undefined && gone.parts.row.attributes.role === undefined,
       'and nothing in it that WhatsApp or this client looks things up by');
@@ -1189,6 +1194,15 @@ const accountRig = ({ reduced = false, chats = null, sectionOpen = false } = {})
     assert.ok(fade.options.duration === 200 && fade.options.fill === 'forwards', 'over 200ms, holding its last frame');
     fade.onfinish();
     assert.equal(shut.pane.kids.length, 0, 'and is gone when the fade is');
+
+    const blurred = rig({ farewell: true, blurred: true });
+    blurred.open('a');
+    blurred.key();
+    const dim = blurred.close();
+    assert.ok(blurred.pane.kids.length === 1 && dim.parts.row.attributes['data-testid'] === undefined &&
+      dim.parts.row.style.filter === 'blur(8px)', 'on a covered screen, what was covered in it stays covered as it goes');
+    assert.equal(dim.parts.messages.style.filter, undefined, 'and only that');
+    assert.equal(gone.parts.row.style.filter, undefined, 'as on any other screen nothing is');
 
     const reopened = rig({ farewell: true });
     reopened.open('a');

@@ -89,7 +89,7 @@ Leave a value empty to turn that shortcut off.
 | `stealth` | `false` | Blur the conversation. This is what `Ctrl+Alt+P` toggles, and it stays on after a restart. |
 | `auto-blur` | `false` | Blur whenever the window isn't focused. |
 | `hover-reveal` | `true` | While blurred, keep the line under the mouse pointer readable. |
-| `blur-contacts` | `true` | Blur the chat list and the chat header too, not only the messages. |
+| `blur-contacts` | `true` | Blur names and pictures too: the chat list, the chat header, contact and group info, calls and statuses. When it's off, only messages and media are blurred. |
 
 ## `[lock]`
 
