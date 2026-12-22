@@ -240,6 +240,7 @@ test:
 	@node tools/test-i18n.js
 	@node tools/test-links.js
 	@node tools/test-follow-link.js
+	@node tools/test-downloads.js
 	@node tools/test-tray.js
 	@node tools/test-window.js
 	@node tools/test-x11.js

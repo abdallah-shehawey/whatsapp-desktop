@@ -4812,6 +4812,12 @@ const rememberDownloadDir = dir => {
  * With the switch off it goes back to what it did: ~/Downloads, no dialog, and
  * a number on the end of a name that is already taken rather than a file
  * quietly written over. */
+/* The names given to downloads that are still coming. Pictures sent together
+   have one name between them and are saved together, and a file is not on the
+   disk before its first bytes are: two of them got the same name, and one was
+   written over the other. */
+const savingTo = new Set();
+
 const wireDownloads = ses => {
   ses.on('will-download', (event, item) => {
     const name = item.getFilename();
@@ -4834,10 +4840,14 @@ const wireDownloads = ses => {
     const ext = path.extname(name);
     const stem = path.basename(name, ext);
     let target = path.join(downloads, name);
-    for (let n = 1; fs.existsSync(target); n++) target = path.join(downloads, `${stem} (${n})${ext}`);
+    for (let n = 1; savingTo.has(target) || fs.existsSync(target); n++)
+      target = path.join(downloads, `${stem} (${n})${ext}`);
+    savingTo.add(target);
     item.setSavePath(target);
     item.once('done', (e, state) => {
-      if (state === 'completed') console.log('downloaded %s', target);
+      savingTo.delete(target);
+      if (state !== 'completed') { console.log('download %s: %s', state, name); return; }
+      console.log('downloaded %s', target);
     });
   });
 };
