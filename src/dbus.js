@@ -299,24 +299,35 @@ const encode = msg => {
   return Buffer.concat([w.toBuffer(), body]);
 };
 
-/* Returns [message, bytesConsumed] or null when the buffer holds less than a
-   whole message. */
-const decode = buf => {
-  if (buf.length < 16) return null;
-  const little = buf.readUInt8(0) === LITTLE;
-  if (!little && buf.readUInt8(0) !== BIG) throw new Error('dbus: bad endianness byte');
+/*
+ * How many bytes the message at the front of the buffer takes, or 0 while its
+ * first sixteen are not all there. Those say it: the length of the body at 4,
+ * and at 12 the length of the header's fields, which run from 16 and are
+ * padded to eight.
+ *
+ * Asked before anything else is read. A chunk off the socket ends wherever it
+ * ends, in the middle of a header as easily as between two messages, and a
+ * reader let loose on half a header runs off the end of it.
+ */
+const sizeOf = buf => {
+  if (buf.length < 16) return 0;
+  const order = buf.readUInt8(0);
+  if (order !== LITTLE && order !== BIG) throw new Error('dbus: bad endianness byte');
+  const length = at => (order === LITTLE ? buf.readUInt32LE(at) : buf.readUInt32BE(at));
+  return 16 + Math.ceil(length(12) / 8) * 8 + length(4);
+};
 
+/* One whole message, read. */
+const decode = buf => {
+  const little = buf.readUInt8(0) === LITTLE;
   const r = new Reader(buf, little, 1);
   const type = r.byte();
   const flags = r.byte();
   r.byte();                                        // protocol version
-  const bodyLength = r.uint32();
+  r.uint32();                                      // the body's length, see sizeOf
   const serial = r.uint32();
   const fields = r.read('a(yv)');
   r.pad(8);
-  const headerEnd = r.at;
-  const total = headerEnd + bodyLength;
-  if (buf.length < total) return null;
 
   const msg = { type, flags, serial };
   for (const [code, value] of fields) {
@@ -332,10 +343,10 @@ const decode = buf => {
 
   msg.body = [];
   if (msg.signature) {
-    const br = new Reader(buf.slice(headerEnd, total), little, 0);
+    const br = new Reader(buf.slice(r.at), little, 0);
     for (const t of splitTypes(msg.signature)) msg.body.push(br.read(t));
   }
-  return [msg, total];
+  return msg;
 };
 
 /* --------------------------------------------------------------- connection */
@@ -417,12 +428,12 @@ class Bus {
   onData(chunk) {
     this.rest = this.rest.length ? Buffer.concat([this.rest, chunk]) : chunk;
     for (;;) {
-      let framed = null;
-      try { framed = decode(this.rest); } catch (e) { this.rest = Buffer.alloc(0); return; }
-      if (!framed) return;
-      const [msg, used] = framed;
-      this.rest = this.rest.slice(used);
-      try { this.dispatch(msg); } catch (e) { /* one bad message is not the bus */ }
+      let size = 0;
+      try { size = sizeOf(this.rest); } catch (e) { this.rest = Buffer.alloc(0); return; }
+      if (!size || this.rest.length < size) return;
+      const whole = this.rest.slice(0, size);
+      this.rest = this.rest.slice(size);
+      try { this.dispatch(decode(whole)); } catch (e) { /* one bad message is not the bus */ }
     }
   }
 
@@ -518,7 +529,13 @@ class Bus {
       destination: 'org.freedesktop.DBus', path: '/org/freedesktop/DBus',
       interface: 'org.freedesktop.DBus', member: 'RequestName',
       signature: 'su', body: [name, 4],
-    }, cb);
+    }, (err, body) => {
+      /* A name somebody else has is not an error to the bus: it is an answer
+         like the others, 3, where 1 is "yours" and 4 "yours already". Taken for
+         a yes, it left the media card on a name that was not this client's. */
+      const code = body && body[0];
+      cb(err || (code === 1 || code === 4 ? null : new Error(`${name} is taken`)), body);
+    });
   }
 
   close() {

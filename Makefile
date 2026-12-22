@@ -244,6 +244,7 @@ test:
 	@node tools/test-x11.js
 	@node tools/test-display.js
 	@node tools/test-desktop.js
+	@node tools/test-dbus.js
 	@node tools/test-mpris.js
 	@node tools/test-config.js
 	@node tools/test-accounts.js
