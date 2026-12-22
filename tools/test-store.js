@@ -628,7 +628,50 @@ const runUnseenReactions = async () => {
   delete require.cache[require.resolve('../src/page/store.js')];
 };
 
+/*
+ * A phone linked from the login page, which is the page the chats then open in.
+ * The store was looked for during the first two minutes of a page and never
+ * again, and that whole session ran on the chat list watcher.
+ */
+const runSlowSignIn = () => {
+  const modules = {};
+  global.window = { require: name => {
+    if (!(name in modules)) throw new Error('unknown ' + name);
+    return modules[name];
+  } };
+  const due = [];
+  const realTimeout = global.setTimeout;
+  global.setTimeout = (fn, ms) => due.push({ fn, ms });
+  try {
+    const ready = [];
+    const store = require('../src/page/store.js').start({
+      send: (channel, payload) => { if (channel === 'store-ready') ready.push(payload.ready); },
+      log: () => {}, fetchAvatar: async () => '', faceFor: () => '',
+    });
+    let minutes = 0;
+    const pass = until => {
+      while (minutes < until && due.length) {
+        const next = due.shift();
+        minutes += next.ms / 60000;
+        next.fn();
+      }
+    };
+    pass(1.9);
+    check('a login page is given its two minutes', ready, []);
+    pass(12);
+    check('then the watcher is in charge, and that is said once', ready, [false]);
+    modules.WAWebChatCollection = { ChatCollection: collection([chat('late@c.us')]) };
+    modules.WAWebMsgCollection = { MsgCollection: collection([]) };
+    pass(12.1);
+    check('a phone linked after twelve minutes gets the store at once', [ready, store.ready], [[false, true], true]);
+  } finally {
+    global.setTimeout = realTimeout;
+    delete require.cache[require.resolve('../src/page/store.js')];
+  }
+};
+
 (async () => {
+  runSlowSignIn();
   await run({ withGetter: true });
   await runUnseenReactions();
   await runFallback();

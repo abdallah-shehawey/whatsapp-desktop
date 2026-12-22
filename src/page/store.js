@@ -67,11 +67,18 @@ const REACTION_ABOUT_MAX = 90;
    no message key. */
 const SEP = '\u001f';
 
-/* How long to keep asking for the store before giving up on it and leaving the
-   chat-list watcher in charge. A cold start on a slow link takes a while to get
-   as far as a populated ChatCollection. */
+/* How long to keep asking for the store before leaving the chat-list watcher in
+   charge. A cold start on a slow link takes a while to get as far as a populated
+   ChatCollection.
+
+   It is asked for after that as well, only not so often. The page a phone is
+   linked from is the page the chats then open in -- WhatsApp does not load it
+   again -- and finding the phone and reading a code off the screen takes longer
+   than two minutes as often as not. Given up on for good, that whole first
+   session ran without the store. */
 const WAIT_MS = 120000;
 const POLL_MS = 400;
+const LATE_POLL_MS = 3000;
 
 /* What each kind of message is called, and which kinds are messages at all.
  *
@@ -1790,16 +1797,17 @@ const start = ({ send, log, fetchAvatar, faceFor, onReactions = () => {}, readCh
   /* ---------------------------------------------------------------- start */
 
   let waited = 0;
+  let late = false;
   const attempt = () => {
     S = resolve();
     if (!S) {
       waited += POLL_MS;
-      if (waited >= WAIT_MS) {
-        log('WhatsApp\'s own store never appeared; the chat list watcher stays in charge');
+      if (!late && waited >= WAIT_MS) {
+        late = true;
+        log('WhatsApp\'s own store has not appeared; the chat list watcher is in charge until it does');
         send('store-ready', { ready: false });
-        return;
       }
-      setTimeout(attempt, POLL_MS);
+      setTimeout(attempt, late ? LATE_POLL_MS : POLL_MS);
       return;
     }
     liveAt = Date.now();
