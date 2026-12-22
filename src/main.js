@@ -446,13 +446,10 @@ const makePage = (account, contents, view) => ({
   /* What the page is wearing for the shield -- see applyShield. */
   shieldClasses: null,
   shieldDrawn: false,
-  /* A chat, an invite or a catalogue asked for before the page could take it,
-     and the message a chat link came with -- see openLinkedChat. */
-  pendingChat: null,
+  /* A link followed while the page could not take it -- see followLink -- and
+     the message a chat link came with. */
+  pendingLink: null,
   pendingText: '',
-  pendingInvite: '',
-  pendingShop: null,
-  pendingChannel: null,
 });
 
 const pageFor = contents => {
@@ -2195,27 +2192,12 @@ const wirePage = page => {
   contents.on('did-finish-load', async () => {
     if (whatsNewPage === page) whatsNewPage = null;
     /* Not the local page, and not Chromium's error page either: that one finishes
-       loading too, under WhatsApp's address. Pending chats and invites wait for
-       WhatsApp, and so do the styles, the zoom and background throttling. */
+       loading too, under WhatsApp's address. A link waits for WhatsApp, and so
+       do the styles, the zoom and background throttling. */
     if (!page.connection || !page.connection.isWhatsApp()) return;
     contents.setBackgroundThrottling(false);
     page.loadedAt = Date.now();
-    if (page.pendingChat) {
-      contents.send('wa:open-link', { phone: page.pendingChat.phone, wantsText: !!page.pendingChat.text });
-      page.pendingChat = null;
-    }
-    if (page.pendingInvite) {
-      contents.send('wa:open-invite', { code: page.pendingInvite });
-      page.pendingInvite = '';
-    }
-    if (page.pendingShop) {
-      contents.send('wa:open-shop', page.pendingShop);
-      page.pendingShop = null;
-    }
-    if (page.pendingChannel) {
-      contents.send('wa:open-channel', page.pendingChannel);
-      page.pendingChannel = null;
-    }
+    handLink(page);
     /* The rail first: it is the one thing on this page the owner may be about
        to reach for, and it costs nothing to draw. */
     sendAccounts(page);
@@ -2256,6 +2238,9 @@ const wirePage = page => {
   });
 
   contents.on('did-stop-loading', () => {
+    /* A link in the page is followed from inside the navigation it started, and
+       that navigation is refused rather than finished: this is where it ends. */
+    if (listening(page)) handLink(page);
     if (page === shown && win && !win.isDestroyed()) offerWhatsNew(windowOnScreen() && win.isFocused());
   });
 
@@ -2380,6 +2365,34 @@ const shopURL = shop => {
 };
 
 /*
+ * A link, followed: said to the page, or held until there is a page to say it to.
+ *
+ * A message sent to a window that is still loading, or that is showing the
+ * connection page, is sent to nobody. That used to be asked once, of the first
+ * page this client ever loaded, so a chat link or a group invite followed after
+ * a Ctrl+R or while the network was down raised the window and did nothing else.
+ *
+ * One link is held and not a list: whoever follows two while they wait is on
+ * their way to the second. The page waits from there for WhatsApp's own modules,
+ * which take a few seconds more.
+ */
+const listening = page => !!page.loadedAt && !page.contents.isLoadingMainFrame() &&
+  page.connection.isWhatsApp();
+
+const handLink = page => {
+  if (!page.pendingLink) return;
+  const { channel, what } = page.pendingLink;
+  page.pendingLink = null;
+  page.contents.send(channel, what);
+};
+
+const followLink = (page, channel, what) => {
+  page.pendingLink = { channel, what };
+  if (listening(page)) handLink(page);
+  else debug.trace('link: held until the page has loaded');
+};
+
+/*
  * A chat, opened by phone number rather than by clicking a row in the list --
  * which is the only way to reach somebody who is not in it yet.
  *
@@ -2395,13 +2408,8 @@ const openLinkedChat = (chat, why) => {
   console.log('opening a chat with +%s%s (%s)', chat.phone,
               chat.text ? ' with a message ready to send' : '', why);
   showWindow('a link to a chat');
-  /* A link that started this client arrives before there is a page to tell, and
-     a send into a window still loading is a send into nothing. It is held and
-     handed over by did-finish-load; the page waits from there for WhatsApp's own
-     modules, which take a few seconds more. */
   page.pendingText = chat.text || '';
-  if (page.loadedAt) page.contents.send('wa:open-link', { phone: chat.phone, wantsText: !!page.pendingText });
-  else page.pendingChat = chat;
+  followLink(page, 'wa:open-link', { phone: chat.phone, wantsText: !!page.pendingText });
 };
 
 /*
@@ -2423,11 +2431,7 @@ const openGroupInvite = (code, why) => {
   if (!code || !win || win.isDestroyed() || !alive(page)) return;
   console.log('opening a group invite (%s)', why);
   showWindow('a group invite');
-  /* An invite that started this client arrives before there is a page to tell;
-     did-finish-load hands it over, and the page waits from there for WhatsApp's
-     own modules. */
-  if (page.loadedAt) page.contents.send('wa:open-invite', { code });
-  else page.pendingInvite = code;
+  followLink(page, 'wa:open-invite', { code });
 };
 
 /*
@@ -2448,12 +2452,7 @@ const openShop = (shop, why) => {
   if (what.product) console.log('opening a product in +%s\'s catalogue (%s)', what.owner, why);
   else console.log('opening +%s\'s catalogue (%s)', what.catalog, why);
   showWindow('a link to a catalogue');
-  /* This also runs while intercepting and cancelling a navigation. Dispatch
-     to the existing document once it has loaded WhatsApp. */
-  if (page.loadedAt && page.connection.isWhatsApp()) {
-    page.pendingShop = null;
-    page.contents.send('wa:open-shop', what);
-  } else page.pendingShop = what;
+  followLink(page, 'wa:open-shop', what);
 };
 
 /*
@@ -2473,10 +2472,7 @@ const openChannel = (link, why) => {
   const what = link.post ? { channel: link.channel, post: link.post } : { channel: link.channel };
   console.log('opening a channel%s (%s)', what.post ? ' at one of its posts' : '', why);
   showWindow('a link to a channel');
-  if (page.loadedAt && !page.contents.isLoadingMainFrame() && page.connection.isWhatsApp()) {
-    page.pendingChannel = null;
-    page.contents.send('wa:open-channel', what);
-  } else page.pendingChannel = what;
+  followLink(page, 'wa:open-channel', what);
 };
 
 /* WhatsApp's own page for a channel link, built here from parts that are
