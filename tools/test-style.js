@@ -65,11 +65,11 @@ assert.doesNotMatch(last.slice(0, last.indexOf('}')), /unicode-bidi/);
 assert.doesNotMatch(shipped.slice(shipped.indexOf('span.selectable-text')),
                     /text-align: (start|end)(?! !important)/);
 
-/* A community thread. Its panel is outside #main and holds no copyable-text, so
-   a rule scoped to either reaches none of it -- which is how thread replies came
-   out flush left with the conversation behind them flush right. */
-const thread = shipped.slice(shipped.indexOf('[data-testid="comment-row"] span'));
-assert.match(shipped, /\n\[data-testid="comment-row"\] span\[data-testid="selectable-text"\] \{/);
+/* A community thread. Its panel is outside #main, so a rule scoped to that
+   reaches none of it -- which is how thread replies came out flush left with
+   the conversation behind them flush right. */
+const thread = shipped.slice(shipped.indexOf('\n[data-testid="comment-row"] div:not') + 1);
+assert.match(thread, /^\[data-testid="comment-row"\] div:not\(\[contenteditable\]\) > span\.selectable-text\.copyable-text/);
 assert.match(thread, /display: block !important/);
 assert.match(thread, /text-align: start !important/);
 /* plaintext HERE and isolate above, and the two are not interchangeable: a
@@ -78,6 +78,25 @@ assert.match(thread, /text-align: start !important/);
    isolate instead: an English line inside an Arabic reply went flush right. */
 assert.match(thread.slice(0, thread.indexOf('}')), /unicode-bidi: plaintext !important/);
 assert.doesNotMatch(thread.slice(0, thread.indexOf('}')), /isolate/);
+/* A reply is a message body too, and the body's rule says isolate, as important
+   as this one: the heavier of the two decides. Ids, then classes, attributes
+   and pseudo-classes, then tags -- a :not() weighs what is in it. */
+const weight = selector => {
+  const plain = selector.replace(/:not\(([^)]*)\)/g, '$1');
+  const count = pattern => (plain.match(pattern) || []).length;
+  return [count(/#[\w-]+/g), count(/\.[\w-]+|\[[^\]]*\]|:(?!:)[\w-]+/g),
+    count(/(^|[\s>+])[a-z][\w-]*/g)];
+};
+const selectorOf = rule => rule.slice(0, rule.indexOf('{')).trim();
+const bubble = shipped.slice(shipped.indexOf('\ndiv:not([contenteditable]) > span.selectable-text.copyable-text {') + 1);
+assert.match(bubble.slice(0, bubble.indexOf('}')), /unicode-bidi: isolate !important/);
+const [heavy, light] = [weight(selectorOf(thread)), weight(selectorOf(bubble))];
+assert.ok(heavy[0] > light[0] || (heavy[0] === light[0] && heavy[1] > light[1]),
+          `a thread's reply (${heavy}) has to outweigh a bubble's body (${light})`);
+/* One of nothing but Arabic digits is the numeric rule's, in a thread as well. */
+assert.match(selectorOf(thread), /:not\(\[data-wa-arabic-numeric\]\)$/);
+/* The number after the name there has no direction of its own to read by. */
+assert.match(shipped, /\n\[data-testid="comment-row"\] span > div \+ span \{\n  direction: ltr !important;/);
 
 /* The drawer's own entrance animates flex-basis, which lays the whole app out
    again on every frame of it. Here it is made instant; the motion it loses is

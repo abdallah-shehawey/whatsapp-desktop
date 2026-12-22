@@ -376,20 +376,15 @@ ${BODY} li::before {
 ${BODY}.quoted-mention:not(:only-child) {
   display: inline !important;
 }
-/* A community thread -- the panel behind "6 replies" -- and why none of the
-   above reaches it. It is mounted OUTSIDE #main, in a [role="dialog"], and it
-   holds no div.copyable-text at all: measured on the live panel, 43 message
-   bodies inside #main and none outside it. So every rule so far missed it and
-   its Arabic sat flush left while the same message in the conversation behind
-   it sat flush right.
-
-   Its shape is not a bubble's:
+/* A community thread -- the panel behind "6 replies" -- and why its lines need
+   a rule of their own. It is mounted OUTSIDE #main, in a [role="dialog"], and
+   its shape is not a bubble's:
 
      div[data-testid="comment-row"]      -- one reply
        div[data-testid="group-chat-profile-picture"]
        div ... span  "Youssef"  "+20 …"  "11:44 AM"   -- the sender line
        div                               -- block, direction ltr, text-align start
-         span[data-testid=selectable-text][dir=auto]  -- INLINE, isolate,
+         span.selectable-text.copyable-text[dir=auto]  -- INLINE, isolate,
                                             white-space: PRE-LINE, and the whole
                                             message in it, newlines and all.
 
@@ -419,13 +414,26 @@ ${BODY}.quoted-mention:not(:only-child) {
    side. The timestamp needs nothing here -- it is drawn in the sender line
    above, not reserved at the end of the last one.
 
+   It is spelled out of BODY for its weight, like the quoted message above: a
+   reply is a BODY as well, both rules are important, and written short this one
+   lost its plaintext to the isolate meant for a bubble: the line of that table
+   that only plaintext gets right was back at the left. A reply that is nothing
+   but Arabic digits is left to the rule for those.
+
    The descender clip is not repeated for this panel and does not need to be:
    every box from the text up to the scroller is overflow: visible, so there is
    nothing here to shear a final ن against. */
-[data-testid="comment-row"] span[data-testid="selectable-text"] {
+[data-testid="comment-row"] ${BODY}:not([data-wa-arabic-numeric]) {
   display: block !important;
   unicode-bidi: plaintext !important;
   text-align: start !important;
+}
+/* The number after the name, in that sender line. A bubble has it in a span
+   with a direction of its own; here it has none and takes the interface's, so
+   in Arabic it came out group by group from the right. */
+[data-testid="comment-row"] span > div + span {
+  direction: ltr !important;
+  unicode-bidi: isolate !important;
 }
 /* Every list of names, which is a column and is drawn the way the interface is.
  *
