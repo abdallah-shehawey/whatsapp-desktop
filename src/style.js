@@ -221,17 +221,18 @@ ${BODY} > span[data-wa-arabic-numeric] {
 }
 /* A phone number on its own -- marked by src/page/phone-numbers.js, because
    CSS cannot ask what the text is. Digits and "+" have no direction, so in a
-   box that resolved right-to-left (the rows of a shared contact card) the
-   number came out group by group from the right: "5678 1234 10 20+". A
-   left-to-right isolate of its own puts it back in order, as a block on the
-   card or inline inside an Arabic line, and the line around it is untouched.
-   It sits at the start of the interface: left in English, right in Arabic. */
-span.selectable-text.copyable-text[data-wa-phone-number] {
+   box that resolved right-to-left (the rows of a shared contact card, and of
+   the list of a contact's numbers) the number came out group by group from the
+   right: "5678 1234 10 20+". A left-to-right isolate of its own puts it back in
+   order, as a block on the card or inline inside an Arabic line, and the line
+   around it is untouched. It sits at the start of the interface: left in
+   English, right in Arabic. */
+:is(span, div).selectable-text.copyable-text[data-wa-phone-number] {
   direction: ltr !important;
   unicode-bidi: isolate !important;
   text-align: left !important;
 }
-html[dir="rtl"] span.selectable-text.copyable-text[data-wa-phone-number] {
+html[dir="rtl"] :is(span, div).selectable-text.copyable-text[data-wa-phone-number] {
   text-align: right !important;
 }
 /* A reaction not seen yet in this chat -- marked by src/page/reaction-marks.js
