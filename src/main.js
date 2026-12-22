@@ -1348,15 +1348,21 @@ const desktopAccent = () => {
   return accentFromDesktop;
 };
 
+/* Dark or light, for everything that asks nativeTheme -- and the colour behind
+   the pages, which does not ask: it is what shows while a page loads and along
+   the edge of a window that is being made larger. */
+const wearMode = theme => {
+  nativeTheme.themeSource = themeMode(theme);
+  if (!win || win.isDestroyed()) return;
+  win.setBackgroundColor(pageBackground());
+  for (const page of pages.values()) if (page.view) page.view.setBackgroundColor(pageBackground());
+};
+
 const setTheme = theme => {
   config.set('view.theme', theme);
   config.save();
-  nativeTheme.themeSource = themeMode(theme);
+  wearMode(theme);
   applyStyle();
-  if (win && !win.isDestroyed()) {
-    win.setBackgroundColor(pageBackground());
-    for (const page of pages.values()) if (page.view) page.view.setBackgroundColor(pageBackground());
-  }
   if (settingsWin && !settingsWin.isDestroyed()) {
     settingsWin.webContents.send('settings:changed', { theme });
   }
@@ -5167,9 +5173,7 @@ app.whenReady().then(() => {
      changed in Settings, should not need the client restarted. */
   desktop.watch(['color-scheme', 'font-name'], key => {
     if (key === 'color-scheme') {
-      if ((config.get('view.theme') || 'system') === 'system') {
-        nativeTheme.themeSource = desktop.prefersDark() ? 'dark' : 'light';
-      }
+      if ((config.get('view.theme') || 'system') === 'system') wearMode('system');
     } else {
       applyStyle();
     }
