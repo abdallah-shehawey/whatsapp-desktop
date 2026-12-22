@@ -202,6 +202,7 @@ const spanish = {
   "GitHub sent something this could not read": "No se pudo interpretar la respuesta de GitHub.",
   "the latest release has no version on it": "La última publicación no indica el número de versión.",
   "GitHub did not answer in time": "GitHub no respondió a tiempo.",
+  "the connection was lost before GitHub had answered": "Se perdió la conexión antes de que GitHub respondiera.",
   "no connection to the internet": "No hay conexión a Internet.",
   "Could not check for updates.": "No se pudo comprobar si hay actualizaciones.",
   "{{title}} Settings": "Ajustes de {{title}}",

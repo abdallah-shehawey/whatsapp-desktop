@@ -51,5 +51,42 @@ check('and it is still newer than the one before it',
    would be read here, and it is not a newer version of anything. */
 check('a package revision is not a newer version', isNewer('1.6.6-1', '1.6.6'), false);
 
-console.log(failures ? `\n${failures} failed` : '\nupdate checks pass');
-process.exit(failures ? 1 : 0);
+/* -------------------------------------------------------------- the asking */
+
+/* One answer for one question, however the answer ends. The client asks one
+   question at a time and holds the next until this one is answered, so a
+   response cut off half-way that said nothing was the last check it made, and
+   an About window left on "Checking...". */
+const https = require('https');
+const { EventEmitter } = require('events');
+const { check: ask } = require('../src/update.js');
+
+const answered = play => {
+  const get = https.get;
+  const told = [];
+  https.get = (url, options, onResponse) => {
+    const request = Object.assign(new EventEmitter(), { destroy: () => {} });
+    const response = Object.assign(new EventEmitter(), { statusCode: 200, setEncoding: () => {} });
+    setImmediate(() => play({ request, response, answer: () => onResponse(response) }));
+    return request;
+  };
+  ask('1.6.6', (err, found) => told.push(err ? err.message : found.latest));
+  https.get = get;
+  return new Promise(resolve => setTimeout(() => resolve(told.join(' | ') || 'nothing'), 20));
+};
+const body = JSON.stringify({ tag_name: 'v1.6.7' });
+
+(async () => {
+  check('a whole answer is the answer', await answered(({ response, answer }) => {
+    answer(); response.emit('data', body); response.emit('end'); response.emit('close');
+  }), '1.6.7');
+  check('one cut off half-way is an answer too', await answered(({ response, answer }) => {
+    answer(); response.emit('data', body.slice(0, 8)); response.emit('close');
+  }), 'the connection was lost before GitHub had answered');
+  check('and so is a silence', await answered(({ request }) => {
+    request.emit('timeout'); request.emit('error', new Error('socket hang up'));
+  }), 'GitHub did not answer in time');
+
+  console.log(failures ? `\n${failures} failed` : '\nupdate checks pass');
+  process.exit(failures ? 1 : 0);
+})();

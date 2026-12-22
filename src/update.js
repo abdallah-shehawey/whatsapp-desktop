@@ -94,6 +94,9 @@ const fetchLatest = (current, cb) => {
       let body = '';
       response.setEncoding('utf8');
       response.on('data', chunk => { if (body.length < 1 << 20) body += chunk; });
+      /* Cut off half-way, it closes and never ends. Unanswered, that was the
+         last question this client asked: the next one waits for this answer. */
+      response.on('close', () => done(new Error('the connection was lost before GitHub had answered')));
       response.on('end', () => {
         if (statusCode !== 200) {
           /* 403 here is the hourly rate limit, which is 60 for a machine that
