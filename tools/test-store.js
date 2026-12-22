@@ -629,6 +629,262 @@ const runUnseenReactions = async () => {
 };
 
 /*
+ * What a banner says, and when there is one: WhatsApp's own rules, read in
+ * WAWebMsgNotification and WAWebNotificationHelpers. Every rule is checked
+ * twice, where WhatsApp's own function answers and where this build of it has
+ * none and the rule written out in store.js stands in.
+ */
+const runBanners = async () => {
+  const wid = id => ({ _serialized: id, server: id.split('@')[1], toString: () => id });
+  const me = wid('me@c.us');
+  const [FRIEND, TEAM, AI, STATUS] = ['friend@c.us', 'team@g.us', 'ai@bot', 'status@broadcast'];
+  const friend = chat(FRIEND, { formattedTitle: 'Friend' });
+  const team = chat(TEAM, { formattedTitle: 'Team' });
+  const carol = chat('carol@c.us', { formattedTitle: 'Carol', mute: { expiration: -1 } });
+  const chats = collection([friend, team, carol, chat(AI, { formattedTitle: 'Meta AI' }), chat(STATUS, { formattedTitle: 'Status' })]);
+  const msgs = collection([]);
+  const reactions = reactionsOf();
+  const people = collection(['bob', 'carol', 'friend'].map(name => ({ id: wid(name + '@c.us'), name: name[0].toUpperCase() + name.slice(1) })));
+  /* WhatsApp's switches, and the preferences they are read out of at a sign-in. */
+  const switches = { restored: true, on: {} };
+  const stored = {};
+  const answers = from => new Proxy({}, { get: (_, name) => (name in from ? () => from[name] : undefined) });
+  const modules = {
+    WAWebChatCollection: { ChatCollection: chats },
+    WAWebMsgCollection: { MsgCollection: msgs },
+    WAWebContactCollection: { ContactCollection: people },
+    WAWebContactGetters: { getCalculatedStatusMute: contact => contact.statusMute === true },
+    WAWebReactionsCollection: { ReactionsCollection: reactions },
+    WAWebUserPrefsMeUser: { isSerializedWidMe: id => id === 'me@c.us' },
+    WAWebUserPrefsNotifications: answers(stored),
+    WAWebMuteCollection: { MuteCollection: new Proxy({}, { get: (_, name) => (name === 'isGlobalSettingsRestored'
+      ? () => switches.restored : name in switches.on ? () => switches.on[name] : undefined) }) },
+    /* The getters a call is read through, off the made-up messages below. */
+    WAWebMsgGetters: {
+      getCallOutcome: msg => msg.outcome, getFinalCallOutcome: msg => msg.outcome,
+      getIsVideoCall: msg => msg.video === true, getIsSentByMe: () => false, getIsCallSilenced: () => false,
+      getIsMissedCall: msg => msg.outcome === 'Missed', getCallId: msg => msg.id._serialized,
+    },
+  };
+  global.window = { require: name => {
+    if (!(name in modules)) throw new Error('unknown ' + name);
+    return modules[name];
+  } };
+  const sent = [];
+  const store = require('../src/page/store.js').start({
+    send: (channel, payload) => sent.push([channel, payload]),
+    log: () => {}, fetchAvatar: async () => '', faceFor: name => 'the face of ' + name,
+  });
+  await wait(1000);
+  check('the store comes up for the banners', store.ready, true);
+  const realNow = Date.now;
+  Date.now = () => realNow() + 10000;
+
+  let n = 0;
+  const notes = from => sent.slice(from).filter(([channel]) => channel === 'store-message').map(([, note]) => note);
+  const message = (chatId, fields) => Object.assign({
+    id: { fromMe: false, remote: wid(chatId), id: 'B' + (++n), _serialized: 'false_' + chatId + '_B' + n },
+    type: 'chat', body: 'hello', t: Date.now() / 1000, author: /@(g\.us|broadcast)$/.test(chatId) ? wid('bob@c.us') : undefined,
+    from: wid(chatId),
+  }, fields);
+  const says = async (chatId, fields) => {
+    const before = sent.length;
+    msgs.trigger('add', message(chatId, fields));
+    await wait(15);
+    return notes(before)[0] || null;
+  };
+  const said = note => note && (note.mark + ' ' + note.text).trim();
+  const heard = async (chatId, fields) => !!(await says(chatId, fields));
+
+  /* ---- what it says ---- */
+  const card = 'BEGIN:VCARD\nVERSION:3.0\nN:;Nour;;;\nFN:Nour Hassan\nTEL:+1 555\nEND:VCARD';
+  const words = async fields => String(said(await says(FRIEND, fields))).replace(/^[^\p{L}*]+/u, '');
+  check('a contact is its name, and not the card', await words({ type: 'vcard', body: card, vcardFormattedName: 'Nour' }), 'Contact Nour');
+  check('read off the card where WhatsApp has not', await words({ type: 'vcard', body: card }), 'Contact Nour Hassan');
+  check('several are all of their names',
+        await words({ type: 'multi_vcard', body: undefined, vcardList: [{ displayName: 'Nour' }, { displayName: 'Ali' }] }), 'Contacts Nour, Ali');
+  check('a poll is its question', await words({ type: 'poll_creation', body: undefined, pollName: 'Friday?' }), 'Poll Friday?');
+  check('a place has its name', await words({ type: 'location', body: undefined, loc: 'Cairo Tower' }), 'Location Cairo Tower');
+  check('one being shared live says so', await words({ type: 'location', isLive: true, body: undefined, comment: 'on my way' }), 'Live location on my way');
+  check('an invitation is to its group', await words({ type: 'groups_v4_invite', body: undefined, inviteGrpName: 'Football' }), 'Group invite Football');
+  check('a GIF is a GIF, which WhatsApp files under videos', await words({ type: 'video', isGif: true, body: undefined }), 'GIF');
+  check('a picture to be opened once keeps its caption to itself',
+        await words({ type: 'image', isViewOnce: true, body: undefined, caption: 'for you' }), 'Photo');
+  modules.WAWebUnformatMsg = (msg, text) => text.replace(/[*_~]/g, '');
+  modules.WAWebSpoilerNotificationMask = { maskSpoilersForNotification: text => text.replace(/\|\|.*?\|\|/g, '...') };
+  check('the marks for bold and italic are WhatsApp\'s, not the reader\'s', await words({ body: 'the *price* is _ten_' }), 'the price is ten');
+  check('a spoiler stays covered', await words({ body: 'he ||dies||', isSpoiler: true }), 'he ...');
+
+  /* A kind this client has no name for: WhatsApp says whether it is news, and
+     words it. */
+  check('a kind nobody has a name for is WhatsApp talking to itself', await heard(FRIEND, { type: 'event_creation' }), false);
+  modules.WAWebCommonMsgUtils = { EventType: { DEFAULT: 'default', SIGNIFICANT: 'significant', NOTEWORTHY: 'noteworthy' } };
+  modules.WAWebFrontendMsgGetters = { getEventType: msg => msg.kind };
+  modules.WAWebGetNotificationStrings = { getNotificationMessageBody: msg => (msg.type === 'protocol' ? '' : 'Invited you\n to ' + msg.type) };
+  check('one WhatsApp calls news is said in its words',
+        said(await says(TEAM, { type: 'event_creation', kind: 'default' })), 'Invited you to event_creation');
+  const joined = await says(TEAM, { type: 'gp2', subtype: 'add', kind: 'significant' });
+  check('and so is being added to a group, with nobody saying it', [joined.text, joined.sender], ['Invited you to gp2', '']);
+  check('one it does not call news is not', await heard(TEAM, { type: 'gp2', subtype: 'picture', kind: 'noteworthy' }), false);
+  check('nor one it has no words for', await heard(FRIEND, { type: 'protocol', kind: 'default' }), false);
+
+  /* ---- when there is one ---- */
+  const theirs = (where, name, answer) => {
+    modules[where] = Object.assign({}, modules[where], { [name]: answer });
+    return () => { delete modules[where][name]; };
+  };
+  const quiet = async (label, chatId, fields) => check(label, await heard(chatId, fields), false);
+  const rings = async (label, chatId, fields) => check(label, await heard(chatId, fields), true);
+  await rings('an ordinary message rings', FRIEND, {});
+  await quiet('one read on the phone already does not', FRIEND, { read: true });
+  modules['WAWebViewMode.flow'] = { ViewModeSurface: { NOTIFICATION: 'notification' } };
+  modules.WAWebViewModeUtils = { isViewModeVisibleInSurface: (surface, mode) => !(surface === 'notification' && mode === 'album') };
+  await quiet('the pictures of an album are its own banner\'s', FRIEND, { type: 'image', viewMode: 'album' });
+  await rings('which is one for all of them', FRIEND, { type: 'album' });
+
+  const reply = { quotedParticipant: me };
+  const named = { mentionedJidList: [me] };
+  const everybody = { nonJidMentions: 1 };
+  friend.mute = { expiration: -1 };
+  await quiet('muted: a person is quiet', FRIEND, {});
+  await quiet('and a reply from them as well', FRIEND, reply);
+  friend.mute = null;
+  team.mute = { expiration: -1 };
+  await quiet('muted: a group is quiet', TEAM, {});
+  await rings('unless it names the user', TEAM, named);
+  await rings('or answers them', TEAM, reply);
+  await rings('or names everybody', TEAM, everybody);
+  await quiet('and not when the user has muted who wrote it', TEAM, { ...named, author: carol.id });
+  let undo = theirs('WAWebNotificationHelpers', 'isMentionAllMutedForMsg', msg => msg.nonJidMentions === 1);
+  await quiet('nor for everybody, where that is muted too', TEAM, everybody);
+  undo();
+  team.mute = null;
+  switches.on.getIgnoreNondirectGroupMsg = true;
+  await quiet('mentions only: the group is quiet', TEAM, {});
+  await quiet('for everybody as well', TEAM, everybody);
+  await rings('and rings for the user', TEAM, named);
+  await rings('and a person is not a group', FRIEND, {});
+  delete switches.on.getIgnoreNondirectGroupMsg;
+
+  /* WhatsApp's own answer, wherever it gives one, over the rule written here. */
+  for (const [where, name] of [
+    ['WAWebNotificationHelpers', 'isMutedAndNotMentioned'], ['WAWebNotificationHelpers', 'isArchivedAndNotMentioned'],
+    ['WAWebNotificationHelpers', 'shouldIgnoreGroupMsg'], ['WAWebNotificationHelpers', 'isCommunityHomeAdd'],
+    ['WAWebGroupSafetyCheckUtils', 'shouldMuteMentionWhileGroupSafetyChecked'], ['WAWebMsgGetters', 'getIsFutureproof'],
+    ['WAWebBotUtils', 'isHiddenBotWid'], ['WAWebBizAiAgentStatusUtils', 'shouldMuteNotification'],
+  ]) {
+    undo = theirs(where, name, () => true);
+    await quiet('WhatsApp keeps quiet, by ' + name, FRIEND, {});
+    undo();
+  }
+  team.mute = { expiration: -1 };
+  undo = theirs('WAWebNotificationHelpers', 'isMutedAndNotMentioned', () => false);
+  await rings('and what it would announce is announced', TEAM, {});
+  undo();
+  team.mute = null;
+
+  /* ---- the switches in WhatsApp's own settings ---- */
+  switches.on = { getGlobalNotificationsEnabled: false };
+  await quiet('messages off: a person is quiet', FRIEND, {});
+  await rings('and a group has a switch of its own', TEAM, {});
+  switches.on = { getGlobalGroupNotificationsEnabled: false };
+  await quiet('groups off: a group is quiet', TEAM, {});
+  await rings('and a person is not', FRIEND, {});
+  switches.on = { getGlobalNotificationsEnabled: false };
+  switches.restored = false;
+  await rings('switches WhatsApp has not read yet are not asked', FRIEND, {});
+  stored.getGlobalNotificationsEnabled = false;
+  await quiet('what the user left them at is', FRIEND, {});
+  delete stored.getGlobalNotificationsEnabled;
+  switches.restored = true;
+  switches.on = { getGlobalSoundsEnabled: false, getGlobalPreviews: false };
+  let note = await says(FRIEND, {});
+  check('sounds off and previews off are for the app to act on', [note.silent, note.hidden], [true, true]);
+  note = await says(TEAM, {});
+  check('a group\'s sound is its own', [note.silent, note.hidden], [false, true]);
+  switches.on = {};
+  note = await says(FRIEND, {});
+  check('and with both on, neither is said', [note.silent, note.hidden], [false, false]);
+
+  /* ---- a chat behind WhatsApp's lock ---- */
+  friend.isLocked = true;
+  note = await says(FRIEND, { body: 'a secret' });
+  check('a locked chat: that something came, and nothing of it', note,
+        { msg: note.msg, chat: FRIEND, locked: true, mark: '', silent: false, why: 'add' });
+  note = await says(FRIEND, { type: 'call_log', outcome: 'Missed' });
+  check('a call says that much', [note.locked, /Missed voice call$/.test(note.mark), 'title' in note], [true, true, false]);
+  friend.isLocked = false;
+
+  /* ---- calls ---- */
+  const missed = { type: 'call_log', outcome: 'Missed', body: undefined };
+  await rings('a call nobody answered is said', FRIEND, missed);
+  await quiet('one answered elsewhere is not', FRIEND, { type: 'call_log', outcome: 'AcceptedElsewhere' });
+  friend.mute = { expiration: -1 };
+  friend.archive = true;
+  await rings('and still is where the messages are muted: that call rang', FRIEND, missed);
+  friend.archive = false;
+  friend.mute = { expiration: 0, callExpiration: -1 };
+  await quiet('and is not where the calls are', FRIEND, missed);
+  friend.mute = { expiration: 0, callExpiration: Date.now() / 1000 - 60 };
+  await rings('until that is over', FRIEND, missed);
+  friend.mute = null;
+  switches.on = { getGlobalNotificationsEnabled: false };
+  await rings('the switch for messages is not asked about a call', FRIEND, missed);
+  switches.on = { getGlobalCallNotifications: false };
+  await quiet('the one for calls is', FRIEND, missed);
+  switches.on = {};
+  undo = theirs('WAWebNotificationHelpers', 'shouldEnableNotificationGranular', about => about !== undefined);
+  await quiet('and so is a single switch for everything', FRIEND, missed);
+  switches.restored = false;
+  await rings('once WhatsApp has read it', FRIEND, missed);
+  switches.restored = true;
+  undo();
+
+  /* ---- Meta AI ---- */
+  await quiet('Meta AI thinking is not a message', AI, { subtype: 'bot_typing_placeholder', body: '' });
+  await quiet('nor is what it says aloud', AI, { botMsgBodyType: 'voice' });
+  let before = sent.length;
+  const answer = message(AI, { body: 'The', activeBotMsgStreamingInProgress: true });
+  msgs.trigger('add', answer);
+  answer.body = 'The answer is';
+  msgs.trigger('change:body', answer, answer.body);
+  await wait(15);
+  check('an answer being written waits', notes(before), []);
+  answer.body = 'The answer is 42.';
+  answer.activeBotMsgStreamingInProgress = false;
+  msgs.trigger('change:activeBotMsgStreamingInProgress', answer, false);
+  await wait(15);
+  check('and is said once, whole', notes(before).map(one => one.text), ['The answer is 42.']);
+
+  /* ---- statuses ---- */
+  await quiet('a status is nobody\'s message', STATUS, {});
+  note = await says(STATUS, { type: 'image', caption: 'with friends', statusMentioned: true });
+  check('one that names the user is, by who posted it, and the click has the status to open',
+        [note.title, note.text, note.story === note.msg], ['Bob', '', true]);
+  people.get('bob@c.us').statusMute = true;
+  await quiet('unless their statuses are muted', STATUS, { type: 'image', statusMentioned: true });
+  const reacted = async (id, who) => {
+    before = sent.length;
+    const row = reactions.load(reactions.react(reactionRow(id, 'R' + (++n)), who, '\u{1F44D}'));
+    await wait(300);
+    return Object.assign({ key: row.id._serialized }, notes(before)[0]);
+  };
+  stored.getGlobalNotificationReactionsEnabled = true;
+  stored.getGlobalStatusNotificationReactionsEnabled = true;
+  note = await reacted(STATUS, 'carol@c.us');
+  check('a reaction to the user\'s own status is said by who reacted, and opens it',
+        [note.title, note.story === note.key], ['Carol', true]);
+  friend.isLocked = true;
+  note = await reacted(FRIEND, FRIEND);
+  check('one in a locked chat says no more than a message there does',
+        [note.locked, 'title' in note, 'emoji' in note, 'about' in note], [true, false, false, false]);
+  friend.isLocked = false;
+
+  Date.now = realNow;
+  delete require.cache[require.resolve('../src/page/store.js')];
+};
+
+/*
  * A phone linked from the login page, which is the page the chats then open in.
  * The store was looked for during the first two minutes of a page and never
  * again, and that whole session ran on the chat list watcher.
@@ -674,6 +930,7 @@ const runSlowSignIn = () => {
   runSlowSignIn();
   await run({ withGetter: true });
   await runUnseenReactions();
+  await runBanners();
   await runFallback();
   await runArchive();
   await runStuckRead();

@@ -115,6 +115,9 @@ session data in `~/.local/share/whatsapp-desktop`.
 | `banner-seconds` | `12` | On GNOME, how long a notification stays on screen before it moves to the notification list. Plasma and other servers that time banners out themselves use their own setting. |
 | `hide-preview` | `false` | Show only the chat name and the type of message, never the text. |
 
+The switches in WhatsApp's own notification settings apply as well. What you turn
+off there, such as sounds for groups or message previews, stays off here.
+
 ## `[media]`
 
 | Key | Default | Description |

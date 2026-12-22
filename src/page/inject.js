@@ -5631,7 +5631,7 @@ const start = ({ send, on }) => {
        nominally arrived in -- `status@broadcast` -- would open a screen with
        nothing on it. See openStory in store.js. */
     if (request && request.story && waStore) {
-      const opened = waStore.openStory(request.msg);
+      const opened = waStore.openStory(request.story);
       if (opened === 'story') { log('opened the story the mention was posted on'); return; }
       if (opened === 'list') {
         log('the story is no longer in the collection; opened the updates panel instead');

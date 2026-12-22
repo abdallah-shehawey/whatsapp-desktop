@@ -217,6 +217,7 @@ test:
 	@node tools/test-reconnect.js
 	@node tools/test-inject.js
 	@node tools/test-store.js
+	@node tools/test-store-banner.js
 	@node tools/test-registry.js
 	@node tools/test-navigation.js
 	@node tools/test-motion.js

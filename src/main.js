@@ -3816,8 +3816,16 @@ const openAccounts = () => {
    own, rather than the IPC handler's body, so the debug rig can rehearse the
    one path in this client that needs another account to send a message. */
 const announceStoreMessage = (page, note) => {
-  if (!page || !note || !note.chat || !note.title) return;
+  if (!page || !note || !note.chat || !(note.title || note.locked)) return;
   if (!storeBannersAreOurs(page)) return;
+
+  /* A chat behind WhatsApp's own lock: the client's name for a title, its icon
+     for a face, and that something came. Not from whom, and not what. The log
+     does not name it either. */
+  if (note.locked) {
+    note = { msg: note.msg, chat: note.chat, why: note.why, silent: note.silent,
+             title: TITLE, mark: note.mark || 'New message', from: 'a locked chat' };
+  }
 
   /* A reaction is described, not quoted, so it is described in the desktop's
      language: the page hands over who, with what and to which message, and the
@@ -3878,14 +3886,13 @@ const announceStoreMessage = (page, note) => {
          in the page that is on screen by the time the window is. */
       showAccount(page.id, 'a banner was clicked', { opening: true });
       showWindowForClick('a banner was clicked');
-      /* The message travels with the click, and a story travels with a flag
-         saying so: a story mention landed in `status@broadcast` along with
-         everybody else's updates, and opening that chat is not what the user
-         asked for by clicking it. The page opens the story itself. */
+      /* The message travels with the click, and a story travels as the message
+         it was posted in: a story mention landed in `status@broadcast` along
+         with everybody else's updates, and opening that chat is not what the
+         user asked for by clicking it. The page opens the story itself. */
       if (alive(page))
-        page.contents.send('wa:store-open', { chat: note.chat, name: note.title,
-                                              preview: note.text, msg: note.msg,
-                                              story: !!note.story });
+        page.contents.send('wa:store-open', { chat: note.chat, name: note.from ? '' : note.title,
+                                              preview: note.text, story: note.story });
     },
   });
   if (!banner) return;
