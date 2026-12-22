@@ -3334,10 +3334,9 @@ const globalKeys = () => {
       description: t('Mute or unmute the microphone in a call'),
       accelerator: config.get('shortcuts.mute-call'),
       run: () => {
-        if (!win || win.isDestroyed() || !alive(shown)) return;
-        /* The call is in the account on screen: a call is answered by bringing
-           its account forward, so that is where one in progress is. */
-        shown.contents.send('wa:toggle-call-mute');
+        /* Every account's page is asked, and the one with a call in it acts:
+           another account may have been brought forward since it was answered. */
+        for (const page of pages.values()) if (alive(page)) page.contents.send('wa:toggle-call-mute');
       },
     },
   ].filter(one => one.accelerator);

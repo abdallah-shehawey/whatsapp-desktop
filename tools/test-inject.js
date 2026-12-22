@@ -1168,6 +1168,31 @@ const check = (label, got, want) => {
     },
   };
 
+  /* The global key that mutes a call. It runs WhatsApp's own shortcut, which
+     acts on the call there is, wherever its window; a button is never looked
+     for, because the first "Mute" on the page need not be a call's. */
+  {
+    const ran = [], calls = { activeCall: null };
+    let pressed = 0;
+    const channel = el('button', { 'aria-label': 'Mute' });
+    channel.click = () => { pressed++; };
+    pane.append(channel);
+    logs.length = 0;
+    push('toggle-call-mute', null);
+    waModules.WAWebCallCollection = { default: calls };
+    waModules.WAWebActions = { Action: { TOGGLE_CALL_MUTE: 'toggle-call-mute-action' } };
+    waModules.WAWebKeyboardRun = { default: action => ran.push(action) };
+    push('toggle-call-mute', null);
+    check('with no call, the key that mutes one does nothing at all, a channel\'s Mute button included',
+          [ran.length, pressed, logs.filter(line => line.includes('no call to mute')).length].join(), '0,0,2');
+    calls.activeCall = { id: 'a-call' };
+    push('toggle-call-mute', null);
+    check('in a call it runs WhatsApp\'s own shortcut for it', ran.join(), 'toggle-call-mute-action');
+    check('and presses nothing', pressed, 0);
+    channel.remove();
+    for (const name of ['WAWebCallCollection', 'WAWebActions', 'WAWebKeyboardRun']) delete waModules[name];
+  }
+
   push('open-link', { phone: '201234567890', wantsText: false });
   await sleep(10);
   check('a chat link opens WhatsApp\'s own open-chat flow', flowOpens.length ? flowOpens[0].element.type : null,

@@ -1541,18 +1541,19 @@ const start = ({ send, on }) => {
     log('no composer to put the link\'s message in');
   };
 
-  /* The microphone button in a call, pressed from a key the desktop caught
-     while the window was behind something else -- which is the whole point of
-     it, and why it cannot be a shortcut in the page. Matched on the label
-     rather than a test id: WhatsApp changes those, and the label is what a
-     screen reader is given and so the thing least likely to move. The Arabic
-     label is here because the client is read in Arabic too. */
+  /* The microphone in a call, from a key the desktop caught while the window
+     was behind something else -- which is the whole point of it, and why it
+     cannot be a shortcut in the page. WhatsApp has a shortcut of its own for
+     it, and this runs that: it goes by the call there is and not by a button,
+     so a call in a window of its own is reached as well, and a microphone that
+     is not allowed is answered the way WhatsApp answers it. The button used to
+     be looked for by its label and in this page only: a call in its own window
+     was never found, and with no call at all the "Mute" of a channel was. */
   on('toggle-call-mute', () => {
-    const found = document.querySelector(
-      'button[aria-label*="mute" i], button[aria-label*="mic" i], button[aria-label*="كتم" i], ' +
-      'span[data-icon="mic-off"], span[data-icon="mic"]');
-    if (!found) { log('no call to mute'); return; }
-    (found.closest('button') || found).click();
+    const own = name => { const found = registry.grab(window, name); return found?.default || found; };
+    const run = own('WAWebKeyboardRun'), action = own('WAWebActions')?.Action?.TOGGLE_CALL_MUTE;
+    if (!own('WAWebCallCollection')?.activeCall || typeof run !== 'function' || !action) { log('no call to mute'); return; }
+    run(action);
     log('call microphone toggled');
   });
 
