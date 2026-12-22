@@ -880,6 +880,12 @@ const runBanners = async () => {
         [note.locked, 'title' in note, 'emoji' in note, 'about' in note], [true, false, false, false]);
   friend.isLocked = false;
 
+  /* A face the store has not fetched is asked of the list, by name -- and a name
+     two chats go by is nobody's in particular. */
+  check('a face the store does not have is the one the list shows', (await says(FRIEND, {})).avatar, 'the face of Friend');
+  chats.models.push(chat('namesake@c.us', { formattedTitle: 'Friend' }));
+  check('unless another chat has the same name', (await says(FRIEND, {})).avatar, '');
+
   Date.now = realNow;
   delete require.cache[require.resolve('../src/page/store.js')];
 };

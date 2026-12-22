@@ -224,10 +224,16 @@ const start = ({ send, on }) => {
   const strip = t => (t || '').replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').trim();
 
   const titlesIn = row => [...row.querySelectorAll('span[title]')];
+  /* The name a row is drawn with, by the box it is drawn in. A group inside a
+     community has the community's name above its own, with a title as well and
+     first in the row, so by the first title every group of a community was one
+     chat: one unread count between them, and one picture. The first title is
+     the name on a row without the box. */
   const nameOf = row => {
     if (!row) return '';
-    const first = titlesIn(row)[0];
-    const fromTitle = strip(first && first.getAttribute('title'));
+    const own = row.querySelector('[data-testid="cell-frame-title"] span[title]') ||
+                titlesIn(row)[0];
+    const fromTitle = strip(own && own.getAttribute('title'));
     if (fromTitle) return fromTitle;
     const dirAuto = row.querySelector('span[dir="auto"], div[dir="auto"]');
     if (dirAuto && dirAuto.innerText) return strip(dirAuto.innerText.split('\n')[0]);
@@ -520,12 +526,12 @@ const start = ({ send, on }) => {
     const last = strip(list[list.length - 1].getAttribute('title'));
     /* A row mid-render can repeat the name where the message should be; that is
        not a message, and announcing it would be the bug this replaced. */
-    return last === strip(list[0] && list[0].getAttribute('title')) ? '' : last;
+    return last === nameOf(row) ? '' : last;
   };
 
   const readRow = row => {
     const titles = titlesIn(row);
-    const name = (titles[0] && strip(titles[0].getAttribute('title'))) || nameOf(row);
+    const name = nameOf(row);
     let preview = labelled(previewIn(row, titles), row);
 
     if (!preview) preview = mediaLabel(row);
@@ -1058,9 +1064,8 @@ const start = ({ send, on }) => {
   const findRow = (name, preview) => {
     const pane = document.querySelector('#pane-side');
     for (const row of (pane ? pane.querySelectorAll('[role="row"]') : [])) {
-      const titles = titlesIn(row);
-      if (strip(titles[0] && titles[0].getAttribute('title')) !== name) continue;
-      if (preview && labelled(previewIn(row, titles), row) !== preview) continue;
+      if (nameOf(row) !== name) continue;
+      if (preview && labelled(previewIn(row), row) !== preview) continue;
       return row;
     }
     return null;
@@ -1153,19 +1158,34 @@ const start = ({ send, on }) => {
     return withTimeout(fetchAvatar(url));
   };
 
+  const rowsInList = () => {
+    const pane = document.querySelector('#pane-side');
+    return [...(pane ? pane.querySelectorAll('[role="row"]') : [])];
+  };
+
+  /* The row carrying this name and no other. */
+  const rowNamed = name => {
+    const wanted = strip(name);
+    return (wanted && rowsInList().find(row => nameOf(row) === wanted)) || null;
+  };
+
   /* The row a notification WhatsApp raised belongs to. WhatsApp titles a group
      notification with the group name and a direct one with the contact, so an
-     exact match is tried first and a containing one after it. */
+     exact match is tried first and a containing one after it.
+
+     The containing one is a guess at how WhatsApp worded a title, and it is for
+     those titles alone. The list draws only the rows near the screen, so for a
+     name this client knows for certain a miss means the row is not drawn, and
+     the guess answers "Ali" with "Ali Hassan": somebody else's face on the
+     banner, or somebody else's chat opened and read. See rowNamed for those. */
   const rowFor = name => {
     const wanted = strip(name);
     if (!wanted) return null;
 
-    const pane = document.querySelector('#pane-side');
-    const rows = [...(pane ? pane.querySelectorAll('[role="row"]') : [])];
-    const exact = rows.find(row => nameOf(row) === wanted);
+    const exact = rowNamed(wanted);
     if (exact) return exact;
 
-    return rows.find(row => {
+    return rowsInList().find(row => {
       const rowName = nameOf(row);
       return rowName.length > 2 &&
              (wanted.indexOf(rowName) >= 0 || rowName.indexOf(wanted) >= 0);
@@ -1216,19 +1236,22 @@ const start = ({ send, on }) => {
      it doubles as the record of it. Nothing else tells this side that WhatsApp
      Web announced something while the window was away, and without it the guess
      in describeUnread would announce the same chat again the moment the window
-     came back and anything asked. */
-  const avatarFor = async name => {
+     came back and anything asked.
+
+     `exact` is for a name taken from WhatsApp's store, which is the chat's own
+     and not a wording of it: that chat's face, or none. */
+  const avatarFor = async (name, exact = false) => {
     const wanted = strip(name);
     if (!wanted) return '';
     rememberName(wanted);
 
-    const match = rowFor(wanted);
+    const match = exact ? rowNamed(wanted) : rowFor(wanted);
     if (match) return avatarOf(match, wanted);
 
     /* No row -- the list is not rendered. The face this chat wore the last time
        it was is the right one; a group's picture does not change between one
        message and the next. */
-    const remembered = chatFaces.get(chatNameFor(wanted) || wanted);
+    const remembered = chatFaces.get((exact ? '' : chatNameFor(wanted)) || wanted);
     return remembered ? withTimeout(fetchAvatar(remembered.url)) : '';
   };
 
@@ -1291,7 +1314,7 @@ const start = ({ send, on }) => {
       /* WhatsApp may recycle a row while the account is coming forward.
          Resolve it at click time, using the preview to distinguish namesakes. */
       const row = (held?.row?.isConnected && nameOf(held.row) === name ? held.row : null) ||
-                  findRow(name, preview) || rowFor(name);
+                  findRow(name, preview) || rowNamed(name);
       if (!row) { log('cannot open "' + name + '": no row for it in the rendered list'); return; }
       if (wanted.token) openable.delete(wanted.token);
       pressRow(row);
@@ -5649,8 +5672,9 @@ const start = ({ send, on }) => {
       if (request && request.name) {
         log('opening "' + request.name + '" by name: the store could not place ' + chatId);
         /* The same path a banner raised by the watcher takes. */
-        const row = findRow(request.name, request.preview) || rowFor(request.name);
+        const row = findRow(request.name, request.preview) || rowNamed(request.name);
         if (row) pressRow(row);
+        else log('cannot open "' + request.name + '": no row for it in the rendered list');
       }
     });
   });
@@ -5667,7 +5691,7 @@ const start = ({ send, on }) => {
       waStore = store.start({
         send, log,
         fetchAvatar: url => withTimeout(fetchAvatar(url)),
-        faceFor: name => avatarFor(name),
+        faceFor: name => avatarFor(name, true),
         /* The chats holding a reaction not seen yet, marked on their rows: see
            reaction-marks.js (issue #31). */
         onReactions: list => marks.set(list),

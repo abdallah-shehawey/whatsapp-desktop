@@ -165,7 +165,10 @@ const mkRow = spec => {
      then the message. Measured on the live chat list, where every community row
      carried one more than a plain chat does. */
   if (spec.community) row.append(el('span', { title: spec.community }));
-  row.append(el('span', { title: spec.name }), el('span', { title: spec.preview }));
+  /* The name in the box WhatsApp draws it in, for a check that turns on it. */
+  const name = el('span', { title: spec.name });
+  row.append(spec.boxed ? el('div', { 'data-testid': 'cell-frame-title' }).append(name) : name,
+             el('span', { title: spec.preview }));
   if (spec.badge) row.append(el('div', { 'aria-label': spec.badge + ' unread messages' }));
   if (spec.muted) row.append(el('div', { 'aria-label': 'muted' }));
   /* The @ badge as this build actually draws it: an <svg> whose only marking is
@@ -740,6 +743,26 @@ const check = (label, got, want) => {
         await describe(), 'Graduation Project | Salah: رايح امتى نروح سوا؟');
   community.remove();
 
+  /* And with the group's own name, which has a box of its own on the row: by
+     the name in front of it, every group of a community was one chat. */
+  await describe();
+  const inside = ['Project', 'Lectures'].map(name =>
+    mkRow({ community: 'The College', name, boxed: true, preview: 'x', when: clock(), badge: 0, sender: 'Salah' }));
+  pane.append(...inside);
+  await scan();
+  update(inside[0], { badge: 1, preview: 'where is the file?', when: clock() });
+  await scan();
+  check('a group in a community goes by its own name', await describe(), 'Project | Salah: where is the file?');
+  update(inside[1], { badge: 1, preview: 'tomorrow at nine', when: clock() });
+  await scan();
+  await describe();
+  check('and two of them are two chats', [...unreadReports[unreadReports.length - 1]].filter(name => /^(Project|Lectures|The College)$/.test(name)).sort().join(', '),
+        'Lectures, Project');
+  dispatched = [];
+  push('open-chat-request', 'Lectures');
+  check('each opened by its own name', dispatched.length && inside[1].contains(dispatched[0].on), true);
+  inside.forEach(row => row.remove());
+
   /* ------------------------------------------------------- voice notes */
 
   /* A voice note has no words, so WhatsApp puts its LENGTH in the preview: the
@@ -1067,6 +1090,20 @@ const check = (label, got, want) => {
   push('open-chat-request', 'Somebody Not In The List');
   check('a chat the list is not showing is left alone rather than guessed at',
         dispatched.length, 0);
+
+  /* The list draws only the rows near the screen, so a name that is not on one
+     can still be part of a name that is. Opening that chat instead reads
+     somebody else's messages, and tells them so. */
+  dispatched = [];
+  push('open-chat-request', 'Joo');
+  push('open-chat-request', { name: 'EL Joo Junior', preview: 'x' });
+  push('store-open', { chat: 'joo@c.us', name: 'Joo', preview: 'x' });
+  check('and a longer or a shorter name is not the same chat', dispatched.length, 0);
+  push('store-open', { chat: 'joo@c.us', name: 'EL Joo', preview: 'not what the row says' });
+  check('its own name is, where the store cannot place it', dispatched.length ? dispatched[0].on.getAttribute('title') : '', 'EL Joo');
+  dispatched = [];
+  push('store-open', { chat: 'joo@c.us', name: '' });
+  check('and no name at all is nobody\'s', dispatched.length, 0);
 
   /* ------------------------------------------------ two chats, one name */
 

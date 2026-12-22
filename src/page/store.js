@@ -598,6 +598,13 @@ const start = ({ send, log, fetchAvatar, faceFor, onReactions = () => {}, readCh
 
   /* -------------------------------------------------------------- pictures */
 
+  /* Whether another chat goes by this one's name. */
+  const sharesName = chat => {
+    const name = titleOf(chat);
+    try { return modelsIn(S.chats).some(one => one !== chat && String(one.formattedTitle || '').trim() === name); }
+    catch (e) { return false; }
+  };
+
   /* The chat's own thumbnail, straight out of the store. This is the answer to
      "a community notification arrived wearing the application icon": the chat
      list keeps a 1x1 transparent GIF in the <img> of a row whose picture has not
@@ -619,8 +626,9 @@ const start = ({ send, log, fetchAvatar, faceFor, onReactions = () => {}, readCh
       } catch (e) {}
     }
     /* And what the chat list saw, for a chat whose thumbnail the store has not
-       fetched yet. */
-    if (!who) {
+       fetched yet. The list is asked by name, so not for a name two chats have:
+       there is no telling whose face would come back. */
+    if (!who && !sharesName(chat)) {
       try {
         const seen = await faceFor(titleOf(chat));
         if (seen) return seen;
