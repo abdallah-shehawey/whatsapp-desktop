@@ -31,7 +31,9 @@
  *   ChatCollection     'change:active'          the conversation on screen
  *   MsgCollection      'change:type' -> revoked deleted for everyone
  *   MsgCollection      'change'                 a call that has stopped ringing
- *   ReactionsCollection 'add'/'change'          somebody reacted, and to what
+ *   ReactionsCollection 'add'                   the reactions to a message; what
+ *                                               happens to them after that is
+ *                                               said on the row -- see follow()
  *
  * These are private names and they will not be private for ever, so nothing
  * here believes them: every lookup happens inside a try, every answer is
@@ -225,6 +227,15 @@ const start = ({ send, log, fetchAvatar, faceFor, onReactions = () => {}, readCh
      see through the spaces rather than test for a bare run of digits. */
   const isNumber = text => /^[+\d][\d\s\-()]*$/.test(String(text || '').trim());
 
+  /* A group nobody has named has an empty subject, and WhatsApp shows the people
+     in it instead: on its row, and on its own notification. */
+  const membersOf = chat => {
+    try {
+      const lists = chat.groupMetadata && grab('WAWebParticipantListUtils');
+      return lists ? lists.calculateUnnamedGroupFullParticipantsList(chat.groupMetadata, true) : '';
+    } catch (e) { return ''; }
+  };
+
   /*
    * What a banner calls the chat it came from.
    *
@@ -248,7 +259,7 @@ const start = ({ send, log, fetchAvatar, faceFor, onReactions = () => {}, readCh
     if (!chat) return '';
     let formatted = '';
     try {
-      formatted = String(chat.formattedTitle || chat.name || widOf(chat.id) || '').trim();
+      formatted = String(chat.formattedTitle || membersOf(chat) || chat.name || widOf(chat.id) || '').trim();
     } catch (e) { return ''; }
 
     try {
@@ -1018,193 +1029,167 @@ const start = ({ send, log, fetchAvatar, faceFor, onReactions = () => {}, readCh
 
   /* ------------------------------------------------------------- reactions */
 
-  /* Somebody reacting to one of the user's messages. It is not a message and it
-     does not move the unread count -- measured: hasReaction fired with no
-     change:unreadCount behind it -- so it has its own path, and the row it lands
-     on is keyed by the message reacted to.
-     *
-     * `unreadSenders` is WhatsApp's own answer to "which of these has the user
-     * not seen", so a reaction read on the phone stops being reported here
-     * without this file knowing anything about read receipts. */
-  const reacted = new Map();          // parent key + sender -> the emoji announced
-
-  /* Every seat this parent message still has an unread reaction for. WhatsApp's
-     own answer: unreadSenders filters out anything the user has seen, wherever
-     they saw it, and anything that has since been taken back. */
-  const unreadSeats = row => {
-    let senders = [];
-    try {
-      const unread = typeof row.unreadSenders === 'function' ? row.unreadSenders() : row.unreadSenders;
-      senders = Array.isArray(unread) ? unread : (unread && unread.toArray ? unread.toArray() : []);
-    } catch (e) { return null; }
-    return senders;
-  };
-
-  /* Every banner raised for a reaction on this message, taken down. */
-  const dropReactions = (parentKey, chatId) => {
-    for (const [seat, emoji] of [...reacted]) {
-      if (!seat.startsWith(parentKey + '|')) continue;
-      reacted.delete(seat);
-      send('store-gone', { msg: 'reaction' + SEP + seat + SEP + emoji, chat: chatId });
-    }
-  };
-
   /*
-   * A message that has stopped carrying any reaction at all.
+   * Somebody reacting to one of the user's messages. It is not a message and it
+   * does not move the unread count -- measured: hasReaction fired with no
+   * change:unreadCount behind it -- so it has its own path.
    *
-   * This is the ONLY thing WhatsApp says when the last reaction on a message is
-   * taken back. Measured, twice, in a group and in a direct chat: the reaction
-   * arrives as a ReactionsCollection `add` with the sender unread, and when it
-   * is removed four seconds later that collection is **silent** -- no add, no
-   * change, no remove -- and the parent message alone reports
-   * change:hasReaction false. A withdrawal waiting on the reactions collection
-   * was therefore waiting for something that never comes, which is why the
-   * banner stayed up.
+   * WhatsApp keeps a row for each message that has been reacted to, and the
+   * collection of them speaks once for each: `add`, when the row is loaded.
+   * What happens to a row after that is said INSIDE it and never reaches the
+   * collection. Measured on WhatsApp's own ReactionsCollection: a second person
+   * reacting, a different emoji, one taken back while another stays, and one
+   * being read, here or on the phone, were every one of them silent on it. So a
+   * second reaction to a message was never announced, and a banner whose
+   * reaction had been read stayed up. The row is followed where it does speak,
+   * on the events WhatsApp's own reaction bubble and its own notification wait
+   * for (useWAWebReactions, WAWebNotificationsBaseReactionNotification):
    *
-   * The other half -- one of several reactions removed, the message still
-   * carrying the rest -- leaves hasReaction true and does move the collection,
-   * and that is reconciled seat by seat in reaction() below.
+   *   row.reactions    one entry for each emoji
+   *   entry.senders    who chose it, and whether the user has seen that
    */
-  const reactionsGone = msg => {
-    let parentKey, chatId;
+  const modelsIn = list => (list && typeof list.getModelsArray === 'function' ? list.getModelsArray() : []);
+  const followed = new WeakSet();     // the collections already listened to
+
+  const follow = row => {
+    const hear = (list, events) => {
+      if (!list || typeof list.on !== 'function' || followed.has(list)) return;
+      followed.add(list);
+      for (const event of events) list.on(event, () => follow(row));
+    };
     try {
-      if (!msg || !msg.id || !msg.id.fromMe) return;
-      parentKey = keyOf(msg.id);
-      chatId = widOf(msg.id.remote);
-    } catch (e) { return; }
-    if (!parentKey || !chatId) return;
-    dropReactions(parentKey, chatId);
-    if (unseen.delete(parentKey)) sayUnseen();
+      if (!row || !row.id || !row.id.fromMe) return;    // only on the user's own
+      hear(row.reactions, ['add', 'remove', 'change:senders']);
+      for (const entry of modelsIn(row.reactions)) hear(entry.senders, ['change:read']);
+    } catch (e) {}
+    reaction(row);
   };
 
-  /* ------------------------------------------------ reactions not seen yet */
-
-  /* Issue #31: once a reaction's banner has gone, nothing in the window said
-     it was there. Which of the user's messages still hold an unseen reaction,
-     by message, kept from the same unreadSenders the banners are withdrawn
-     on: seen here, seen on the phone or taken back, it leaves the list.
-     Opening the chat counts as seeing it too, whatever WhatsApp records. */
-  const unseen = new Map();           // parent key -> { chat, wid, seats: Map(seat -> emoji) }
-  const seen = new Set();             // seat + emoji the user has opened the chat on
-  let unseenTimer = 0;
-  let unseenSaid = '';
-
-  /* The chats that get the mark on their row and on the tray: the ones a
-     reaction banner would be raised for, minus the one on screen. */
-  const sayUnseen = () => {
-    if (unseenTimer) return;
-    unseenTimer = setTimeout(() => {
-      unseenTimer = 0;
-      if (!S) return;
-      const byChat = new Map();
-      for (const entry of unseen.values()) {
-        const chat = chatOf(entry.wid);
-        if (!chat || onScreen(chat)) continue;
-        if (!wanted(chat) || !reactionsWanted(chat) || isMuted(chat) || archivedQuietForReaction(chat)) continue;
-        const emojis = [...entry.seats.values()];
-        if (!emojis.length) continue;
-        /* The name as the chat list draws it, which is what the row is found
-           by: formattedTitle, not the address-book ladder a banner uses. */
-        let title = '';
-        try { title = String(chat.formattedTitle || '').trim(); } catch (e) {}
-        byChat.set(entry.chat, { chat: entry.chat, title: title || titleOf(chat), emoji: emojis[emojis.length - 1] });
-      }
-      const list = [...byChat.values()];
-      const key = JSON.stringify(list);
-      if (key === unseenSaid) return;
-      unseenSaid = key;
-      onReactions(list);
-      send('store-reactions', { chats: list.length });
-    }, 250);
+  /* A message's row, asked of WhatsApp's own database for the reactions it
+     files without loading one -- see previewed(). The answer arrives as an
+     `add`, with whatever has been seen already marked read. */
+  const loading = new Set();          // the keys not answered for yet
+  const load = async parent => {
+    const key = String(parent);
+    loading.add(key);
+    try { await S.reactions.find(key); } catch (e) { /* the message has gone */ }
+    loading.delete(key);
+    sayUnseen();
   };
 
-  /* The chat opened: every reaction waiting in it has been seen. */
-  const sawChat = chatId => {
-    let changed = false;
-    for (const [parentKey, entry] of [...unseen]) {
-      if (entry.chat !== chatId) continue;
-      for (const [seat, emoji] of entry.seats) seen.add(seat + SEP + emoji);
-      unseen.delete(parentKey);
-      changed = true;
+  /* Who has a reaction waiting on this message, and which.
+   *
+   * `unreadSenders` is WhatsApp's own answer to "which of these has the user
+   * not seen", wherever they saw it. A reaction taken back can stay on it with
+   * its text blanked -- REVOKED_REACTION_TEXT is the empty string, read from
+   * WAWebReactionsBEUtils rather than assumed -- so the text is what says one is
+   * still there. The time is the server's, in seconds, and the sender's own
+   * clock only where WhatsApp has nothing better. */
+  const waitingOn = row => {
+    const out = new Map();
+    const unread = typeof row.unreadSenders === 'function' ? row.unreadSenders() : row.unreadSenders;
+    for (const sender of (Array.isArray(unread) ? unread : modelsIn(unread))) {
+      const who = widOf(sender.senderUserJid);
+      const emoji = String(sender.reactionText || '').trim();
+      if (!who || !emoji) continue;
+      out.set(who, { emoji, at: Number(sender.t) || Number(sender.timestamp) / 1000 || 0,
+                     wid: (sender.senderObj && sender.senderObj.id) || sender.senderUserJid });
     }
-    if (seen.size > 512) seen.delete(seen.values().next().value);
-    if (changed) sayUnseen();
+    return out;
+  };
+
+  /* Whether a reaction in this chat is news at all, in a banner or on its row.
+     WhatsApp's own switch for exactly this comes first, and it is granular: a
+     group has its own answer, under Settings -> Notifications -> Groups, and it
+     was off on this account while the one under Messages was on. */
+  const reactionsShown = chat =>
+    wanted(chat) && reactionsWanted(chat) && !isMuted(chat) && !archivedQuietForReaction(chat);
+
+  /* A message a whole group reacts to is one piece of news and not forty. The
+     limit is the one WhatsApp wrote for it, shouldSquelchReactionMessage in
+     WAWebReactionNotificationUtils: one notification for the message, then
+     quiet for half a minute to two, by the size of the group. What comes in the
+     meantime still marks the row. */
+  const groupQuietMs = chat => {
+    let people = 0;
+    try { people = Number(chat.groupMetadata.participants.length) || 0; } catch (e) {}
+    return Math.min(120, 30 + 5 * people) * 1000;
+  };
+
+  /* The user's messages that hold a reaction WhatsApp still counts as unread:
+     message key -> { chat, wid, rang, by: person -> { emoji, at, seen, banner } }.
+     `banner` is the id it was announced under, if it was. `seen` is this
+     client's own answer on top of WhatsApp's: the chat has been in front of the
+     user, and that is seeing it whether or not WhatsApp drew the bubble and
+     recorded a read. */
+  const held = new Map();
+  const HELD_MAX = 256;
+
+  const withdraw = (one, chatId) => {
+    if (one.banner) send('store-gone', { msg: one.banner, chat: chatId });
+  };
+
+  /* Nothing left on this message: its last reaction taken back, or the message
+     itself deleted. Said by the message (change:hasReaction, and its type
+     turning to revoked) or by its row leaving the collection. */
+  const reactionsGone = from => {
+    const key = keyOf(from && from.id);
+    const entry = held.get(key);
+    if (!entry) return;
+    for (const one of entry.by.values()) withdraw(one, entry.chat);
+    held.delete(key);
+    sayUnseen();
   };
 
   const reaction = async row => {
-    if (!enabled || !S) return;
-    let parentKey, chatId;
+    if (!S) return;
+    let key, chatId, waiting;
     try {
-      if (!row || !row.id || !row.id.fromMe) return;    // only on the user's own
-      parentKey = keyOf(row.id);
+      key = keyOf(row.id);
       chatId = widOf(row.id.remote);
+      waiting = waitingOn(row);
     } catch (e) { return; }
-    if (!parentKey || !chatId) return;
-
-    const senders = unreadSeats(row);
-    if (senders === null) return;
+    if (!key || !chatId) return;
 
     /*
-     * What is no longer waiting, taken down -- and this runs before any of the
-     * tests below, and before the settle window, because a withdrawal is owed
-     * whatever the reason a banner would not be raised now.
+     * What is new on this message, and what is no longer waiting: read here or
+     * on the phone, taken back, or changed for another emoji. This runs before
+     * any of the tests below, and before the settle window, because a
+     * withdrawal is owed whatever the reason a banner would not be raised now.
      *
-     * A reaction does not move the chat's unread count -- measured: hasReaction
-     * fired with no change:unreadCount behind it -- so the trim that takes a
-     * message's banner down when the chat is read never applied to one. This is
-     * the read state for reactions, and it covers all three of the cases that
-     * were left standing: read on the phone, read here, and the reaction taken
-     * back by whoever left it.
+     * A reaction does not move the chat's unread count, so the trim that takes
+     * a message's banner down when the chat is read never applied to one. This
+     * is the read state for reactions.
      */
-    const live = new Set();
-    const waiting = new Map();
-    for (const sender of senders) {
-      try {
-        /* A reaction taken back does NOT leave unreadSenders. WhatsApp keeps the
-           sender there and blanks the text -- REVOKED_REACTION_TEXT is the empty
-           string, read from WAWebReactionsBEUtils rather than assumed -- so a
-           seat counted live on the strength of the sender alone was a banner
-           nothing would ever take down. The text is what says a reaction is
-           still there. */
-        if (!String(sender.reactionText || '').trim()) continue;
-        const seat = parentKey + '|' + widOf(sender.senderUserJid);
-        live.add(seat);
-        const emoji = String(sender.reactionText).trim();
-        if (!seen.has(seat + SEP + emoji)) waiting.set(seat, emoji);
-      } catch (e) {}
-    }
-    /* What is still unseen on this message, for the mark on the row. A reaction
-       landing in the chat the user is reading is seen as it lands. */
-    {
-      const here = chatOf(row.id.remote);
-      if (here && onScreen(here)) {
-        for (const [seat, emoji] of waiting) seen.add(seat + SEP + emoji);
-        waiting.clear();
-      }
-      if (waiting.size) unseen.set(parentKey, { chat: chatId, wid: row.id.remote, seats: waiting });
-      else unseen.delete(parentKey);
-      sayUnseen();
-    }
-    for (const [seat, emoji] of [...reacted]) {
-      if (!seat.startsWith(parentKey + '|') || live.has(seat)) continue;
-      reacted.delete(seat);
-      send('store-gone', { msg: 'reaction' + SEP + seat + SEP + emoji, chat: chatId });
-    }
-
-
-    if (Date.now() - liveAt < SETTLE_MS) return;
-
-    /* WhatsApp's own switch for exactly this, which this client could not see
-       until it was asked for it. It is granular: a group has its own answer,
-       under Settings -> Notifications -> Groups, and it was off on this account
-       while the one under Messages was on. */
     const chat = chatOf(row.id.remote);
-    if (!chat) return;
-    if (!wanted(chat) || !reactionsWanted(chat)) return;
-    if (isMuted(chat)) return;
-    if (archivedQuietForReaction(chat)) return;
-    if (onScreen(chat)) return;
-    if (!senders.length) return;
+    const here = !!chat && onScreen(chat);
+    const before = held.get(key) || { rang: 0, by: new Map() };
+    const entry = { chat: chatId, wid: row.id.remote, rang: before.rang, by: new Map() };
+    const fresh = [];
+    for (const [who, { emoji, at, wid }] of waiting) {
+      const was = before.by.get(who);
+      if (was && was.emoji === emoji) { entry.by.set(who, was); continue; }
+      /* One landing in the chat the user is reading is seen as it lands. */
+      const one = { who, wid, emoji, at, seen: here, banner: '' };
+      entry.by.set(who, one);
+      fresh.push(one);
+    }
+    for (const [who, was] of before.by) if (entry.by.get(who) !== was) withdraw(was, chatId);
+    held.delete(key);
+    if (entry.by.size) held.set(key, entry);
+    if (held.size > HELD_MAX) held.delete(held.keys().next().value);
+    sayUnseen();
+
+    /* Each reaction gets one decision, and it is made here, when it is first
+       heard of. One that was quiet then -- the sync, a muted chat, the chat on
+       screen -- does not ring later because somebody else reacted to the same
+       message. And one that is old is not news: opening a chat loads the
+       reactions its messages already had, last week's among them. */
+    if (!enabled || !chat || here || Date.now() - liveAt < SETTLE_MS) return;
+    if (!reactionsShown(chat)) return;
+    const news = fresh.filter(one => !one.at || Date.now() / 1000 - one.at < FRESH_S)
+      .sort((a, b) => b.at - a.at);
+    if (!news.length) return;
 
     /* What was reacted TO, which is the half the phone shows and this did not.
        A reaction on a photo says so rather than quoting nothing. */
@@ -1220,45 +1205,147 @@ const start = ({ send, log, fetchAvatar, faceFor, onReactions = () => {}, readCh
     } catch (e) {}
 
     const group = isGroup(chat);
-    for (const sender of senders) {
-      let who, emoji;
-      try {
-        who = widOf(sender.senderUserJid);
-        emoji = String(sender.reactionText || '').trim();
-      } catch (e) { continue; }
-      if (!who || !emoji) continue;
-      const seat = parentKey + '|' + who;
-      if (reacted.get(seat) === emoji) continue;
-      reacted.set(seat, emoji);
-      if (reacted.size > 256) reacted.delete(reacted.keys().next().value);
+    const avatar = await pictureFor(chat);
+    for (const one of news) {
+      /* Read, taken back or opened while the picture was on its way. There is
+         nothing left to announce, and nothing that would take the banner down. */
+      const now = held.get(key);
+      if (!now || now.by.get(one.who) !== one || one.seen) continue;
+      if (group && Date.now() - now.rang < groupQuietMs(chat)) break;
+      now.rang = Date.now();
+      one.banner = 'reaction' + SEP + key + '|' + one.who + SEP + one.emoji;
 
       /* "Mega reacted 😂 to: ..." -- the person, then what they did, then the
          message they did it to, which is the order the phone writes it in and
          the order it was asked for. The name is not followed by a colon here:
          a colon after a name reads as that person having SAID what follows, and
          what follows is this client describing what they did. */
-      const said = 'reacted ' + emoji + ' to' + (about ? ': ' + about : '');
+      const said = 'reacted ' + one.emoji + ' to' + (about ? ': ' + about : '');
       send('store-message', {
-        msg: 'reaction' + SEP + seat + SEP + emoji,
+        msg: one.banner,
         chat: chatId,
         title: titleOf(chat),
-        sender: group ? nameOf(sender.senderUserJid) : '',
+        sender: group ? nameOf(one.wid) : '',
         join: 'space',
         group,
         mark: '',
         text: said,
-        redacted: emoji + ' Reaction',
+        redacted: one.emoji + ' Reaction',
         /* The parts, so the app can say it in the desktop's language: "reacted"
            reached a Spanish desktop in English (issue #31). text and redacted
            above are the English, for an app that does not read these. */
-        emoji,
+        emoji: one.emoji,
         about,
         mention: false,
         muted: false,
-        avatar: await pictureFor(chat),
+        avatar,
         why: 'reaction',
       });
     }
+  };
+
+  /* ------------------------------------------------ reactions not seen yet */
+
+  /*
+   * Issue #31: once a reaction's banner has gone, nothing in the window said it
+   * had come. A chat holding one not seen yet has its emoji on its row
+   * (reaction-marks.js) and marks the tray, and that lasts until it is seen:
+   * read on the phone, taken back, or its chat opened here.
+   *
+   * It is shown for the chats a banner would be raised for, and of those only
+   * for one the user can open to clear it. A reaction to a status belongs to no
+   * conversation, and a locked chat is out of sight on purpose -- WhatsApp
+   * leaves it out of its own count as well.
+   *
+   * "Until it is seen" outlives a reload and a restart -- WhatsApp reloads the
+   * page itself when a long sleep has left it too much to catch up on -- and no
+   * row is loaded at either until its chat is opened. So the messages holding
+   * one are kept by key in the page's own storage, and WhatsApp is asked about
+   * them again as the store comes up: what was read in the meantime is not
+   * unread, and goes.
+   */
+  const KEPT = 'whatsapp-desktop:unseen-reactions';
+  const KEPT_MAX = 100;
+  let since = Date.now();             // what is no newer was met on an earlier run
+  let newest = since;
+  let unseenTimer = 0;
+  let unseenSaid = '';
+  let unseenKept = '';
+
+  const kept = () => {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(KEPT));
+      if (saved.v !== 1 || !(saved.since > 0)) return [];
+      since = newest = saved.since;
+      return saved.keys.filter(key => typeof key === 'string');
+    } catch (e) { return []; }          // none yet, or nothing this wrote
+  };
+  const keep = keys => {
+    const saved = JSON.stringify({ v: 1, since: newest, keys: keys.slice(-KEPT_MAX) });
+    if (saved === unseenKept) return;
+    unseenKept = saved;
+    try { window.localStorage.setItem(KEPT, saved); } catch (e) { /* full, or turned off */ }
+  };
+
+  /*
+   * A reaction that came while the machine slept or the client was closed. It is
+   * filed without its row being loaded, so the collection says nothing; the
+   * chat's preview line does -- "Reacted 👍 to ..." -- and names the message.
+   *
+   * WhatsApp often files them before it has a chat list to put them on, so the
+   * lines already there are read once as the store comes up, and it sets every
+   * line again whenever it restores the list. Hence `since`: a line stays until
+   * a newer one takes its place, and one from last year is not news.
+   */
+  const previewed = chat => {
+    try {
+      const line = chat.chatlistPreview;
+      if (!line || line.type !== 'reaction' || !(line.timestamp > since) || isMe(line.sender)) return;
+      /* A sender whose clock runs ahead does not get to hide what comes after. */
+      newest = Math.max(newest, Math.min(line.timestamp, Date.now()));
+      if (reactionsShown(chat)) load(line.parentMsgKey);
+      else sayUnseen();
+    } catch (e) {}
+  };
+
+  const sayUnseen = () => {
+    if (unseenTimer) return;
+    unseenTimer = setTimeout(() => {
+      unseenTimer = 0;
+      if (!S) return;
+      const keys = new Set(loading);
+      const latest = new Map();       // chat -> the newest reaction in it not seen
+      for (const [key, { chat: chatId, wid, by }] of held) {
+        const unseen = [...by.values()].filter(one => !one.seen);
+        if (!unseen.length || isStatus({ id: wid })) continue;
+        keys.add(key);
+        const chat = chatOf(wid);
+        if (!chat || chat.isLocked === true || !reactionsShown(chat)) continue;
+        /* The name as the chat list draws it, which is what the row is found
+           by: formattedTitle, not the address-book ladder a banner uses. */
+        const title = String(chat.formattedTitle || '').trim() || titleOf(chat);
+        for (const { emoji, at } of unseen) {
+          if (latest.has(chatId) && latest.get(chatId).at > at) continue;
+          latest.set(chatId, { at, one: { chat: chatId, title, emoji } });
+        }
+      }
+      keep([...keys]);
+      const list = [...latest.values()].sort((a, b) => a.at - b.at).map(({ one }) => one);
+      const said = JSON.stringify(list);
+      if (said === unseenSaid) return;
+      unseenSaid = said;
+      onReactions(list);
+      send('store-reactions', { chats: list.length });
+    }, 250);
+  };
+
+  /* The chat is in front of the user: every reaction waiting in it is seen. */
+  const sawChat = chatId => {
+    if (!chatId) return;
+    for (const entry of held.values()) {
+      if (entry.chat === chatId) for (const one of entry.by.values()) one.seen = true;
+    }
+    sayUnseen();
   };
 
   /* ------------------------------------------------------------ the counter */
@@ -1493,20 +1580,21 @@ const start = ({ send, log, fetchAvatar, faceFor, onReactions = () => {}, readCh
 
     msgs.on('add', msg => { arrived(msg, 'add'); calling(msg); });
 
+    /* The last reaction on a message going away, in the message's own words. */
+    msgs.on('change:hasReaction', (msg, has) => { if (!has) reactionsGone(msg); });
+
     /* Two things arrive on this one. A message that has just decrypted, which is
        an arrival that was held; and a message deleted for everyone, which is a
        banner that has to come down -- and NOT a banner of its own. The phone
        withdraws the notification for a message that is taken back; it does not
        raise a second one saying so. */
-    /* The last reaction on a message going away, which nothing else reports. */
-    msgs.on('change:hasReaction', (msg, has) => { if (!has) reactionsGone(msg); });
-
     msgs.on('change:type', (msg, type) => {
       let id = '';
       try { id = keyOf(msg.id); } catch (e) { return; }
       if (!id) return;
       if (type === 'revoked') {
         send('store-gone', { msg: id, chat: widOf(msg.id.remote) });
+        reactionsGone(msg);
         return;
       }
       if (pending.has(id)) { pending.delete(id); arrived(msg, 'decrypted'); }
@@ -1569,22 +1657,25 @@ const start = ({ send, log, fetchAvatar, faceFor, onReactions = () => {}, readCh
         return;
       }
       send('store-active', { chat: widOf(chat && chat.id) });
-      if (focused) scheduleRead();
-      sawChat(widOf(chat && chat.id));
+      /* Open, and in front of the user: a chat opened behind another window is
+         seen when the window comes back, which is setFocus below. */
+      if (focused) { scheduleRead(); sawChat(widOf(chat && chat.id)); }
     });
-    /* A chat muted or unmuted takes its mark with it. */
-    chats.on('change:mute.expiration', sayUnseen);
-    chats.on('change:archive', sayUnseen);
+    /* What decides whether a chat wears a mark, and the name its row is found
+       by. */
+    for (const event of ['change:mute.expiration', 'change:archive', 'change:isLocked',
+                         'change:formattedTitle', 'remove']) chats.on(event, sayUnseen);
 
     if (reactions && typeof reactions.on === 'function') {
-      /* Three events and one handler, because all three ask the same question:
-         which of this message's reactions is the user still owed a banner for.
-         `remove` is the row going away entirely -- the last reaction on a
-         message taken back -- and it has to withdraw as surely as a change
-         that empties unreadSenders does. */
-      reactions.on('add', row => { reaction(row); });
-      reactions.on('change', row => { reaction(row); });
-      reactions.on('remove', row => { reaction(row); });
+      reactions.on('add', row => follow(row));
+      reactions.on('change', row => follow(row));
+      reactions.on('remove', row => reactionsGone(row));
+      for (const row of modelsIn(reactions)) follow(row);
+
+      for (const key of kept()) load(key);
+      chats.on('change:chatlistPreview', chat => previewed(chat));
+      for (const chat of modelsIn(chats)) previewed(chat);
+      sayUnseen();
     } else {
       log('the reactions collection is not where it was; reactions will not be announced');
     }
@@ -1740,8 +1831,7 @@ const start = ({ send, log, fetchAvatar, faceFor, onReactions = () => {}, readCh
       focused = !!value;
       if (S && focused && !was) {
         sayActive(); scheduleRead();
-        const active = activeChat();
-        if (active) sawChat(active);
+        sawChat(activeChat());
       }
     },
     setEnabled: value => { enabled = !!value; },

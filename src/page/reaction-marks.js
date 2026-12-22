@@ -3,24 +3,32 @@
  *
  * A reaction is not a message: it moves no unread count, so once its banner
  * has gone nothing in the window says it is there -- "it's easy to miss if I'm
- * away from the screen". store.js knows which chats hold one (WhatsApp's own
- * unreadSenders on the reaction, which empties when the reaction is seen here
- * or on the phone) and hands over the chat's name and the emoji. This puts
- * the emoji on that row, in front of the name, until the list stops holding
- * it. It is kept apart from the unread number on purpose: a reaction does not
- * add an unread message.
+ * away from the screen". store.js knows which chats hold one, from WhatsApp's
+ * own record of which reactions have been seen here or on the phone, and hands
+ * over the chat's name and the emoji. This puts the emoji on that row, in front
+ * of the name, until the list stops holding it. It is kept apart from the
+ * unread number on purpose: a reaction does not add an unread message.
  *
  * The list is matched by name because a row carries nothing else to match on.
- * Two chats with one name both get the mark; that is the same limit the chat
- * list watcher has always had, and the mark goes from both once either is
- * seen.
+ * Two chats with one name both get the mark, and both lose it when the reaction
+ * is seen; that is the same limit the chat list watcher has always had.
  */
 'use strict';
 
 const ATTRIBUTE = 'data-wa-reaction';
 
-/* Bidi marks WhatsApp puts round a name; not part of it. */
-const strip = text => String(text || '').replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').trim();
+/* A name, without the way it was written down: the bidi marks WhatsApp puts
+   round one are not part of it, and neither is the kind of space inside. A row
+   draws a run of spaces as no-break ones (WAReplaceRepeatingWhitespace). */
+const strip = text => String(text || '')
+  .replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').replace(/\s+/g, ' ').trim();
+
+/* The name on a row, by the box it is drawn in. A group inside a community has
+   the community's name above its own, with a title as well and first in the row,
+   so the first title is the wrong one there. It is the right one on a row
+   without the box, which is how the chat list watcher reads them all. */
+const nameOn = row => row.querySelector('[data-testid="cell-frame-title"] span[title]') ||
+                      row.querySelector('span[title]');
 
 /* The rows on screen, marked or unmarked to match `wanted` (name -> emoji).
    Answers how many rows carry the mark. */
@@ -29,7 +37,7 @@ const apply = (doc, wanted) => {
   if (!pane) return 0;
   let marked = 0;
   for (const row of pane.querySelectorAll('[role="row"]')) {
-    const name = row.querySelector('span[title]');
+    const name = nameOn(row);
     if (!name) continue;
     const emoji = wanted.get(strip(name.getAttribute('title'))) || '';
     if (emoji) {
