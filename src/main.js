@@ -2249,6 +2249,11 @@ const wirePage = page => {
     onTitle(page, title);
   });
 
+  /* WhatsApp loads its page again to sign out, and says so in the address. */
+  contents.on('did-navigate', (event, url) => {
+    if (/^https:\/\/web\.whatsapp\.com\/[^#]*[?&]post_logout=1(?:[&#]|$)/.test(url)) accountSignedOut(page);
+  });
+
   /* Links open in the desktop's browser. Anything that is not WhatsApp itself is
      not this client's to show: it has no address bar to tell the user where they
      have ended up.
@@ -2804,11 +2809,11 @@ const withdrawOpen = (page = shown) => {
 /* The ringing, taken down because the owner is here. Deliberately not keyed on
    the chat: the call is being dealt with in the client whether or not its
    conversation is the one on screen. */
-const withdrawRinging = (page = shown) => {
+const withdrawRinging = (page = shown, why = 'the client is open') => {
   if (!banners || !page || !page.ringing.size) return;
   for (const id of [...page.ringing]) {
     page.ringing.delete(id);
-    if (banners.closeMessage(tagged(page, id))) console.log('withdrew the ringing: the client is open');
+    if (banners.closeMessage(tagged(page, id))) console.log('withdrew the ringing: %s', why);
   }
 };
 
@@ -3656,6 +3661,34 @@ const signOut = page => new Promise(resolve => {
   page.contents.send('wa:account-logout', null);
 });
 
+/* Everything a page has up in the notification centre, taken down: the account
+   is not here any more, and there is no chat behind a click on any of it. */
+const closeBannersOf = page => {
+  if (!banners || !page) return;
+  for (const timer of page.withdrawing.values()) clearTimeout(timer);
+  page.withdrawing.clear();
+  withdrawRinging(page, 'the account is gone');
+  for (const key of banners.keys()) if (chatOfKey(page, key) !== null) banners.closeKey(key);
+};
+
+/* An account signed out while its page stays, which is what Log out in WhatsApp
+   does, and what taking this computer off the phone's linked devices does. Its
+   page stands on the login code from then on, where nothing counts anything, so
+   what was waiting has to be put away here: the tray and the launcher went on
+   marking it, two minutes at the least and until the client was quit at most. */
+const accountSignedOut = page => {
+  closeBannersOf(page);
+  page.storeLive = false;
+  page.activeChatId = '';
+  page.openChat = '';
+  page.unreadChatNames = new Set();
+  page.chatTitles.clear();
+  page.unreadMessages = null;
+  page.unreadChats = page.waitingChats = page.unseenReactions = 0;
+  refreshUnread();
+  console.log('accounts: %s has signed out', page.id === MAIN ? 'the first account' : 'another account');
+};
+
 /* Take an account out: signed out on the phone, its banners down, its page
    closed and its session emptied. The folder the session lived in goes at the
    next start, once nothing in this process has it open (see sweepPartitions). */
@@ -3694,12 +3727,9 @@ const removeAccount = async (id, { confirmed = false, quiet = false, signedIn = 
 
     pages.delete(id);
     if (mediaPage === page) mediaPage = null;
-    if (banners) {
-      for (const key of banners.keys()) if (page && chatOfKey(page, key) !== null) banners.closeKey(key);
-    }
+    closeBannersOf(page);
     const ses = page ? page.contents.session : session.fromPartition(partitionOf(id));
     if (page) {
-      for (const timer of page.withdrawing.values()) clearTimeout(timer);
       if (page.view && win && !win.isDestroyed()) win.contentView.removeChildView(page.view);
       if (alive(page)) page.contents.close();
     }
@@ -4460,6 +4490,10 @@ const wireIpc = () => {
     page.storeLive = ready;
     if (!ready) {
       console.log('WhatsApp\'s store is not answering; the chat list watcher is in charge');
+      /* And so is the title, which was not listened to while the store was: a
+         page left with nothing waiting has said so already, and does not say
+         it again. */
+      onTitle(page, page.title);
       return;
     }
     /* What the chat list had been reporting is not carried over: it speaks in
