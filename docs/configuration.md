@@ -1,12 +1,22 @@
 # Configuration
 
-You can set every option in the Settings window (`Ctrl+,`) and the Fonts window
-(in the tray menu), and changes take effect right away. They're saved to an INI
-file, which you can also edit by hand:
+Most options have a switch in the Settings window (`Ctrl+,`) or the Fonts window
+(in the tray menu). A change there takes effect right away, unless the window
+asks for a restart. All of them are keys in an INI file, which you can also edit
+by hand:
 
 ```
 ~/.config/whatsapp-desktop/whatsapp-desktop.conf
 ```
+
+These are only in the file: `font`, `font-size` and `force-font` in `[view]`,
+`raise` in `[behaviour]`, `timeout` and `on-system-lock` in `[lock]`,
+`whatsapp-sound`, `banner-seconds` and `hide-preview` in `[notifications]`, and
+all of `[shortcuts]`, `[media]`, `[links]` and `[updates]`.
+
+The client reads the file when it starts, so restart it after an edit. You don't
+have to quit it first: the client writes the file too, but it keeps the values
+you changed. It doesn't keep comments you add.
 
 Every key is optional. Booleans accept `true`/`false`, `yes`/`no`, `on`/`off`
 or `1`/`0`. Comments start with `#` or `;`.

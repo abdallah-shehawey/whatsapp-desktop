@@ -127,7 +127,7 @@ You can change the global shortcuts in the `[shortcuts]` section of the config f
 
 ## Configuration
 
-You can set everything from **Settings** (`Ctrl+,`) and **Fonts** (in the tray menu). Your choices are saved in `~/.config/whatsapp-desktop/whatsapp-desktop.conf`, and [docs/configuration.md](docs/configuration.md) lists every key. Your WhatsApp session is stored in `~/.local/share/whatsapp-desktop`.
+Most options are in **Settings** (`Ctrl+,`) and **Fonts** (in the tray menu). Your choices are saved in `~/.config/whatsapp-desktop/whatsapp-desktop.conf`, which has a few more, and [docs/configuration.md](docs/configuration.md) lists every key. Your WhatsApp session is stored in `~/.local/share/whatsapp-desktop`.
 
 ## Documentation
 
