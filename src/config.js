@@ -209,13 +209,17 @@ const parse = text => {
   return out;
 };
 
+/* A key with nothing after its equals sign says nothing, and is read as if the
+   line were not there. Only a key that holds text can be empty on purpose:
+   Number('') is 0, so a font size that had been cleared to get the default back
+   was a font size of nothing, and a cleared lock timeout was one that never
+   comes. */
 const coerce = (value, fallback) => {
+  if (typeof fallback === 'string') return value;
+  if (value === '') return fallback;
   if (typeof fallback === 'boolean') return /^(1|true|yes|on)$/i.test(value);
-  if (typeof fallback === 'number') {
-    const n = Number(value);
-    return Number.isFinite(n) ? n : fallback;
-  }
-  return value;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
 };
 
 class Config {

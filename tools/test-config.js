@@ -91,6 +91,19 @@ check('a number that is not a number falls back rather than poisoning the page',
 check('yes is true, the way an INI file means it', typed.get('view.force-font'), true);
 check('and a number that is one is a number', typed.get('lock.timeout'), 5);
 
+/* "delete one to get the default back", the file says at its top, and clearing
+   the value is the other way somebody does that. */
+fs.writeFileSync(CONFIG_PATH, ['[view]', 'font-size =', 'zoom=', 'font =', '[lock]', 'timeout =   ',
+                               '[behaviour]', 'close-to-tray =', '[shortcuts]', 'toggle ='].join('\n'));
+const cleared = new Config();
+check('a number with its value cleared is the default, not nothing',
+      [cleared.get('view.font-size'), cleared.get('view.zoom'), cleared.get('lock.timeout')], [16, 1, 15]);
+check('and so is a switch', cleared.get('behaviour.close-to-tray'), true);
+check('while a text that is empty is empty: a shortcut left alone, a font left to the desktop',
+      [cleared.get('shortcuts.toggle'), cleared.get('view.font')], ['', '']);
+fs.writeFileSync(CONFIG_PATH, ['[lock]', 'timeout = 0'].join('\n'));
+check('and a nought that was written is a nought', new Config().get('lock.timeout'), 0);
+
 /* Saved by renaming a whole new file over the old one, now that it is written
    while the client runs. A config kept in a dotfiles repo is a symlink, and
    the rename goes to the file it points at, not over the link. */
