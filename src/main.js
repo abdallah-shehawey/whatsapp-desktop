@@ -345,7 +345,8 @@ const shield = new privacy.PrivacyManager(config);
    so `isLocked` can be asked at startup, which is when a client that was locked
    when it was last quit comes back locked. */
 const lock = new LockManager(config);
-let lockWin = null;
+/* What covers the window while it is locked -- see openLock. */
+let lockView = null;
 let quitting = false;
 let badgeShown = -1;
 /* The font stack the page says it wants, which is what gets aliased to the
@@ -813,7 +814,8 @@ let remapping = false;
 const pushFocus = () => {
   if (!win || win.isDestroyed()) return;
   const onScreen = remapping || (win.isVisible() && !win.isMinimized());
-  const active = onScreen && win.isFocused();
+  /* A locked window can have the keyboard, and nobody is reading it. */
+  const active = onScreen && win.isFocused() && !lock.isLocked;
   /* The focus, and whether the compositor is drawing this window at all, which
      is a different question from whether it has the focus and the one the page
      cannot answer for itself. See the visibility section of src/page/inject.js.
@@ -2069,7 +2071,7 @@ const pagePreferences = () => {
        accounts, nothing typed after a start or an outage reached the one in
        front until the window was clicked: the one behind it, loading last, had
        the keyboard. It is given here instead, to the page that comes forward --
-       see showAccount. */
+       see focusFront. */
     focusOnNavigation: false,
     /* Chromium picks its default families from fontconfig, which answers with
        the system default rather than the font chosen for the desktop. The user
@@ -2202,9 +2204,9 @@ const createWindow = () => {
   /* And when the client area changes without the window saying so -- the
      title bar a compositor adds after a maximise. See layoutViews. */
   win.contentView.on('bounds-changed', layoutViews);
-  /* And the keyboard goes back to the account on screen when the window comes
-     back, rather than to the window's own page underneath it. */
-  win.on('focus', () => { if (shown && shown.view && alive(shown)) shown.contents.focus(); });
+  /* And the keyboard goes back to the lock, or to the account on screen, when
+     the window comes back, rather than to the window's own page underneath. */
+  win.on('focus', () => { if (lockView || (shown && shown.view)) focusFront(); });
 
   traceWindowState();
 
@@ -2225,6 +2227,9 @@ const wirePage = page => {
   const contents = page.contents;
 
   contents.on('before-input-event', (event, input) => {
+    /* Behind the lock no key is meant for WhatsApp, and least of all a passcode
+       that ends in Enter with a chat open. */
+    if (lock.isLocked) { event.preventDefault(); focusFront(); return; }
     if (input.type === 'keyDown') lock.recordActivity();
     /* Every key here is read through shortcutKey, so it is the same key on the
        Arabic layout -- where these type و, ح and م -- as on a Latin one. */
@@ -2743,7 +2748,7 @@ const adoptPopup = popup => {
  * `page` is the account's page the key was pressed in. Reload and the devtools
  * are that page's; the zoom is every account's, because it is one setting. */
 const onKey = (page, event, input) => {
-  if (input.type !== 'keyDown' || !win || !alive(page)) return;
+  if (input.type !== 'keyDown' || lock.isLocked || !win || !alive(page)) return;
   const ctrl = input.control || input.meta;
   const key = shortcutKey(input);
 
@@ -2850,7 +2855,7 @@ const playTone = page => {
 /* Whether the owner is looking at this page: the window up and in front, and
    this the account in it. */
 const lookingAt = page => !!win && !win.isDestroyed() && page === shown &&
-  win.isVisible() && !win.isMinimized() && win.isFocused();
+  win.isVisible() && !win.isMinimized() && win.isFocused() && !lock.isLocked;
 
 /* The banners for the conversation on screen, taken down at once.
 
@@ -3179,74 +3184,74 @@ const setBadge = count => {
  * out -- see redacting() in src/notify.js, which is the half a lock over the
  * window alone would leave wide open.
  *
- * The window it puts up is modal and a child of the main one, so the desktop
- * keeps it on top and in front of its parent. It is drawn at the parent's size
- * and follows it, because a lock screen smaller than the window it is covering
- * is not covering it.
+ * The cover is a page of its own over every account's, in the client's one
+ * window. It was a window of its own in front of that one, which left the
+ * desktop with two to keep together. KDE and Openbox gave the keyboard to the
+ * one behind whenever the client was opened, so a passcode typed at the lock
+ * went nowhere until the lock was clicked; and a client that was in the tray, or
+ * was put there while it was locked, had its lock out on the desktop with
+ * nothing under it.
  */
+/* Every word src/lock.html has in it. */
+const LOCK_WORDS = [
+  'WhatsApp Locked', 'Enter passcode to unlock', 'Unlock', 'Incorrect passcode',
+  'Too many failed attempts. Try again in {{seconds}}s.', 'Unlock failed',
+];
 const openLock = () => {
   offerWhatsNew(false);
-  if (lockWin && !lockWin.isDestroyed()) { lockWin.focus(); return lockWin; }
-  if (!win || win.isDestroyed()) return null;
+  if (lockView || !win || win.isDestroyed()) return;
 
-  const bounds = win.getBounds();
-  lockWin = new BrowserWindow({
-    parent: win,
-    modal: true,
-    x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height,
-    frame: false,
-    /* Square, like the window it covers: Electron 43 began rounding frameless
-       windows on Linux, which would leave the conversation showing at the
-       corners of the lock. */
-    roundedCorners: false,
-    resizable: false,
-    movable: false,
-    alwaysOnTop: true,
-    backgroundColor: '#111b21',
+  const t = createTranslator(desktopLocale());
+  const dark = nativeTheme.shouldUseDarkColors;
+  lockView = new WebContentsView({
     webPreferences: {
       preload: path.join(__dirname, 'lock-preload.js'),
-      /* Sandboxed, unlike the other windows: see src/lock-preload.js, which
-         can therefore require nothing but 'electron' and is told the brand. */
-      additionalArguments: ['--brand-name=' + brand.name],
+      /* Sandboxed, unlike the client's other pages. Its preload can therefore
+         require nothing but 'electron', and what the page has to say is told to
+         it here instead of being looked up there. */
+      additionalArguments: ['--lock-page=' + encodeURIComponent(JSON.stringify({
+        language: supportedLanguage(desktopLocale()),
+        theme: dark ? 'dark' : 'light',
+        brand: brand.name,
+        words: Object.fromEntries(LOCK_WORDS.map(words => [words, t(words)])),
+      }))],
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
     },
   });
-  lockWin.loadFile(path.join(__dirname, 'lock.html'));
-  lockWin.on('closed', () => { lockWin = null; });
-
-  /* The parent can still be moved and resized by the compositor -- tiled by a
-     keybinding, moved to another output -- and the cover has to go with it, or
-     it stops being a cover. */
-  const follow = () => {
-    if (!lockWin || lockWin.isDestroyed() || !win || win.isDestroyed()) return;
-    lockWin.setBounds(win.getBounds());
-  };
-  win.on('move', follow);
-  win.on('resize', follow);
-  lockWin.on('closed', () => {
-    if (win && !win.isDestroyed()) {
-      win.removeListener('move', follow);
-      win.removeListener('resize', follow);
-    }
+  /* The page's own background, so that this covers from its first frame, before
+     the page has drawn one. */
+  lockView.setBackgroundColor(dark ? '#111b21' : '#f0f2f5');
+  const { webContents: contents } = lockView;
+  contents.on('before-input-event', (event, input) => {
+    const key = input.type === 'keyDown' && (input.control || input.meta) ? shortcutKey(input) : '';
+    if (key === 'q') { event.preventDefault(); quit(); }
+    if (key === 'w') { event.preventDefault(); win.close(); }
   });
-
-  return lockWin;
+  contents.loadFile(path.join(__dirname, 'lock.html')).catch(() => {});
+  win.contentView.addChildView(lockView);
+  layoutViews();
+  if (win.isFocused()) focusFront();
+  pushFocus();
 };
 
 const lockApp = why => {
-  if (!lock.hasPasscode()) return false;
   if (lock.isLocked) return true;
-  lock.lock();
+  if (!lock.lock()) return false;
   openLock();
   console.log('lock: covered (%s)', why);
   return true;
 };
 
 const unlockApp = () => {
-  if (lockWin && !lockWin.isDestroyed()) lockWin.destroy();
-  lockWin = null;
+  const view = lockView;
+  lockView = null;
+  if (win && !win.isDestroyed()) {
+    if (view) win.contentView.removeChildView(view);
+    if (win.isFocused()) focusFront();
+  }
+  if (view && !view.webContents.isDestroyed()) view.webContents.close();
   lock.recordActivity();
   pushFocus();
   console.log('lock: open');
@@ -3565,6 +3570,13 @@ const layoutViews = () => {
        openAccountPage. */
     page.view.setBounds({ x: page.sizing ? -width - SIZING_GAP : 0, y: 0, width, height });
   }
+  if (lockView) lockView.setBounds({ x: 0, y: 0, width, height });
+};
+
+/* The keyboard, to what is in front: the lock, or the account on screen. */
+const focusFront = () => {
+  const front = lockView ? lockView.webContents : shown && shown.contents;
+  if (front && !front.isDestroyed()) front.focus();
 };
 
 /* What the rail in one page is drawn from. */
@@ -3638,6 +3650,8 @@ const openAccountPage = id => {
   layoutViews();
   view.setVisible(true);
   win.contentView.addChildView(view);
+  /* The newest view is the one on top, and that is the lock's place. */
+  if (lockView) win.contentView.addChildView(lockView);
   setTimeout(() => {
     if (!page.sizing) return;
     page.sizing = false;
@@ -3681,7 +3695,7 @@ const showAccount = (id, why, { opening = false } = {}) => {
      looking at and WhatsApp still had open -- the owner's own words: so it
      does not count a message as read. They come back to their chat list. */
   if (was && alive(was)) was.contents.send('wa:account-leave', null);
-  if (win.isFocused()) page.contents.focus();
+  if (win.isFocused()) focusFront();
   win.setTitle(windowTitle(page.title));
   console.log('accounts: showing %s (%s)', id === MAIN ? 'the first account' : 'another account', why);
   pushFocus();
@@ -4085,9 +4099,9 @@ const wireIpc = () => {
     mpris.withdraw();
   });
 
-  /* The lock screen's own window, which is the only thing that can ask. */
+  /* The lock's own page, which is the only thing that can ask. */
   ipcMain.handle('lock:unlock', (event, passcode) => {
-    if (!sentBy(event, lockWin)) return { ok: false };
+    if (!lockView || event.sender !== lockView.webContents) return { ok: false };
     try {
       if (!lock.verify(passcode)) return { ok: false };
       unlockApp();
@@ -4097,12 +4111,6 @@ const wireIpc = () => {
          that is the one thing worth putting in front of whoever is typing. */
       return { ok: false, wait: err.message };
     }
-  });
-
-  ipcMain.handle('lock:get-theme', () => {
-    const asked = config.get('view.theme') || 'system';
-    if (asked === 'system') return nativeTheme.shouldUseDarkColors ? 'dark' : 'light';
-    return asked === 'light' ? 'light' : 'dark';
   });
 
   ipcMain.handle('lock:status', () => ({
@@ -4119,13 +4127,18 @@ const wireIpc = () => {
 
   ipcMain.handle('lock:remove-passcode', (event, passcode) => {
     if (!fromPanel(event)) return { ok: false, why: 'That did not work' };
-    try { lock.removePasscode(passcode); return { ok: true }; }
+    try { lock.removePasscode(passcode); }
     catch (err) { return { ok: false, why: err.message }; }
+    /* Taken off from Settings while the window was covered. */
+    if (lockView) unlockApp();
+    return { ok: true };
   });
 
   ipcMain.on('lock:now', event => {
     if (!fromPanel(event)) return;
     if (!lockApp('the settings window')) console.log('lock: no passcode set, so nothing to lock');
+    /* Settings keeps the keyboard otherwise, and the lock is not in it. */
+    else if (windowOnScreen()) win.focus();
   });
 
   ipcMain.handle('custom-css:open', async event => {
@@ -4420,6 +4433,7 @@ const wireIpc = () => {
     if (!alive(page) || !page.pendingText) return;
     page.contents.focus();
     page.contents.insertText(page.pendingText);
+    if (lockView) focusFront();
     console.log('put the link\'s message in the composer (%d characters)', page.pendingText.length);
     page.pendingText = '';
   });

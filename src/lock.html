@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title data-brand>WhatsApp - Locked</title>
+  <title>Locked</title>
   <style>
     :root {
       --bg-color: #111b21;
@@ -145,43 +145,63 @@
         <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
       </svg>
     </div>
-    <div class="lock-title" data-brand>WhatsApp Locked</div>
-    <div class="lock-subtitle">Enter passcode to unlock</div>
+    <div class="lock-title" data-i18n>WhatsApp Locked</div>
+    <div class="lock-subtitle" data-i18n>Enter passcode to unlock</div>
 
     <div class="pin-input-wrap">
       <input type="password" id="pinInput" class="pin-input" placeholder="••••" autofocus autocomplete="off" maxlength="32">
       <div class="error-msg" id="errorMsg"></div>
-      <button class="unlock-btn" id="unlockBtn">Unlock</button>
+      <button class="unlock-btn" id="unlockBtn" data-i18n>Unlock</button>
     </div>
   </div>
 
   <script>
+    /* The words, the theme and the client's name, as src/main.js told them to
+       src/lock-preload.js. */
+    const { words = {}, theme = 'dark', language = 'en', brand = 'WhatsApp' } = window.lockPage || {};
+    const t = (message, values = {}) => (words[message] || message)
+      .replace(/\{\{(\w+)\}\}/g, (token, key) => values[key] ?? token);
+    document.documentElement.setAttribute('data-theme', theme);
+    document.documentElement.lang = language;
+    for (const element of document.querySelectorAll('[data-i18n]')) {
+      element.textContent = t(element.textContent).replace(/WhatsApp/g, brand);
+    }
+
     const pinInput = document.getElementById('pinInput');
     const unlockBtn = document.getElementById('unlockBtn');
     const errorMsg = document.getElementById('errorMsg');
     const lockCard = document.getElementById('lockCard');
 
+    let countdown = 0;
+    const say = message => {
+      clearTimeout(countdown);
+      errorMsg.textContent = message;
+    };
+    const sayWait = seconds => {
+      if (seconds <= 0) { say(''); return; }
+      say(t('Too many failed attempts. Try again in {{seconds}}s.', { seconds }));
+      countdown = setTimeout(sayWait, 1000, seconds - 1);
+    };
+
+    /* One answer at a time: a second Enter while the first is out would count
+       as a second wrong passcode, and five of those are a wait. */
+    let asking = false;
     async function attemptUnlock() {
       const pin = pinInput.value;
-      if (!pin) return;
-      errorMsg.textContent = '';
-      if (window.api && window.api.unlock) {
-        try {
-          const answer = await window.api.unlock(pin);
-          /* A wrong passcode and a lockout are different things to be told:
-             after five wrong answers there is a wait, and "Incorrect passcode"
-             on a correct one typed during that wait is a lie that sends
-             somebody looking for a passcode they have not forgotten. */
-          if (answer && answer.ok) return;
-          triggerError((answer && answer.wait) || 'Incorrect passcode');
-        } catch (err) {
-          triggerError(err.message || 'Unlock failed');
-        }
-      }
-    }
-
-    function triggerError(msg) {
-      errorMsg.textContent = msg;
+      if (!pin || asking) return;
+      asking = true;
+      let answer = null;
+      try { answer = await window.api.unlock(pin); } catch (err) { /* said below */ }
+      asking = false;
+      if (answer && answer.ok) return;
+      /* A wrong passcode and a lockout are different things to be told: after
+         five wrong answers there is a wait, and "Incorrect passcode" on a
+         correct one typed during that wait is a lie that sends somebody looking
+         for a passcode they have not forgotten. The wait is in the middle of
+         its sentence -- see verify in src/lock.js -- so it is matched. */
+      const wait = /^Too many failed attempts\. Try again in (\d+)s\.$/.exec((answer && answer.wait) || '');
+      if (wait) sayWait(Number(wait[1]));
+      else say(t(answer ? 'Incorrect passcode' : 'Unlock failed'));
       lockCard.classList.remove('shake');
       void lockCard.offsetWidth; // trigger reflow
       lockCard.classList.add('shake');
@@ -190,16 +210,16 @@
     }
 
     unlockBtn.addEventListener('click', attemptUnlock);
-    pinInput.addEventListener('keydown', (e) => {
+    pinInput.addEventListener('keydown', e => {
       if (e.key === 'Enter') attemptUnlock();
     });
-
-    // Check theme
-    if (window.api && window.api.getTheme) {
-      window.api.getTheme().then(theme => {
-        document.documentElement.setAttribute('data-theme', theme);
-      });
-    }
+    /* There is one thing to type into here, and a press beside it is no reason
+       to stop typing into it. */
+    document.addEventListener('mousedown', e => {
+      if (e.target === pinInput || e.target === unlockBtn) return;
+      e.preventDefault();
+      pinInput.focus();
+    });
   </script>
 </body>
 </html>

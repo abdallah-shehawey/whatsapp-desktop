@@ -100,6 +100,14 @@ for (const page of ['settings.html', 'fonts.html', 'about.html']) {
         html.indexOf('<script src="panel-i18n.js">') < html.indexOf('<script>'), true);
 }
 
+/* The lock has its words sent to it: what it is sent is the list to check, and
+   that the list is all of the page's words is checked in test-lock.js. */
+{
+  const [, list] = /const LOCK_WORDS = \[([\s\S]*?)\];/.exec(read('main.js'));
+  all('the lock: every word has a translation', [...list.matchAll(/'([^']+)'/g)].map(match => match[1]),
+      key => Object.hasOwn(spanish, key));
+}
+
 /* The one sentence the fonts window builds out of parts. */
 for (const missing of ['bold', 'italic', 'bold and no italic']) {
   check(`the fonts window can say a family has no ${missing} face`,

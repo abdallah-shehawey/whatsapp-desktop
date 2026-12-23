@@ -115,7 +115,7 @@ settings.
 | `on-system-lock` | `true` | Also lock when the desktop locks or the computer suspends. |
 
 The passcode isn't stored in this file. A PBKDF2 hash of it is kept in
-`security.json` (mode 0600) next to the config file. The lock hides the window
+`security.json` (mode 0600) next to the config file. The lock covers the window
 and keeps message text out of notifications, but it **doesn't** encrypt the
 session data in `~/.local/share/whatsapp-desktop`.
 

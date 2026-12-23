@@ -150,6 +150,11 @@ const spanish = {
   "That did not work": "No se pudo cambiar el código.",
   "Passcode must be at least 4 characters long": "El código debe tener al menos cuatro caracteres.",
   "Incorrect passcode": "Código incorrecto.",
+  /* The lock itself: src/lock.html. */
+  "WhatsApp Locked": "WhatsApp bloqueado",
+  "Enter passcode to unlock": "Escribe el código para desbloquear",
+  "Unlock": "Desbloquear",
+  "Unlock failed": "No se pudo desbloquear.",
   "Remove the current passcode first": "Quita primero el código actual.",
   "Too many failed attempts. Try again in {{seconds}}s.": "Demasiados intentos fallidos. Inténtalo de nuevo en {{seconds}} s.",
   "Fonts": "Fuentes",
