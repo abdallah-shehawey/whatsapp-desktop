@@ -9,7 +9,7 @@ const fs = require('fs');
 const net = require('net');
 const os = require('os');
 const path = require('path');
-const { sizeToUnmaximiseTo, moveResize, untilLetGo, waitForXSettings, displayNumber,
+const { sizeToUnmaximiseTo, moveResize, untilLetGo, hasKeyboard, waitForXSettings, displayNumber,
         findCookie } = require('../src/x11.js');
 
 let failures = 0;
@@ -73,7 +73,7 @@ const ATOMS = { _NET_WM_STATE: 300, _NET_WM_STATE_MAXIMIZED_VERT: 301, _NET_WM_S
                 _XSETTINGS_S0: 303, _XSETTINGS_SETTINGS: 304 };
 
 const serve = (script, { cookie = COOKIE, settingsAfter = Infinity, stallSettings = false,
-                         pointer = [[0, 0, 0]] } = {}) => new Promise(resolve => {
+                         pointer = [[0, 0, 0]], keyboard = 0 } = {}) => new Promise(resolve => {
   const seen = { configures: [], polls: 0, settingsReads: 0, pointerReads: 0, setup: null };
   const server = net.createServer(socket => {
     /* A client that gives up at its deadline hangs up mid-reply. */
@@ -176,7 +176,7 @@ const serve = (script, { cookie = COOKIE, settingsAfter = Infinity, stallSetting
             out.writeUInt16LE(state, 24);
           });
         } else if (opcode === 43) {
-          reply(Buffer.alloc(0));
+          reply(Buffer.alloc(0), out => out.writeUInt32LE(keyboard, 8));
         }
       }
     });
@@ -246,6 +246,17 @@ const run = async () => {
     check(`${what} is asked to be moved and resized in one request` + (xid === WINDOW ? '' : ', and the error is reported'),
           [seen.configures[0].mask, seen.configures[0].values, xid === WINDOW ? result : /^X error 3/.test(result)],
           [0xf, [-300, 40, 1300, 800], xid === WINDOW ? 'asked' : true]);
+  }
+
+  /* Who has the keyboard, asked when a window is back from the taskbar. 0 and 1
+     are nobody, and whatever is under the pointer. */
+  for (const [what, keyboard, want] of [['the window itself', WINDOW, true], ['another one', WINDOW + 1, false],
+                                        ['nobody', 0, false], ['what is under the pointer', 1, false]]) {
+    const { server } = await serve([], { keyboard });
+    let result;
+    try { result = await hasKeyboard(WINDOW, { display }); } catch (error) { result = 'error: ' + error.message; }
+    await new Promise(resolve => server.close(resolve));
+    check(`the keyboard is with ${what}`, result, want);
   }
 
   /* The pointer, asked about as a window leaves maximised: under a held button

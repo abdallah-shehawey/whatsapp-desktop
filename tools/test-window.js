@@ -29,7 +29,7 @@ const check = (label, got, want) => {
               '\n         want ' + JSON.stringify(want));
 };
 
-const build = ({ wayland = true, strategy = 'auto', values = {} } = {}) => {
+const build = ({ wayland = true, strategy = 'auto', values = {}, hasKeyboard = () => Promise.resolve(false) } = {}) => {
   let now = 10000;
   let saves = 0;
   let nextTimer = 0;
@@ -106,7 +106,7 @@ const build = ({ wayland = true, strategy = 'auto', values = {} } = {}) => {
     x11: { sizeToUnmaximiseTo(xid, width, height) {
       calls.push(`x11 ${xid.toString(16)} ${width}x${height}`);
       return Promise.resolve('sent');
-    } },
+    }, hasKeyboard: xid => { calls.push(`who has the keyboard, ${xid.toString(16)}?`); return hasKeyboard(); } },
     unmaximise: { create: options => {
       way.options = options;
       return { wentUp: window => { if (window === win) way.wentUp++; }, pending: () => way.pending,
@@ -145,7 +145,8 @@ const build = ({ wayland = true, strategy = 'auto', values = {} } = {}) => {
   const focus = () => { state.focused = true; win.emit('focus'); };
   const blur = () => { state.focused = false; win.emit('blur'); };
   const minimize = () => { state.minimized = true; state.focused = false; win.emit('minimize'); };
-  return { ...context.controls, state, calls, way, tick, showEvent: show, focus, blur, minimize,
+  const restore = () => { state.minimized = false; win.emit('restore'); };
+  return { ...context.controls, state, calls, way, tick, showEvent: show, focus, blur, minimize, restoreEvent: restore,
            values, saves: () => saves };
 };
 
@@ -884,5 +885,30 @@ for (const wayland of [false, true]) {
   check('no account takes the keyboard by loading', /^    focusOnNavigation: false,$/m.test(preferences), true);
 }
 
-console.log(failures ? `\n${failures} window check(s) failed` : '\nwindow checks pass');
-process.exitCode = failures ? 1 : 0;
+/* Back from the taskbar on openbox, a window has the keyboard and Chromium does
+   not say so: nothing typed arrived until it was clicked. */
+const restored = async ({ focused = false, ...options }) => {
+  const t = build({ wayland: false, ...options });
+  t.showEvent();
+  t.focus();
+  t.minimize();
+  t.calls.length = 0;
+  t.restoreEvent();
+  if (focused) t.focus();
+  t.tick(200);
+  await new Promise(resolve => setImmediate(resolve));
+  return t.calls;
+};
+(async () => {
+  const ASKED = 'who has the keyboard, 400004?';
+  check('X11: a window that comes back with the keyboard, and does not know, is given the focus',
+        await restored({ hasKeyboard: () => Promise.resolve(true) }), [ASKED, 'focus']);
+  check('one that comes back behind another takes it from nobody', await restored({}), [ASKED]);
+  check('nor does one whose server cannot be asked',
+        await restored({ hasKeyboard: () => Promise.reject(new Error('no display')) }), [ASKED]);
+  check('where Chromium does know, nobody is asked', await restored({ focused: true }), []);
+  check('nor on Wayland', await restored({ wayland: true }), []);
+
+  console.log(failures ? `\n${failures} window check(s) failed` : '\nwindow checks pass');
+  process.exitCode = failures ? 1 : 0;
+})();

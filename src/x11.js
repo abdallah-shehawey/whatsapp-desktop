@@ -18,8 +18,9 @@
  * of the chat list in its corner for a frame and back. From a connection of
  * its own, the request goes past Chromium and nothing is drawn.
  *
- * Beside it are the wait for XSettings, and what src/unmaximise.js asks for: a
- * window's bounds, and whether the pointer is dragging it.
+ * Beside it are the wait for XSettings, whether a window has the keyboard, and
+ * what src/unmaximise.js asks for: a window's bounds, and whether the pointer is
+ * dragging it.
  *
  * Only what these need is here: a local display, the MIT-MAGIC-COOKIE-1 that
  * every desktop's Xauthority carries. No extensions, no events, no big-endian
@@ -386,4 +387,15 @@ const untilLetGo = async (xid, { display, within = 10000, every = 40 } = {}) => 
   }
 };
 
-module.exports = { sizeToUnmaximiseTo, moveResize, untilLetGo, waitForXSettings, displayNumber, findCookie };
+/* Whether what is typed goes to `xid`, as far as the server is concerned. */
+const hasKeyboard = async (xid, { display } = {}) => {
+  const connection = await connect(display);
+  try {
+    return (await connection.ask(request(OP.GET_INPUT_FOCUS, 0, []))).readUInt32LE(8) === xid;
+  } finally {
+    connection.close();
+  }
+};
+
+module.exports = { sizeToUnmaximiseTo, moveResize, untilLetGo, hasKeyboard, waitForXSettings, displayNumber,
+                   findCookie };

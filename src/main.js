@@ -977,6 +977,19 @@ const raising = { gen: 0, at: 0, took: false };
 let raiseStrategy = '';
 let raiseMeasured = true;
 
+/* Openbox, which is LXQt's window manager, gives the keyboard to a window that
+   comes back from the taskbar, and Chromium takes no notice there: the window
+   stands in front, still minimised as far as anything here knows, and what is
+   typed goes nowhere until it is clicked. So the X server is asked. If the
+   keyboard is with this window, giving it the focus takes it from nobody. */
+const TAKE_KEYBOARD_MS = 100;
+const takeKeyboard = async () => {
+  const unaware = () => win && !win.isDestroyed() && win.isVisible() && !win.isMinimized() && !win.isFocused();
+  if (!unaware()) return;
+  const has = await x11.hasKeyboard(win.getNativeWindowHandle().readUInt32LE(0)).catch(() => false);
+  if (has && unaware()) win.focus();
+};
+
 const traceWindowState = () => {
   /* The raw stream, before anything is made of it: which events the compositor
      actually sends and in what order is the whole question about this window,
@@ -1014,7 +1027,10 @@ const traceWindowState = () => {
     cancelShellRaise();
     set({ minimized: true });
   });
-  win.on('restore', () => set(win.isFocused() ? { minimized: false } : {}));
+  win.on('restore', () => {
+    set(win.isFocused() ? { minimized: false } : {});
+    if (!onWayland) setTimeout(takeKeyboard, TAKE_KEYBOARD_MS);
+  });
   /* Having the focus settles the dock: a window in it does not hold the
      keyboard, whatever a `restore` that never arrived implies. */
   win.on('focus', () => {
