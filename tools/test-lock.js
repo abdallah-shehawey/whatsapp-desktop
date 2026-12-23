@@ -257,7 +257,9 @@ const cover = ({ focused = true, language = 'en', dark = true, config: values = 
     setInterval: fn => timers.push(fn),
     win, lock, config, pages, shown: first, lockView: null, MAIN: 'main', remapping: false,
     WebContentsView: View, nativeTheme: { shouldUseDarkColors: dark }, brand: { name: 'WhatsApp' },
-    popups: new Map(),
+    /* A call in a window of its own is covered by tools/test-privacy.js: here
+       only that it is asked for, and with the client locked or not. */
+    popups: new Map(), callsCovered: [], coverPopups: () => context.callsCovered.push(lock.isLocked),
     desktop: { whenLocked: onLock => { context.desktopLocks = onLock; } }, powerMonitor: power,
     createTranslator, supportedLanguage, desktopLocale: () => language,
     alive: page => !!page && !page.contents.isDestroyed(),
@@ -318,6 +320,7 @@ const cover = ({ focused = true, language = 'en', dark = true, config: values = 
         [t.views, lockView.webContents.file, lockView.bounds].map((one, i) => (i ? one : one.length)),
         [1, 'lock.html', { x: 0, y: 0, width: 1200, height: 800 }]);
   check('and has the keyboard', t.has(), 'the lock');
+  check('a call that has a window of its own is covered with it', t.context.callsCovered, [true]);
   check('with nobody told that the chat under it is being read',
         [t.first.contents.said.told.active, t.context.lookingAt(t.first), t.did.includes('chat read')],
         [false, false, false]);
@@ -347,6 +350,7 @@ const cover = ({ focused = true, language = 'en', dark = true, config: values = 
   check('with the keyboard back in the account on screen, which is being read again',
         [t.has(), t.first.contents.said.told.active, t.did.includes('chat read')], ['another account', true, true]);
   check('and its keys its own', t.press(t.win.webContents, '2'), true);
+  check('and the call in its own window uncovered with it', t.context.callsCovered, [true, false]);
 }
 
 {

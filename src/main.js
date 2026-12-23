@@ -2874,12 +2874,14 @@ const onPrivacyKey = (event, input) => {
    among them: the call itself lives in the window that opened this one, so a
    popped-out call reloaded is an empty window with no way back to it. */
 const onPopupKey = (popup, event, input) => {
-  if (input.type !== 'keyDown' || popup.isDestroyed()) return;
+  if (popup.isDestroyed()) return;
   const ctrl = input.control || input.meta;
-  const key = shortcutKey(input);
+  const key = input.type === 'keyDown' ? shortcutKey(input) : '';
 
   if (ctrl && key === 'q') { event.preventDefault(); quit(); return; }
   if (ctrl && key === 'w') { event.preventDefault(); popup.close(); return; }
+  /* WhatsApp can have the chat beside the call, with a field to write in. */
+  if (lock.isLocked) { event.preventDefault(); return; }
   if (ctrl && input.shift && key === 'i') {
     event.preventDefault();
     popup.webContents.toggleDevTools();
@@ -3333,6 +3335,7 @@ const openLock = () => {
   layoutViews();
   if (win.isFocused()) focusFront();
   pushFocus();
+  coverPopups();
 };
 
 const lockApp = why => {
@@ -3353,6 +3356,7 @@ const unlockApp = () => {
   if (view && !view.webContents.isDestroyed()) view.webContents.close();
   lock.recordActivity();
   pushFocus();
+  coverPopups();
   console.log('lock: open');
 };
 
@@ -3549,7 +3553,7 @@ const wireGlobalKeys = () => {
 const applyShield = (force = false, page = null) => {
   if (!page) {
     for (const one of pages.values()) applyShield(force, one);
-    for (const popup of popups.keys()) coverPopup(popup);
+    coverPopups();
     return;
   }
   if (!alive(page)) return;
@@ -3563,16 +3567,17 @@ const applyShield = (force = false, page = null) => {
   applyStyle(page);
 };
 
-/* And a call in a window of its own, which goes by the key alone. */
+/* And a call in a window of its own, which goes by the key and the passcode. */
 const coversNames = drawn => drawn.marks.split(' ').includes('contacts');
 const coverPopup = popup => {
   const drawn = popups.get(popup);
-  const marks = shield.getCallMarks();
+  const marks = shield.getCallMarks(lock.isLocked);
   if (!drawn || popup.isDestroyed() || marks === drawn.marks) return;
   drawn.marks = marks;
   popup.setTitle(coversNames(drawn) ? TITLE : popup.webContents.getTitle());
   popup.webContents.executeJavaScript(`document.body.dataset.waShield = ${JSON.stringify(marks)};`).catch(() => {});
 };
+const coverPopups = () => { for (const popup of popups.keys()) coverPopup(popup); };
 
 /* Ctrl+Alt+P. Kept out of the page's own key handling, because the one moment
    this is pressed is the moment the page must not see it: a page that takes it

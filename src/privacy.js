@@ -254,8 +254,10 @@ class PrivacyManager {
 
   /* What a call in a window of its own is marked with. It is covered by the key
      and not by the focus being elsewhere, which is what it was moved out for:
-     to be watched while something else is worked in. */
-  getCallMarks() {
+     to be watched while something else is worked in. Behind the passcode all of
+     it is, and pointing at it uncovers nothing. */
+  getCallMarks(locked = false) {
+    if (locked) return 'active contacts';
     return this.getClasses(this.manualStealth).map(name => name.replace('wa-privacy-', '')).join(' ');
   }
 

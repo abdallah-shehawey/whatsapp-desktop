@@ -115,9 +115,10 @@ settings.
 | `on-system-lock` | `true` | Also lock when the desktop locks (GNOME, KDE Plasma, Cinnamon, MATE, Xfce) or the computer suspends. |
 
 The passcode isn't stored in this file. A PBKDF2 hash of it is kept in
-`security.json` (mode 0600) next to the config file. The lock covers the window
-and keeps message text out of notifications, but it **doesn't** encrypt the
-session data in `~/.local/share/whatsapp-desktop`.
+`security.json` (mode 0600) next to the config file. The lock covers the window,
+blurs a call that has a window of its own, and keeps message text out of
+notifications, but it **doesn't** encrypt the session data in
+`~/.local/share/whatsapp-desktop`.
 
 ## `[notifications]`
 

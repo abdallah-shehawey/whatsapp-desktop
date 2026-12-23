@@ -97,6 +97,8 @@ const narrow = new PrivacyManager(fake({
 }));
 check('with the two extras off, only the blur itself is asked for',
       narrow.getClasses(), ['wa-privacy-active']);
+check('but behind the passcode a call is covered whatever the switches say, pointed at or not',
+      [plain, dressed, narrow].map(one => one.getCallMarks(true)), Array(3).fill('active contacts'));
 
 /* The script that carries them, which runs in WhatsApp's own page. */
 const script = dressed.getInjectScript();
@@ -417,12 +419,12 @@ const windows = values => {
     console: { log() {}, warn() {} }, JSON, Number, Math, Map, TITLE: 'WhatsApp', privacy: { CALL_CSS },
     shield, pages: new Map([['main', page]]), popups: new Map(), alive: () => true, applyStyle() {}, shortcutKey,
     styleSheet: (drawn, blur) => blur, config: fake({}), fontFaceCss: () => '', debug: { trace() {} },
-    showContextMenu() {}, isWhatsApp: () => true, openExternally() {}, quit() {},
-    lockApp: () => { context.locked = true; return true; }, locked: false,
+    showContextMenu() {}, isWhatsApp: () => true, openExternally() {}, quit: () => { context.left = true; }, left: false,
+    lock: { isLocked: false }, lockApp: () => { context.lock.isLocked = true; context.coverPopups(); return true; },
   });
   vm.runInContext(slice('const adoptPopup = popup =>', '/* ------') +
     slice('const onPrivacyKey = ', '/* ------') + slice('const applyShield = ', '/* ------') +
-    'Object.assign(globalThis, { adoptPopup, applyShield, toggleShield });', context, { filename: 'main.js (the shield)' });
+    'Object.assign(globalThis, { adoptPopup, applyShield, toggleShield, coverPopups });', context, { filename: 'main.js (the shield)' });
   return { shield, page, context };
 };
 /* A call's window, as Electron hands it over: what it is titled is the page's
@@ -442,9 +444,9 @@ const callWindow = context => {
   const popup = Object.assign(new EventEmitter(), {
     webContents: contents, title: TITLED, gone: false, isDestroyed: () => popup.gone,
     setTitle(title) { popup.title = title; }, getBounds: () => ({ width: 640, height: 544 }),
-    press(key) {
+    press(key, how = { control: true, alt: true }) {
       const event = { stopped: false, preventDefault() { event.stopped = true; } };
-      contents.emit('before-input-event', event, { type: 'keyDown', key, code: 'Key' + key.toUpperCase(), control: true, alt: true });
+      contents.emit('before-input-event', event, { type: 'keyDown', key, code: 'Key' + key.toUpperCase(), ...how });
       return event.stopped;
     },
     says(title) {
@@ -491,7 +493,18 @@ const COVERED = ['wa-privacy-active', 'wa-privacy-hover', 'wa-privacy-contacts']
   next.emit('closed');
   t.context.toggleShield();
   check('one that is gone is left alone', next.webContents.told, 1);
-  check('Ctrl+Alt+L locks the client from there', [call.press('l'), t.context.locked], [true, true]);
+  check('a word typed in the chat beside it goes there', call.press('a', {}), false);
+  check('Ctrl+Alt+L locks the client from there, and what is on it is covered for good',
+        [call.press('l'), t.context.lock.isLocked, call.webContents.mark, call.title],
+        [true, true, 'active contacts', 'WhatsApp']);
+  check('no word gets to that chat from then on', [call.press('a', {}), call.press('b', { type: 'char' })], [true, true]);
+  call.press('p');
+  check('nor does Ctrl+Alt+P uncover it', call.webContents.mark, 'active contacts');
+  call.press('q', { control: true });
+  check('but Ctrl+Q still quits', t.context.left, true);
+  t.context.lock.isLocked = false;
+  t.context.coverPopups();
+  check('and with the passcode given it is as it was', [call.webContents.mark, call.title], ['', TITLED]);
 
   const named = windows({ 'privacy.stealth': true, 'privacy.blur-contacts': false });
   const theirs = callWindow(named.context);
