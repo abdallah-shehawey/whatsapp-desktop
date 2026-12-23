@@ -69,8 +69,18 @@ const ASIDE = `:is([data-testid^="drawer-"], ${OVER}, [aria-modal="true"], #wa-p
 const VIEWER = '[data-animate-media-viewer]';
 const STATUS = '[data-animate-status-viewer]';
 
+/* What is being passed on, under the chats it can go to: its picture, and beside
+   that what it is and its words, or the field for new ones. */
+const PASSED_ON = '[data-testid="chat-modal"] > div + div > div + div > div';
+
+/* What stays over the chats while they are read: a video, or a call, in a frame
+   that can be moved about. A call can also have a window to itself, and there
+   it comes after the box that its menus open in. */
+const FLOATING = '[data-testid="move_resize_component"]';
+const CALL = `:is(${FLOATING}, #wa-web-voip-popover-portal + div)`;
+
 const LINE = `:is([role="row"], [role="gridcell"], [role="listitem"], button, ${PERSON}, ${MESSAGE},
-  ${REPLY}, ${VIEWER} > div, ${STATUS})`;
+  ${REPLY}, ${PASSED_ON}, ${VIEWER} > div, ${STATUS})`;
 
 /* What is about to be sent, beside the list or, for a status, over the page. */
 const DRAFT = ':is([data-testid="drawer-middle"], [data-testid="status-media-editor-flow"])';
@@ -85,9 +95,9 @@ const PHOTO = `${OVER} [dir="ltr"]`;
 
 const byId = (...ids) => ids.map(id => `[data-testid="${id}"]`);
 
-/* A face is an <img>, the <image> of an svg, or the letters that stand for one.
-   An emoji is an <img> too, of one empty pixel. */
-const FACE = ['img:not([src^="data:image/gif"])', 'image', 'foreignObject',
+/* A face is an <img>, the <image> of an svg, a <video> where it moves, or the
+   letters that stand for one. An emoji is an <img> too, of one empty pixel. */
+const FACE = ['img:not([src^="data:image/gif"])', 'image', 'video', 'foreignObject',
   ...byId('profile-first-initial', 'profile-second-initial')];
 
 /*
@@ -124,10 +134,17 @@ const SAID = [
   /* The document's name. */
   [DRAFT, ['[data-testid="media-editor-preview-close"] + div'], 8],
   [FIELD, ['[data-lexical-text]'], 8, FIELD],
+  /* The picture is the background of a box with no mark on it. A box that is
+     alone there is no picture: it is the words, or the field. */
+  [PASSED_ON, ['> div:first-child:not(:last-child)'], 12, PASSED_ON],
+  [PASSED_ON, ['> div > span + div'], 8, PASSED_ON],
+  /* What a poll asks, and what can be answered, over who answered it. */
+  ['[data-testid="poll-details-drawer"]', ['span.selectable-text'], 8],
   /* All of "Media, links and docs", and the strip under an open picture. */
   ['', byId('media-canvas'), 20],
   /* Not its first line, which has what can be done with the picture. */
   [VIEWER, ['> div:not(:first-child)'], 32],
+  [FLOATING, ['video', 'iframe'], 32, FLOATING],
   /* What is in the player, which has no height of its own: what a filter is put
      on is what everything in it is laid out by. */
   [STATUS, ['[data-testid="status-player-uie"] > div'], 32, STATUS],
@@ -149,6 +166,13 @@ const WHO = [
   [PERSON, FACE, 10, PERSON],
   ['header', FACE, 10, 'header'],
   [PHOTO, ['img', 'video'], 32],
+  /* In a call a name can be no more than words in a box with a mark, and what
+     the camera sees is drawn on a canvas. */
+  [CALL, ['span[title]', 'span[dir]', ...byId('voip-call-participant-info-name', 'voip-call-header-name',
+    'voip-strip-participant-name', 'voip_participant_info_overlay', 'voip-floating-reaction-name',
+    'voip_group_audio_to_video_overlay_title')], 7, CALL],
+  [CALL, FACE, 12, CALL],
+  [CALL, ['canvas'], 32, CALL],
 ];
 
 const at = (...parts) => parts.filter(Boolean).join(' ');
@@ -180,6 +204,11 @@ const PRIVACY_CSS = `
   cover('.wa-privacy-active.wa-privacy-contacts', WHO)}
 ${uncover([...SAID, ...WHO])}
 `;
+
+/* The same for a call in a window of its own, by a mark of this client's and
+   not by the classes: WhatsApp dresses that window in the ones its page has on
+   when it opens, and takes none of them off again. */
+const CALL_CSS = PRIVACY_CSS.replace(/\.wa-privacy-(\w+)/g, '[data-wa-shield~="$1"]');
 
 class PrivacyManager {
   constructor(config) {
@@ -213,14 +242,21 @@ class PrivacyManager {
     return this.isBlurred();
   }
 
-  getClasses() {
+  getClasses(blurred = this.isBlurred()) {
     const classes = [];
-    if (this.isBlurred()) {
+    if (blurred) {
       classes.push('wa-privacy-active');
       if (this.hoverReveal) classes.push('wa-privacy-hover');
       if (this.blurContacts) classes.push('wa-privacy-contacts');
     }
     return classes;
+  }
+
+  /* What a call in a window of its own is marked with. It is covered by the key
+     and not by the focus being elsewhere, which is what it was moved out for:
+     to be watched while something else is worked in. */
+  getCallMarks() {
+    return this.getClasses(this.manualStealth).map(name => name.replace('wa-privacy-', '')).join(' ');
   }
 
   getInjectScript() {
@@ -237,5 +273,6 @@ class PrivacyManager {
 
 module.exports = {
   PRIVACY_CSS,
+  CALL_CSS,
   PrivacyManager,
 };

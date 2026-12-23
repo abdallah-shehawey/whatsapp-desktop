@@ -10,10 +10,17 @@
  * selectors goes wrong without a word: the name it looked for is gone, nothing
  * matches, and what it covered stands readable on a covered screen. So the
  * question put to each shape is the one that matters: what can still be read?
+ *
+ * Then who is told: the client's page, and a call in a window of its own.
  */
 'use strict';
 
-const { PrivacyManager, PRIVACY_CSS } = require('../src/privacy.js');
+const { EventEmitter } = require('events');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const { shortcutKey } = require('../src/keys.js');
+const { PrivacyManager, PRIVACY_CSS, CALL_CSS } = require('../src/privacy.js');
 const { coverOf, wear } = require('../src/page/covered.js');
 
 let failures = 0;
@@ -55,6 +62,8 @@ check('with auto-blur off, losing the focus covers nothing', off.isBlurred(), fa
 const on = new PrivacyManager(fake({ 'privacy.auto-blur': true }));
 on.setWindowFocus(false);
 check('with it on, losing the focus covers the screen', on.isBlurred(), true);
+check('but not a call moved to its own window, to be watched from another',
+      on.getCallMarks(), '');
 on.setWindowFocus(true);
 check('and getting it back uncovers it', on.isBlurred(), false);
 
@@ -80,6 +89,8 @@ const dressed = new PrivacyManager(fake({
 check('a covered screen wears all three classes',
       dressed.getClasses().sort(),
       ['wa-privacy-active', 'wa-privacy-contacts', 'wa-privacy-hover']);
+check('and a call in its own window is marked with the same three',
+      dressed.getCallMarks().split(' ').sort(), ['active', 'contacts', 'hover']);
 
 const narrow = new PrivacyManager(fake({
   'privacy.stealth': true, 'privacy.hover-reveal': false, 'privacy.blur-contacts': false,
@@ -138,7 +149,7 @@ const list = text => parts(text, /,/).map(one => {
 const heavier = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
 const known = new Map();
 /* [does it match, what it weighs] for one step: tag, id, class, attribute, :is,
-   :not, :hover, :first-child. */
+   :not, :hover, :first-child, :last-child. */
 const stepOf = step => {
   if (known.has(step)) return known.get(step);
   const tests = [];
@@ -149,9 +160,10 @@ const stepOf = step => {
     let m;
     if ((m = take(/^#([\w-]+)/))) { const id = m[1]; tests.push(e => e.attrs.id === id); weight[0]++; }
     else if ((m = take(/^\.([\w-]+)/))) { const c = m[1]; tests.push(e => (e.attrs.class || '').split(' ').includes(c)); weight[1]++; }
-    else if ((m = take(/^\[([\w-]+)(?:(\^?=)"([^"]*)")?\]/))) {
+    else if ((m = take(/^\[([\w-]+)(?:([\^~]?=)"([^"]*)")?\]/))) {
       const [, name, op, want] = m;
-      tests.push(e => name in e.attrs && (!op || (op === '=' ? e.attrs[name] === want : e.attrs[name].startsWith(want))));
+      const how = { '=': has => has === want, '^=': has => has.startsWith(want), '~=': has => has.split(' ').includes(want) };
+      tests.push(e => name in e.attrs && (!op || how[op](e.attrs[name])));
       weight[1]++;
     } else if ((m = take(/^:(is|not)\(((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)/))) {
       const [, kind, inner] = m;
@@ -161,6 +173,7 @@ const stepOf = step => {
       most.forEach((n, i) => { weight[i] += n; });
     } else if (take(/^:hover/)) { tests.push(e => e.hover); weight[1]++; }
     else if (take(/^:first-child/)) { tests.push(e => e.parent?.kids[0] === e); weight[1]++; }
+    else if (take(/^:last-child/)) { tests.push(e => e.parent?.kids.at(-1) === e); weight[1]++; }
     else if ((m = take(/^[a-z][\w]*/i))) { const tag = m[0].toLowerCase(); tests.push(e => e.tag === tag); weight[2]++; }
     else if (!take(/^\*/)) throw new Error('a selector this test cannot read: ' + step);
   }
@@ -177,10 +190,11 @@ const matches = (e, steps, i = steps.length - 1) => {
   if (how === '+') { const before = e.parent?.kids[e.parent.kids.indexOf(e) - 1]; return !!before && matches(before, steps, i - 1); }
   return !!e.parent && e.parent.up.some(over => matches(over, steps, i - 1));
 };
-const rules = [...PRIVACY_CSS.replace(/\/\*.*?\*\//gs, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, selector, body]) => ({
+const read = css => [...css.replace(/\/\*.*?\*\//gs, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, selector, body]) => ({
   steps: list(selector).map(steps => [steps, weigh(steps)]),
   px: /filter: none !important/.test(body) ? 0 : Number(/blur\((?:max\()?(\d+)px/.exec(body)[1]),
 }));
+let rules = read(PRIVACY_CSS);
 /* How much a thing itself is blurred: the heaviest rule, or the last of them. */
 const amount = e => {
   let best = null;
@@ -197,6 +211,7 @@ const shows = e => e.words || e.attrs.alt || '';
    pointer nowhere or on the thing named. */
 const readable = (body, classes = ALL, pointedAt = null) => {
   body.attrs.class = classes;
+  body.attrs['data-wa-shield'] = classes.replace(/wa-privacy-/g, '');
   const said = body.all.filter(shows);
   const under = pointedAt && said.find(e => shows(e) === pointedAt);
   /* WhatsApp's svgs let the pointer through to the box they are in. */
@@ -229,8 +244,8 @@ checkPage('a row of the chat list keeps its time, and nothing about anybody', ap
         <div data-testid="cell-frame-primary-detail"><span>3:29 PM</span></div></div>
       <div data-testid="last-msg-status"><span dir="ltr">see you at nine</span></div>
     </div></div></div></div></div></div>`), ['Search', '3:29 PM']);
-checkPage('a face with no picture is letters, and they are covered too', app(`
-  <div id="pane-side"><div role="listitem"><div data-testid="cell-frame-container">
+checkPage('a face with no picture is letters, and one that moves a video: they are covered too', app(`
+  <div id="pane-side"><div role="listitem"><div data-testid="cell-frame-container"><video alt="her face, moving"/>
     <div><svg><foreignObject><div>MK</div></foreignObject></svg></div>
     <div><span data-testid="profile-first-initial">N</span><span data-testid="profile-second-initial">S</span></div>
   </div></div></div>`), []);
@@ -306,6 +321,67 @@ checkPage('and the chat that a thread is out of, named under the title', app(`
   <span><div aria-modal="true"><header><h1>Replies</h1></header><div><span>Weekend</span></div>
     <div data-testid="msg-container"><div><div><span>the plan</span></div></div></div></div></span>`), ['Replies']);
 
+/* "Forward message to": under the people it can go to, what is being passed on.
+   Its picture is the background of a box, and the name of a document has no mark
+   on it, so all there is to go by is where they stand. */
+const passing = (...inside) => app(`<span><div aria-modal="true"><div data-testid="chat-modal">
+  <div><h1>Forward message to</h1><div role="listitem"><div data-testid="cell-frame-container">${FACE}
+    <span dir="auto" title="Omar">Omar</span></div></div></div>
+  <div><div/><div><div>${inside.map(one => `<div>${one}</div>`).join('')}</div></div></div>
+  <span><button><span>Send</span></button></span></div></div></span>`);
+const PICTURE = '<div><div alt="the picture"/></div>';
+const WORDS = `<span/><div><div><div data-testid="chat-msg-symbol"/><span>contract.pdf</span></div>
+  <div><span data-testid="forwarded-caption" dir="ltr">for you</span></div></div><button><span>Leave the words out</span></button>`;
+const passed = checkPage('what is passed on: its picture, its name and its words', passing(PICTURE, WORDS),
+  ['Forward message to', 'Leave the words out', 'Send']);
+check('pointing at one of the three is pointing at them all',
+      readable(passed, ALL, 'the picture').filter(one => ['contract.pdf', 'for you'].includes(one)), ['contract.pdf', 'for you']);
+checkPage('and the same with the names left alone', passing(PICTURE, WORDS),
+  ['Forward message to', 'her face', 'Omar', 'Leave the words out', 'Send'], NAMED);
+checkPage('new words can go with it: the field is there to be found, what is in it is not', passing(PICTURE,
+  `<div><div role="textbox" data-lexical-editor="true"><p><span data-lexical-text="true">look at this</span></p></div><div>Add a message</div></div>`),
+  ['Forward message to', 'Add a message', 'Send']);
+checkPage('and a field that is there alone is not taken for the picture', passing('<div>Add a message</div>'),
+  ['Forward message to', 'Add a message', 'Send']);
+
+checkPage('who voted for what, with the names left alone: not what was asked', app(`
+  <div data-testid="poll-details-drawer"><header><span>Poll details</span></header>
+    <span data-testid="selectable-text" dir="auto" class="selectable-text">where to?</span>
+    <div><span data-testid="selectable-text" dir="auto" class="selectable-text">the sea</span><div>2 votes</div>
+      <div role="listitem"><div data-testid="cell-frame-container"><span dir="auto">Mega</span></div></div></div></div>`),
+  ['Poll details', '2 votes', 'Mega'], NAMED);
+
+/* Over the chats, in a frame that can be moved about. */
+const floating = inside => app(`<div data-testid="wa-web-main-screen"><button><span>Skip to it</span></button>
+  <div><div data-testid="move_resize_component" role="application">${inside}</div></div></div>`);
+const player = floating(`<div><video alt="the video"/><button><span>Close</span></button></div>
+  <div><iframe alt="a video from elsewhere"/></div>`);
+checkPage('a video that goes on over the chats, with the names left alone', player, ['Skip to it', 'Close'], NAMED);
+const over = checkPage('and with the names covered', player, ['Skip to it', 'Close']);
+readable(over);
+check('which is as large as an open picture, and takes as much to hide', amount(over.all.find(e => e.tag === 'video')), 32);
+const CALL = `<div data-testid="voip-container-video-call"><div><img alt="her face" src="blob:w">
+    <div><div data-testid="voip-call-participant-info-name"><div><span dir="auto">Mega</span></div></div>
+      <span data-testid="voip-call-participant-info-call-state-text">Ringing</span></div></div>
+  <canvas alt="what her camera sees"/><div><canvas alt="and yours"/></div>
+  <div data-testid="voip-strip-participant-name"><span>Nadia</span></div></div>
+  <div role="toolbar"><button><span>Decline</span></button></div>`;
+const calling = checkPage('a call: who with, their face, and what either camera sees', floating(CALL),
+  ['Skip to it', 'Ringing', 'Decline']);
+check('pointing anywhere in it is pointing at it', readable(calling, ALL, 'Decline').includes('what her camera sees'), true);
+checkPage('with the names left alone, so is a call', floating(CALL),
+  ['Skip to it', 'her face', 'Mega', 'Ringing', 'what her camera sees', 'and yours', 'Nadia', 'Decline'], NAMED);
+
+/* The same call in a window of its own, which WhatsApp dresses in the classes
+   its page has on at the time, and leaves in them. */
+rules = read(CALL_CSS);
+const moved = checkPage('a call moved to a window of its own', `<div id="app"><div/></div>
+  <div><div id="wa-web-voip-popover-portal"/><div>${CALL}</div></div>`, ['Ringing', 'Decline']);
+readable(moved, '');
+moved.attrs.class = ALL;
+check('and there the classes it was dressed in cover nothing', moved.all.filter(covered).map(shows), []);
+rules = read(PRIVACY_CSS);
+
 check('and with the screen not covered, all of it is there to read',
       readable(draw(app(CHAT)), '').length, draw(app(CHAT)).all.filter(shows).length);
 
@@ -321,5 +397,108 @@ wear(coverOf(view, going));
 for (const e of going.all) for (const mark of ['data-testid', 'dir', 'class']) delete e.attrs[mark];
 check('a drawer on its way out is covered as it stood', readable(going), ['Block']);
 
-console.log(failures ? `\n${failures} privacy check(s) failed` : '\nprivacy checks pass');
-process.exit(failures ? 1 : 0);
+/* ------------------------------------------------------- who is told of it */
+
+/* The real code out of main.js, on a client's page and a call's window that
+   write down what they are asked to do. */
+const main = fs.readFileSync(path.join(__dirname, '../src/main.js'), 'utf8');
+const slice = (from, to) => {
+  const start = main.indexOf(from);
+  const end = main.indexOf(to, start);
+  if (start < 0 || end < 0) throw new Error(`Could not find "${from}" in main.js`);
+  return main.slice(start, end);
+};
+const TITLED = 'WhatsApp call \u2014 Weekend';
+const windows = values => {
+  const shield = new PrivacyManager(fake({ 'privacy.hover-reveal': true, 'privacy.blur-contacts': true, ...values }));
+  const page = { wears: null, shieldClasses: '', shieldDrawn: false,
+    contents: { executeJavaScript: async script => { page.wears = JSON.parse(/\[.*?\]/.exec(script)[0]); } } };
+  const context = vm.createContext({
+    console: { log() {}, warn() {} }, JSON, Number, Math, Map, TITLE: 'WhatsApp', privacy: { CALL_CSS },
+    shield, pages: new Map([['main', page]]), popups: new Map(), alive: () => true, applyStyle() {}, shortcutKey,
+    styleSheet: (drawn, blur) => blur, config: fake({}), fontFaceCss: () => '', debug: { trace() {} },
+    showContextMenu() {}, isWhatsApp: () => true, openExternally() {}, quit() {},
+    lockApp: () => { context.locked = true; return true; }, locked: false,
+  });
+  vm.runInContext(slice('const adoptPopup = popup =>', '/* ------') +
+    slice('const onPrivacyKey = ', '/* ------') + slice('const applyShield = ', '/* ------') +
+    'Object.assign(globalThis, { adoptPopup, applyShield, toggleShield });', context, { filename: 'main.js (the shield)' });
+  return { shield, page, context };
+};
+/* A call's window, as Electron hands it over: what it is titled is the page's
+   to say unless that is stopped. */
+const callWindow = context => {
+  const contents = Object.assign(new EventEmitter(), {
+    sheets: [], mark: null, told: 0, getURL: () => '', getTitle: () => TITLED, setZoomFactor() {}, send() {},
+    insertCSS: async (css, how) => { contents.sheets.push([css === CALL_CSS, how.cssOrigin]); },
+    executeJavaScript: async script => {
+      contents.told++;
+      const body = { dataset: {} };
+      vm.runInNewContext(script, { document: { body } });
+      contents.mark = body.dataset.waShield;
+    },
+    setWindowOpenHandler() {},
+  });
+  const popup = Object.assign(new EventEmitter(), {
+    webContents: contents, title: TITLED, gone: false, isDestroyed: () => popup.gone,
+    setTitle(title) { popup.title = title; }, getBounds: () => ({ width: 640, height: 544 }),
+    press(key) {
+      const event = { stopped: false, preventDefault() { event.stopped = true; } };
+      contents.emit('before-input-event', event, { type: 'keyDown', key, code: 'Key' + key.toUpperCase(), control: true, alt: true });
+      return event.stopped;
+    },
+    says(title) {
+      const event = { stopped: false, preventDefault() { event.stopped = true; } };
+      popup.emit('page-title-updated', event, title);
+      if (!event.stopped) popup.title = title;
+    },
+  });
+  context.adoptPopup(popup);
+  return popup;
+};
+const COVERED = ['wa-privacy-active', 'wa-privacy-hover', 'wa-privacy-contacts'];
+(async () => {
+  const t = windows({ 'privacy.auto-blur': true });
+  const call = callWindow(t.context);
+  call.webContents.emit('did-finish-load');
+  await new Promise(setImmediate);
+  check('a call\'s window has the rules from the start, and is not covered by them',
+        [call.webContents.sheets, call.webContents.mark], [[[true, 'user']], null]);
+  t.shield.setWindowFocus(false);
+  t.context.applyShield();
+  check('the focus going to it covers the client and leaves the call',
+        [t.page.wears, call.webContents.told], [COVERED, 0]);
+  check('Ctrl+Alt+P is taken in it', call.press('p'), true);
+  check('and covers the call, down to the group in its title',
+        [call.webContents.mark, call.title], ['active hover contacts', 'WhatsApp']);
+  call.says(TITLED);
+  check('which WhatsApp does not get to put back', call.title, 'WhatsApp');
+  t.shield.setWindowFocus(true);
+  t.context.applyShield();
+  check('a focus change on top of that is nothing to tell it', call.webContents.told, 1);
+  call.press('p');
+  check('pressed again, both are there to read',
+        [t.page.wears, call.webContents.mark, call.title], [[], '', TITLED]);
+  t.context.toggleShield();
+  check('and pressed in the client it is the same', call.webContents.mark, 'active hover contacts');
+
+  const next = callWindow(t.context);
+  next.webContents.emit('did-finish-load');
+  await new Promise(setImmediate);
+  check('one that opens on a covered screen opens covered',
+        [next.webContents.mark, next.title], ['active hover contacts', 'WhatsApp']);
+  next.gone = true;
+  next.emit('closed');
+  t.context.toggleShield();
+  check('one that is gone is left alone', next.webContents.told, 1);
+  check('Ctrl+Alt+L locks the client from there', [call.press('l'), t.context.locked], [true, true]);
+
+  const named = windows({ 'privacy.stealth': true, 'privacy.blur-contacts': false });
+  const theirs = callWindow(named.context);
+  theirs.webContents.emit('did-finish-load');
+  await new Promise(setImmediate);
+  check('with the names left alone, the title is too', [theirs.webContents.mark, theirs.title], ['active hover', TITLED]);
+
+  console.log(failures ? `\n${failures} privacy check(s) failed` : '\nprivacy checks pass');
+  process.exit(failures ? 1 : 0);
+})();

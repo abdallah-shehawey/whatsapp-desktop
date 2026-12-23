@@ -102,7 +102,7 @@ settings.
 | Key | Default | Description |
 |---|---|---|
 | `stealth` | `false` | Blur the conversation. This is what `Ctrl+Alt+P` toggles, and it stays on after a restart. |
-| `auto-blur` | `false` | Blur whenever the window isn't focused. |
+| `auto-blur` | `false` | Blur whenever the window isn't focused. A call moved to its own window stays readable, so it can be watched from another app; `Ctrl+Alt+P` covers it too. |
 | `hover-reveal` | `true` | While blurred, keep the line under the mouse pointer readable. |
 | `blur-contacts` | `true` | Blur names and pictures too: the chat list, the chat header, contact and group info, calls and statuses. When it's off, only messages and media are blurred. |
 

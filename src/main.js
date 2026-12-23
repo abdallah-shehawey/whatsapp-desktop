@@ -1876,8 +1876,9 @@ const fontFaceCss = () => forcingFont()
 /* What the page is drawn with. Lifted out of applyStyle because a call moved
    into a window of its own is a second page of WhatsApp's, and it is this
    client's font it should be drawn in too. `into` keeps what that page was
-   last drawn with: an account's page, or a popup's own record. */
-const styleSheet = into => {
+   last drawn with: an account's page, or a popup's own record. `blur` is what
+   covers it. */
+const styleSheet = (into, blur = shield.isBlurred() ? privacy.PRIVACY_CSS : '') => {
   const wanted = {
     fontSize: config.get('view.font-size'),
     chatCards: !!config.get('view.chat-cards'),
@@ -1912,7 +1913,7 @@ const styleSheet = into => {
        its elements -- which is why this one can sit in the sheet permanently
        and the blur above cannot. */
     themes.getWebThemeCss(config.get('view.theme') || 'system', desktopAccent()),
-    shield.isBlurred() ? privacy.PRIVACY_CSS : '',
+    blur,
     /* Last, so an owner who has written a rule gets it -- including over the
        font and the blur above. Read from disk on every draw rather than cached,
        because the file changing is the one thing that has to be picked up, and
@@ -2315,20 +2316,7 @@ const wirePage = page => {
       openSettings();
       return;
     }
-    if (input.type === 'keyDown' && input.control && input.alt && !input.shift &&
-        shortcutKey(input) === 'p') {
-      event.preventDefault();
-      toggleShield();
-      return;
-    }
-    /* Lock now, rather than waiting out the idle timer -- which is the half of
-       a passcode that gets used, because the moment you want it is the moment
-       you are standing up. Does nothing without one set. */
-    if (input.type === 'keyDown' && input.control && input.alt && !input.shift &&
-        shortcutKey(input) === 'l') {
-      event.preventDefault();
-      if (!lockApp('Ctrl+Alt+L')) console.log('lock: no passcode set, so nothing to lock');
-    }
+    onPrivacyKey(event, input);
   });
 
   contents.on('did-finish-load', async () => {
@@ -2655,8 +2643,8 @@ const openLink = (link, why) => {
    "Move to new window". It comes through window.open on the client's own origin,
    so it is allowed -- and then it is this client's window to dress, because
    Chromium's default is an untitled box with Electron's icon and the wrong
-   font. */
-const popups = new Set();
+   font. Each with what it is drawn with and how it is covered. */
+const popups = new Map();
 
 const popupOptions = features => {
   const family = uiFont();
@@ -2784,26 +2772,33 @@ const showContextMenu = (contents, params) => {
 };
 
 const adoptPopup = popup => {
-  popups.add(popup);
+  /* A sheet of its own to keep track of: what the account's page was last drawn
+     with says nothing about this window. */
+  const drawn = { drawnWith: null, marks: '' };
+  popups.set(popup, drawn);
   popup.on('closed', () => {
     popups.delete(popup);
     debug.trace('popup: closed, %d left', popups.size);
   });
   popup.on('close', () => debug.trace('popup: asked to close'));
+  /* WhatsApp names the group in the title of a group's call. */
+  popup.on('page-title-updated', event => { if (coversNames(drawn)) event.preventDefault(); });
 
   const contents = popup.webContents;
 
   contents.on('context-menu', (event, params) => showContextMenu(contents, params));
 
-  /* A sheet of its own to keep track of: what the account's page was last drawn
-     with says nothing about this window. */
-  const drawn = { drawnWith: null };
   contents.on('did-finish-load', async () => {
     debug.trace('popup: loaded %s', contents.getURL());
     contents.setZoomFactor(Number(config.get('view.zoom')) || 1);
-    const css = styleSheet(drawn);
+    /* With the rules for the blur in it from the start: there is next to nothing
+       in this window to try them on. */
+    const css = styleSheet(drawn, privacy.CALL_CSS);
     if (css) await contents.insertCSS(css, { cssOrigin: 'user' }).catch(() => {});
     contents.send('wa:font-faces', fontFaceCss());
+    /* No mark is on a page that has just been loaded. */
+    drawn.marks = '';
+    coverPopup(popup);
   });
 
   /* Whatever this window opens in turn is a link, not a call. */
@@ -2857,6 +2852,24 @@ const onKey = (page, event, input) => {
   else if (ctrl && key === '0') choose(1);
 };
 
+/* The two for a screen that somebody else is about to see, from whichever window
+   has the keyboard. */
+const onPrivacyKey = (event, input) => {
+  if (input.type !== 'keyDown' || !input.control || !input.alt || input.shift) return;
+  const key = shortcutKey(input);
+  if (key === 'p') {
+    event.preventDefault();
+    toggleShield();
+  }
+  /* Lock now, rather than waiting out the idle timer -- which is the half of
+     a passcode that gets used, because the moment you want it is the moment
+     you are standing up. Does nothing without one set. */
+  if (key === 'l') {
+    event.preventDefault();
+    if (!lockApp('Ctrl+Alt+L')) console.log('lock: no passcode set, so nothing to lock');
+  }
+};
+
 /* A call window answers to fewer keys than the client does, and reload is not
    among them: the call itself lives in the window that opened this one, so a
    popped-out call reloaded is an empty window with no way back to it. */
@@ -2870,7 +2883,9 @@ const onPopupKey = (popup, event, input) => {
   if (ctrl && input.shift && key === 'i') {
     event.preventDefault();
     popup.webContents.toggleDevTools();
+    return;
   }
+  onPrivacyKey(event, input);
 };
 
 /* ---------------------------------------------------------- notifications */
@@ -3349,7 +3364,7 @@ const unlockApp = () => {
 const startLockTimer = () => {
   setInterval(() => {
     const playing = [...[...pages.values()].filter(alive).map(page => page.contents),
-                     ...[...popups].map(popup => popup.webContents)];
+                     ...[...popups.keys()].map(popup => popup.webContents)];
     if (playing.some(contents => contents.isCurrentlyAudible())) lock.recordActivity();
     if (lock.checkIdleTimeout()) {
       openLock();
@@ -3532,7 +3547,11 @@ const wireGlobalKeys = () => {
    a reload has a fresh <body>, so what this last sent is no longer on it. With
    no page named, every account's page: the shield covers the window. */
 const applyShield = (force = false, page = null) => {
-  if (!page) { for (const one of pages.values()) applyShield(force, one); return; }
+  if (!page) {
+    for (const one of pages.values()) applyShield(force, one);
+    for (const popup of popups.keys()) coverPopup(popup);
+    return;
+  }
   if (!alive(page)) return;
   const wanted = shield.isBlurred();
   const classes = shield.getClasses().join(' ');
@@ -3542,6 +3561,17 @@ const applyShield = (force = false, page = null) => {
   if (wanted === page.shieldDrawn) return;
   page.shieldDrawn = wanted;
   applyStyle(page);
+};
+
+/* And a call in a window of its own, which goes by the key alone. */
+const coversNames = drawn => drawn.marks.split(' ').includes('contacts');
+const coverPopup = popup => {
+  const drawn = popups.get(popup);
+  const marks = shield.getCallMarks();
+  if (!drawn || popup.isDestroyed() || marks === drawn.marks) return;
+  drawn.marks = marks;
+  popup.setTitle(coversNames(drawn) ? TITLE : popup.webContents.getTitle());
+  popup.webContents.executeJavaScript(`document.body.dataset.waShield = ${JSON.stringify(marks)};`).catch(() => {});
 };
 
 /* Ctrl+Alt+P. Kept out of the page's own key handling, because the one moment

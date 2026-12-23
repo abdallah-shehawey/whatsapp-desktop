@@ -257,7 +257,7 @@ const cover = ({ focused = true, language = 'en', dark = true, config: values = 
     setInterval: fn => timers.push(fn),
     win, lock, config, pages, shown: first, lockView: null, MAIN: 'main', remapping: false,
     WebContentsView: View, nativeTheme: { shouldUseDarkColors: dark }, brand: { name: 'WhatsApp' },
-    popups: new Set(),
+    popups: new Map(),
     desktop: { whenLocked: onLock => { context.desktopLocks = onLock; } }, powerMonitor: power,
     createTranslator, supportedLanguage, desktopLocale: () => language,
     alive: page => !!page && !page.contents.isDestroyed(),
@@ -280,6 +280,7 @@ const cover = ({ focused = true, language = 'en', dark = true, config: values = 
   vm.runInContext([
     slice('const pushFocus = () =>', '\n};\n') + '\n};',
     slice('const CROSSING = ', '/* WhatsApp\'s own page for a channel link'),
+    slice('const onPrivacyKey = ', '/* A call window answers to fewer keys'),
     slice('const lookingAt = page =>', ';\n') + ';',
     slice('const LOCK_WORDS = [', '/* ------------------------------------------------------------- spellcheck'),
     slice('const layoutViews = () =>', '/* What the rail in one page is drawn from'),
@@ -403,7 +404,7 @@ const cover = ({ focused = true, language = 'en', dark = true, config: values = 
   t.win.webContents.audible = false;
   longAgo();
   const call = { webContents: { isCurrentlyAudible: () => true } };
-  t.context.popups.add(call);
+  t.context.popups.set(call, {});
   t.halfMinute();
   check('or in the window WhatsApp opens for one', t.lock.isLocked, false);
   t.context.popups.delete(call);
