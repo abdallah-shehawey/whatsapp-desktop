@@ -223,6 +223,7 @@ const handlers = new Map();                 // channel -> what the page listens 
 let inviteFallbacks = [];                   // invites it gave up on and handed back
 let linkFallbacks = [];                     // chat links it gave back to WhatsApp
 let shopFallbacks = [];                     // catalogue links it gave back too
+let linksTaken = 0;                         // links it said WhatsApp was up to be asked for
 let cardReports = [];                       // what it told the desktop's media card
 let openReports = [];                       // what the page said was on screen
 let unreadReports = [];                     // and which chats it said were unread
@@ -239,6 +240,7 @@ const send = (channel, payload) => {
   else if (channel === 'invite-unresolved') inviteFallbacks.push(payload);
   else if (channel === 'link-unresolved') linkFallbacks.push(payload);
   else if (channel === 'shop-unresolved') shopFallbacks.push(payload);
+  else if (channel === 'link-taken') linksTaken++;
   else if (channel === 'media') cardReports.push(payload);
 };
 const on = (channel, fn) => handlers.set(channel, fn);
@@ -1214,6 +1216,7 @@ const check = (label, got, want) => {
   flowOpens.length = 0;
   stream.mode = 'QR';
   pane.remove();
+  linksTaken = 0;
   push('open-link', { phone: '201234567892', wantsText: false });
   await sleep(600);
   check('a chat link waits while WhatsApp is on its sign-in screen', flowOpens.length, 0);
@@ -1221,9 +1224,11 @@ const check = (label, got, want) => {
   modalListeners = 0;
   await sleep(600);
   check('and while its modal layer has nobody listening', flowOpens.length, 0);
+  check('and the app is not told to let go of the link', linksTaken, 0);
   modalListeners = 2;
   await sleep(600);
   check('and goes ahead once both are up, chat list drawn or not', flowOpens.length, 1);
+  check('and then the app is told', linksTaken, 1);
   root.append(pane);
 
   /* A WhatsApp Web update changed this action from a WID argument to an
@@ -1274,13 +1279,14 @@ const check = (label, got, want) => {
   check('neither costs a page reload', shopFallbacks.length, 0);
 
   shopCalls.length = 0;
+  linksTaken = 0;
   modalListeners = 0;
   push('open-shop', { catalog: '201225009593' });
   await sleep(600);
-  check('a catalogue waits for the modal layer as a chat does', shopCalls.length, 0);
+  check('a catalogue waits for the modal layer as a chat does', [shopCalls.length, linksTaken].join(), '0,0');
   modalListeners = 2;
   await sleep(600);
-  check('and opens once it is there', shopCalls.length, 1);
+  check('and opens once it is there', [shopCalls.length, linksTaken].join(), '1,1');
 
   delete waModules['WAWebExecApiCmdHelpers'];
   push('open-shop', { product: '7428310150546329', owner: '201225009593' });
@@ -1335,10 +1341,12 @@ const check = (label, got, want) => {
   const toChats = () => { channelsDrawer?.remove(); filed.button = 'Chats'; converse('joo@c.us'); drawers = 0; };
 
   toChats();
+  linksTaken = 0;
   push('open-channel', { channel: NEWS, post: '42' });
   await sleep(150);
   check('a channel link is handed to WhatsApp\'s own command, post and all',
         JSON.stringify(channelCalls), JSON.stringify([{ type: 'view', identifier: NEWS, serverId: '42' }]));
+  check('and the app is told that WhatsApp has it', linksTaken, 1);
   check('and the sidebar stays on the chats while the channel loads', drawers, 0);
   converse('99@newsletter', NEWS);
   await sleep(150);
@@ -1409,13 +1417,14 @@ const check = (label, got, want) => {
      that needs no module name to answer. */
   stream.mode = 'SYNCING';
   pane.remove();
+  linksTaken = 0;
   push('open-invite', { code: 'IZ4FM0ZHJRN7hMFsxlQTcx' });
   await sleep(600);
-  check('an invite waits while WhatsApp has not drawn a chat list yet', asked.length, 0);
+  check('an invite waits while WhatsApp has not drawn a chat list yet', [asked.length, linksTaken].join(), '0,0');
 
   root.append(pane);
   await sleep(600);
-  check('and goes up as WhatsApp\'s own dialog once it has', asked.length, 1);
+  check('and goes up as WhatsApp\'s own dialog once it has', [asked.length, linksTaken].join(), '1,1');
   stream.mode = 'MAIN';
   check('carrying the code the link came with',
         asked.length ? asked[0].element.props.groupCode : null, 'IZ4FM0ZHJRN7hMFsxlQTcx');

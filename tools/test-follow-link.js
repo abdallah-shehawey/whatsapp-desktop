@@ -1,8 +1,10 @@
 /*
  * A link followed while the page cannot take it: the first load, a reload, the
  * connection page of a machine that is offline. The window came up and nothing
- * else happened, because the message went to a page that was not there. Replay
- * the real code from main.js against a stand-in page: no Electron, no account.
+ * else happened, because the message went to a page that was not there. The same
+ * for a page that was told of the link and was loaded again before WhatsApp was
+ * up in it. Replay the real code from main.js against a stand-in page: no
+ * Electron, no account.
  */
 'use strict';
 
@@ -37,6 +39,8 @@ const check = (label, got, want) => {
 const build = () => {
   const said = [];
   const shows = [];
+  const loads = [];
+  const ipcMain = new EventEmitter();
   const contents = new EventEmitter();
   let loading = false;
   let onWhatsApp = false;
@@ -50,9 +54,12 @@ const build = () => {
     getURL: () => 'https://web.whatsapp.com/',
   });
   const page = { id: 'main', contents, loadedAt: 0, pendingLink: null, pendingText: '',
+                 host: { loadURL: async url => { loads.push(url); } },
                  connection: { isWhatsApp: () => onWhatsApp } };
   const context = {
     console: { log() {}, warn() {} }, URL, links, Date, Number, String, Object, JSON,
+    encodeURIComponent, ipcMain, WHATSAPP_URL: 'https://web.whatsapp.com/',
+    pageFor: sender => (sender === contents ? page : null),
     debug: { trace() {} },
     win: { isDestroyed: () => false, isFocused: () => true, setTitle() {} },
     shown: page, alive: () => true,
@@ -64,13 +71,16 @@ const build = () => {
     shell: { openExternal: async () => {} },
     showWindow: why => shows.push(why),
   };
-  vm.runInNewContext(slice('const wirePage = page =>', '/* WhatsApp\'s own page for a channel link') +
+  vm.runInNewContext(slice('const wirePage = page =>', '/* Which of the five a link turned out to be') +
     slice('const openLink = (link, why) =>', '/*') +
+    slice('  /* WhatsApp is up in the page and is being asked', '  /* The composer is up and empty') +
     '\nglobalThis.wirePage = wirePage; globalThis.openLink = openLink;', context,
     { filename: 'main.js (links)' });
   context.wirePage(page);
   return {
-    page, contents, shows,
+    page, contents, shows, loads,
+    /* What the page has to say about a link, as src/page/inject.js says it. */
+    answer: (channel, what) => ipcMain.emit(channel, { sender: contents }, what),
     taken: () => said.splice(0).filter(([channel]) => channel.startsWith('wa:open-')),
     follow: url => context.openLink(links.from(url), 'the test'),
     begin: () => { loading = true; },
@@ -98,17 +108,36 @@ const chatSaid = ['wa:open-link', { phone: '15550100001', wantsText: true }];
 const inviteSaid = ['wa:open-invite', { code: 'AbCdEfGhIjKlMnOpQrStUv' }];
 const catalogSaid = ['wa:open-shop', { catalog: '15550100002' }];
 const channelSaid = ['wa:open-channel', { channel: '0029Va00000000000000000A' }];
-const every = [['a chat', CHAT, chatSaid], ['a group invite', INVITE, inviteSaid],
-               ['a catalogue', CATALOG, catalogSaid], ['a channel', CHANNEL, channelSaid]];
+const every = [
+  ['a chat', CHAT, chatSaid, 'link', 'send?phone=15550100001&text=hello'],
+  ['a group invite', INVITE, inviteSaid, 'invite', 'accept?code=AbCdEfGhIjKlMnOpQrStUv'],
+  ['a catalogue', CATALOG, catalogSaid, 'shop', 'catalog/15550100002'],
+  ['a channel', CHANNEL, channelSaid, 'channel', 'accept?channel_invite_code=0029Va00000000000000000A'],
+];
 
-for (const [what, url, want] of every) {
+for (const [what, url, want, kind, itsPage] of every) {
   console.log('\n' + what + ':');
   let t = build();
   t.load();
   t.follow(url);
   check('told at once to a page that is up', t.taken(), [want]);
+  t.stop();
+  check('and not a second time by the same page', t.taken(), []);
   t.load();
-  check('and not a second time by the next load', t.taken(), []);
+  check('one loaded again before WhatsApp was up is told as well', t.taken(), [want]);
+  t.answer('wa:link-taken', null);
+  t.load();
+  check('and none once WhatsApp has it', t.taken(), []);
+
+  t = build();
+  t.load();
+  t.follow(url);
+  t.taken();
+  t.answer(`wa:${kind}-unresolved`, want[1]);
+  check('one the page cannot open is loaded as WhatsApp\'s own page',
+        t.loads, ['https://web.whatsapp.com/' + itsPage]);
+  t.load();
+  check('which is not told of it on top', t.taken(), []);
 
   t = build();
   t.follow(url);

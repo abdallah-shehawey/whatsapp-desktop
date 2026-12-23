@@ -1407,11 +1407,13 @@ const start = ({ send, on }) => {
   const clientReady = () => signedIn() && modalsListening(modalManager());
 
   /* Asked every LINK_POLL_MS until it answers or the minute is up, and then
-     told which of the two it was. */
-  const waitFor = (test, then, waitedFor) => {
-    if (test()) { then(true); return; }
+     told which of the two it was. The app holds a link until it hears that
+     WhatsApp is up to be asked for it: this page may be loaded again before
+     that, and the next one has to be told of the link as well. */
+  const whenReady = (then, waitedFor = 0) => {
+    if (clientReady()) { send('link-taken', null); then(true); return; }
     if (waitedFor >= LINK_WAIT_MS) { then(false); return; }
-    setTimeout(() => waitFor(test, then, waitedFor + LINK_POLL_MS), LINK_POLL_MS);
+    setTimeout(() => whenReady(then, waitedFor + LINK_POLL_MS), LINK_POLL_MS);
   };
 
   /* A status being watched is closed first, as WhatsApp closes it for every
@@ -1561,10 +1563,10 @@ const start = ({ send, on }) => {
     const phone = chat && chat.phone;
     if (!phone) return;
     const wantsText = !!(chat && chat.wantsText);
-    waitFor(clientReady, ready => {
+    whenReady(ready => {
       if (ready && openChatFlow(String(phone), wantsText)) return;
       openByNumber(String(phone), wantsText, 0);
-    }, 0);
+    });
   });
 
   /*
@@ -1603,14 +1605,14 @@ const start = ({ send, on }) => {
     const product = shop && shop.product ? String(shop.product) : '';
     const owner = String((shop && (product ? shop.owner : shop.catalog)) || '');
     if (!owner) return;
-    waitFor(clientReady, ready => {
+    whenReady(ready => {
       if (ready && openShopInPlace(product, owner)) return;
       /* Handed back to the app, which loads WhatsApp's own /catalog page: a
          reload, and what opened the catalogue in a browser in the first
          place. */
       log('could not open +' + owner + '\'s catalogue in place; asking for its own page');
       send('shop-unresolved', product ? { product: product, owner: owner } : { catalog: owner });
-    }, 0);
+    });
   });
 
   /*
@@ -1752,13 +1754,13 @@ const start = ({ send, on }) => {
     const code = String((what && what.channel) || '');
     const post = what && /^\d{1,12}$/.test(String(what.post || '')) ? String(what.post) : '';
     if (!/^\w{6,64}$/.test(code)) return;
-    waitFor(clientReady, async ready => {
+    whenReady(async ready => {
       if (ready && await openChannelInPlace(code, post)) return;
       /* Handed back to the app, which loads WhatsApp's own /accept page for
          the channel: a reload, and what a browser would have done. */
       log('could not open the channel in place; asking for its own page');
       send('channel-unresolved', post ? { channel: code, post: post } : { channel: code });
-    }, 0);
+    });
   });
 
   /*
@@ -1822,6 +1824,7 @@ const start = ({ send, on }) => {
       return;
     }
 
+    send('link-taken', null);
     try {
       /* `source` is what the live page passes for an invite followed from
          outside, read off the open dialog rather than invented: it is WhatsApp's

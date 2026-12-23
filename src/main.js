@@ -448,8 +448,8 @@ const makePage = (account, contents, view) => ({
   /* What the page is wearing for the shield -- see applyShield. */
   shieldClasses: null,
   shieldDrawn: false,
-  /* A link followed while the page could not take it -- see followLink -- and
-     the message a chat link came with. */
+  /* A link WhatsApp does not have yet -- see followLink -- and the message a
+     chat link came with. */
   pendingLink: null,
   pendingText: '',
 });
@@ -2339,6 +2339,7 @@ const wirePage = page => {
     if (!page.connection || !page.connection.isWhatsApp()) return;
     contents.setBackgroundThrottling(false);
     page.loadedAt = Date.now();
+    if (page.pendingLink) page.pendingLink.told = false;
     handLink(page);
     /* The rail first: it is the one thing on this page the owner may be about
        to reach for, and it costs nothing to draw. */
@@ -2522,19 +2523,25 @@ const shopURL = shop => {
  * One link is held and not a list: whoever follows two while they wait is on
  * their way to the second. The page waits from there for WhatsApp's own modules,
  * which take a few seconds more.
+ *
+ * And it is held until the page says WhatsApp has it, because those are seconds
+ * in which the page can be loaded again: by src/connection.js when the network
+ * drops one of WhatsApp's own scripts, by WhatsApp for a new version of itself,
+ * by a Ctrl+R. The link went with the page that had been told. Each page that
+ * comes up is told once.
  */
 const listening = page => !!page.loadedAt && !page.contents.isLoadingMainFrame() &&
   page.connection.isWhatsApp();
 
 const handLink = page => {
-  if (!page.pendingLink) return;
-  const { channel, what } = page.pendingLink;
-  page.pendingLink = null;
-  page.contents.send(channel, what);
+  const link = page.pendingLink;
+  if (!link || link.told) return;
+  link.told = true;
+  page.contents.send(link.channel, link.what);
 };
 
 const followLink = (page, channel, what) => {
-  page.pendingLink = { channel, what };
+  page.pendingLink = { channel, what, told: false };
   if (listening(page)) handLink(page);
   else debug.trace('link: held until the page has loaded');
 };
@@ -4449,6 +4456,19 @@ const wireIpc = () => {
     showWindowForClick('the page asked for the focus');
   });
 
+  /* WhatsApp is up in the page and is being asked for the link. */
+  ipcMain.on('wa:link-taken', event => {
+    const page = pageFor(event.sender);
+    if (page) page.pendingLink = null;
+  });
+
+  /* WhatsApp's own page for a link the page could not open in place. The link
+     is in its address, so there is nothing left to tell the page that comes. */
+  const loadForLink = (page, url) => {
+    page.pendingLink = null;
+    page.host.loadURL(url).catch(() => {});
+  };
+
   /* The page could not find WhatsApp's own modules for opening a chat, so it is
      asked for the page WhatsApp serves for the purpose. A reload, and the last
      resort: it is what still works on the morning those module names change. */
@@ -4460,7 +4480,7 @@ const wireIpc = () => {
                   (page.pendingText ? '&text=' + encodeURIComponent(page.pendingText) : '');
     page.pendingText = '';
     console.log('loading WhatsApp\'s own send page for +%s', phone);
-    page.host.loadURL('https://web.whatsapp.com/send?' + query).catch(() => {});
+    loadForLink(page, 'https://web.whatsapp.com/send?' + query);
   });
 
   /* The dialog the page could not draw, on the page WhatsApp draws it on. This
@@ -4471,7 +4491,7 @@ const wireIpc = () => {
     const code = links.inviteOf(invite && invite.code);
     if (!code || !alive(page)) return;
     console.log('loading WhatsApp\'s own invite page for %s', code);
-    page.host.loadURL('https://web.whatsapp.com/accept?code=' + encodeURIComponent(code)).catch(() => {});
+    loadForLink(page, 'https://web.whatsapp.com/accept?code=' + encodeURIComponent(code));
   });
 
   /* The catalogue the page could not open in place, on the page WhatsApp
@@ -4485,7 +4505,7 @@ const wireIpc = () => {
     const url = shopURL(shop);
     if (!url) return;
     console.log('loading WhatsApp\'s own %s page', shop.product ? 'product' : 'catalogue');
-    page.host.loadURL(url).catch(() => {});
+    loadForLink(page, url);
   });
 
   /* The channel the page could not open in place, on WhatsApp's own page for
@@ -4496,7 +4516,7 @@ const wireIpc = () => {
     const url = channelURL(what);
     if (!url) return;
     console.log('loading WhatsApp\'s own page for a channel');
-    page.host.loadURL(url).catch(() => {});
+    loadForLink(page, url);
   });
 
   /* The composer is up and empty, so the message the link carried can go in.
