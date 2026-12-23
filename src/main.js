@@ -556,9 +556,10 @@ let openMaximized = false;
    window the size of the screen first and say that it is maximised second. And
    not while one that went up maximised is on its way back, see unmaximise.js. */
 let normalBounds = null;
+const isAtItsOwn = () => win && !win.isDestroyed() && win.isVisible() && !openMaximized && !wayBack.pending() &&
+                         !win.isMaximized() && !win.isMinimized() && !win.isFullScreen();
 const noteNormalBounds = () => {
-  if (!win || win.isDestroyed() || !win.isVisible() || openMaximized || wayBack.pending() ||
-      win.isMaximized() || win.isMinimized() || win.isFullScreen()) return;
+  if (!isAtItsOwn() || putBack()) return;
   const now = win.getBounds();
   if (given && !given.got) given.got = now;
   normalBounds = asGiven(now);
@@ -585,6 +586,53 @@ const asGiven = now => {
       own[side] = asked[side];
   }
   return own;
+};
+
+/*
+ * Where a window was put away is not where mutter leaves it. Taking its frame
+ * off, it puts the window at the top of the frame and not back under the title
+ * bar, so one that was up at 300,220 was down at 300,183, came up there, and
+ * went higher by a title bar at every trip through the tray -- and its place was
+ * written down each time, so a restart did not bring it back. It is given its
+ * place before it goes up.
+ *
+ * And once more, soon after, if it is up a title bar off. Taken down and put up
+ * in one go, as a raise may do, it can be on its way up before mutter has let go
+ * of it: that was 8 of 22 raises on mutter 46. And the same mutter takes a title
+ * bar off the height of a window that was tiled to one half of the screen. Not
+ * for anything else that is different: that is the owner's doing, or the
+ * decision of a window manager that places its windows itself.
+ */
+const UP_AGAIN_MS = 100;
+const backToItsPlace = () => {
+  if (!normalBounds || normalBounds.x === undefined) return;
+  const { x, y } = asGiven(win.getBounds());
+  given = { asked: normalBounds, got: null, askAgain: true };
+  if (x !== normalBounds.x || y !== normalBounds.y) win.setBounds(normalBounds);
+  setTimeout(() => { if (isAtItsOwn()) putBack(); }, UP_AGAIN_MS);
+};
+const putBack = () => {
+  if (!given || given.got || !given.askAgain) return false;
+  const now = win.getBounds();
+  if (!isTitleBarOff(now, given.asked)) return false;
+  given.askAgain = false;
+  debug.trace('window: up at %dx%d at %d,%d, a title bar off its place; put back', now.width, now.height,
+              now.x, now.y);
+  win.setBounds(given.asked);
+  keepSoon();
+  return true;
+};
+
+/* A title bar higher than it was, or a title bar shorter at the top, and the
+   same in everything else. */
+const TITLE_BAR_MAX = 80;
+const isTitleBarOff = (now, asked) => {
+  const near = (a, b) => Math.abs(a - b) <= ROUNDED_BY;
+  if (!near(now.x, asked.x) || !near(now.width, asked.width)) return false;
+  const higher = asked.y - now.y;
+  const shorter = asked.height - now.height;
+  return near(shorter, 0) ? !near(higher, 0) && higher > 0 && higher <= TITLE_BAR_MAX
+                          : near(shorter, -higher) && shorter > 0 && shorter <= TITLE_BAR_MAX;
 };
 
 /* What a window maximised on `display` goes back to: the size and the place it
@@ -616,7 +664,10 @@ let downMaximized = false;
 /* Down, and how it went. Read only off a window that is up: a hidden one has
    nothing left to say about it. */
 const takeDown = () => {
-  if (win.isVisible()) downMaximized = !onWayland && win.isMaximized();
+  if (win.isVisible()) {
+    downMaximized = !onWayland && win.isMaximized();
+    noteNormalBounds();
+  }
   win.hide();
 };
 
@@ -665,6 +716,7 @@ const putUpNow = () => {
     openMaximized = false;
     win.maximize();
   } else {
+    if (!maximized && !onWayland) backToItsPlace();
     win.show();
   }
   if (maximized && !onWayland) {

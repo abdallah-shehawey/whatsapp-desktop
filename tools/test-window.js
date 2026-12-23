@@ -65,6 +65,10 @@ const build = ({ wayland = true, strategy = 'auto', values = {} } = {}) => {
       win.emit('show');
     },
     setSize(width, height) { calls.push(`setSize ${width}x${height}`); },
+    setBounds(bounds) {
+      calls.push(`setBounds ${bounds.width}x${bounds.height} at ${bounds.x},${bounds.y}`);
+      state.bounds = { ...bounds };
+    },
     getNativeWindowHandle: () => { const handle = Buffer.alloc(8); handle.writeUInt32LE(0x400004, 0); return handle; },
     restore() {
       calls.push('restore');
@@ -715,6 +719,100 @@ for (const [wayland, maximized] of [[false, true], [true, true], [false, false]]
         !wayland && maximized ? ['x11 400004 958x1047'] : []);
   check(`${name} back from the tray is ` + (!wayland && maximized ? '' : 'not ') + 'owed its own bounds',
         t.way.wentUp, !wayland && maximized ? 1 : 0);
+  check(`${name} left where it was is not moved`, t.calls.filter(call => call.startsWith('setBounds')), []);
+}
+
+/* A plain one comes back where it was. Mutter, taking its title bar off as it
+   goes down, leaves it that much higher, and a window that was opened there
+   went up the screen by a title bar at every trip through the tray. */
+{
+  /* keepSoon() is what the client calls on every move, resize and show. */
+  const settle = t => { t.keepSoon(); t.tick(1100); };
+  const trip = (t, came = {}) => {
+    t.hide();
+    t.state.bounds = { ...t.state.bounds, y: t.state.bounds.y - 37 };
+    t.calls.length = 0;
+    t.show('the tray was asked for it');
+    t.state.bounds = { ...t.state.bounds, ...came };
+    settle(t);
+  };
+  const place = t => ['x', 'y', 'width', 'height'].map(key => Number(t.values['window.' + key]));
+  const asked = t => t.calls.filter(call => call !== 'focus');
+  const up = (bounds, wayland = false) => {
+    const t = build({ wayland });
+    t.state.bounds = bounds;
+    t.showEvent();
+    settle(t);
+    return t;
+  };
+
+  const t = up({ x: 300, y: 220, width: 1000, height: 600 });
+  trip(t);
+  check('X11: a window mutter left higher is put back before it is on screen', asked(t),
+        ['setBounds 1000x600 at 300,220', 'show']);
+  trip(t);
+  trip(t);
+  check('and three trips later it is still there, on screen and in the config',
+        [t.state.bounds, place(t)],
+        [{ x: 300, y: 220, width: 1000, height: 600 }, [300, 220, 1000, 600]]);
+
+  t.state.bounds = { x: 700, y: 400, width: 1100, height: 500 };
+  t.keepSoon();
+  t.tick(100);
+  trip(t);
+  check('moved, and put away before that was written down, it is back at the new place', place(t),
+        [700, 400, 1100, 500]);
+
+  /* A window tiled to one half of the screen: mutter 46 takes a title bar off
+     it on its way up, the first time it is asked. */
+  const half = { x: 0, y: 37, width: 1760, height: 1043 };
+  const tiled = up(half);
+  trip(tiled, { y: 74, height: 1006 });
+  check('X11: one that comes up a title bar shorter is asked for once more', [asked(tiled), place(tiled)],
+        [['setBounds 1760x1043 at 0,37', 'show', 'setBounds 1760x1043 at 0,37'], [0, 37, 1760, 1043]]);
+
+  /* Down and up in one go: mutter has not moved it yet as it is put up, and
+     does so after. */
+  const raised = up({ x: 300, y: 220, width: 1000, height: 600 });
+  raised.hide();
+  raised.calls.length = 0;
+  raised.show('the tray was asked for it');
+  raised.state.bounds = { x: 300, y: 183, width: 1000, height: 600 };
+  settle(raised);
+  check('X11: one that mutter moves only as it comes up is put back then', [asked(raised), place(raised)],
+        [['show', 'setBounds 1000x600 at 300,220'], [300, 220, 1000, 600]]);
+
+  /* Once, and for a title bar only: what is not that is somebody's choice. */
+  const stubborn = up({ x: 300, y: 220, width: 1000, height: 600 });
+  stubborn.hide();
+  stubborn.calls.length = 0;
+  stubborn.show('the tray was asked for it');
+  for (let i = 0; i < 4; i++) {
+    stubborn.state.bounds = { x: 300, y: 183, width: 1000, height: 600 };
+    stubborn.keepSoon();
+    stubborn.tick(600);
+  }
+  check('X11: a window manager that insists is asked no more than that', [asked(stubborn), place(stubborn)],
+        [['show', 'setBounds 1000x600 at 300,220'], [300, 183, 1000, 600]]);
+  for (const [what, came] of [
+    ['in another tile', { x: 2, y: 22, width: 1596, height: 488 }],
+    ['carried off as it came up', { x: 340, y: 180, width: 1000, height: 600 }],
+    ['pushed down from under the top of the screen', { x: 300, y: 257, width: 1000, height: 600 }],
+    ['sent to one half of the screen as it came up', { x: 0, y: 37, width: 1760, height: 1043 }],
+  ]) {
+    const other = up({ x: 300, y: 220, width: 1000, height: 600 });
+    other.hide();
+    other.calls.length = 0;
+    other.show('the tray was asked for it');
+    other.state.bounds = came;
+    settle(other);
+    check(`X11: a window ${what} is left there`, [asked(other), place(other)],
+          [['show'], [came.x, came.y, came.width, came.height]]);
+  }
+
+  const wayland = up({ x: 0, y: 0, width: 1000, height: 600 }, true);
+  trip(wayland);
+  check('Wayland: a window is not told where it was', wayland.calls.filter(call => call.startsWith('setBounds')), []);
 }
 
 /* The same on the way back from a re-map, which takes the window down too. */
