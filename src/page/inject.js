@@ -1646,7 +1646,6 @@ const start = ({ send, on }) => {
     try {
       tab.openNewsletterTab();
       cmd.setActiveNavBarItem(item);
-      fileUnderChannels();
     } catch (err) {
       log('cannot show the Channels section: ' + err.message);
       return false;
@@ -1654,29 +1653,56 @@ const start = ({ send, on }) => {
     return true;
   };
 
-  /* Recorded before the channel opens: WhatsApp files the chat it opens under
-     whichever button was used last (setLastSideBarActivityBasedOnChat), and a
-     channel filed under Chats would be the chat Chats reopens later. */
-  const fileUnderChannels = () => {
+  /* The channel on screen, if one is. WhatsApp keeps channels in a collection
+     of their own, and the one of chats never names one. */
+  const openChannel = () => {
+    const channels = grab('WAWebNewsletterCollection');
+    try { return (channels?.default || channels)?.getActive?.() || null; }
+    catch (err) { return null; }
+  };
+
+  /* WhatsApp files a chat it opens under whichever button was used last
+     (setLastSideBarActivityBasedOnChat). For a link that is most often Chats,
+     and a channel filed there would be the chat Chats reopens later, so it is
+     filed again once it is up. Not ahead of it: a link to a channel that is
+     gone then leaves Channels down as the button used last, and WhatsApp
+     remembers no chat that is opened after it. */
+  const fileUnderChannels = (channel, chatBefore) => {
     const item = grab('WAWebNavBarTypes')?.NavBarItems?.Newsletters;
-    try { if (item) grab('WAWebSideNavButtonsActivityModel')?.setLastActiveButton?.(item); }
-    catch (err) { /* only bookkeeping */ }
+    const activity = grab('WAWebSideNavButtonsActivityModel');
+    try {
+      const id = channel.id.toString();
+      if (item) activity.setLastActiveButton(item);
+      activity.setLastActiveNewsletter(id);
+      if (activity.getLastActiveChat() === id) activity.setLastActiveChat(chatBefore);
+    } catch (err) { /* only bookkeeping */ }
   };
 
   /* The sidebar moves once the channel is on screen, not while it is loading.
    * Measured on the owner's account: moved together, both loads ran at once
    * and the sidebar was blank for a second and a half, then showed a spinner.
    * Moved after, the chat list stays put while the channel loads, the way it
-   * does for any chat, and the Channels list is ready almost at once. The
-   * channel's conversation replaces #main, and execNewsletterApiCmd resolves
-   * before that happens, so the swap is what is waited for. */
-  const CHANNEL_OPEN_WAIT_MS = 8000;
-  const whenConversationChanges = (before, then) => {
+   * does for any chat, and the Channels list is ready almost at once.
+   *
+   * execNewsletterApiCmd resolves before the channel is there, and says nothing
+   * of one that never comes: WhatsApp puts up "Couldn't load channel" over the
+   * chat that was open. So the channel itself is waited for: another one than
+   * before, once its conversation has replaced #main, or the one that was open
+   * already when the link is its own. Waiting for #main alone moved the sidebar
+   * for whichever chat was opened next, and after eight seconds for nothing. */
+  const CHANNEL_OPEN_WAIT_MS = 30000;
+  let channelAsked = 0;
+  const whenChannelIsUp = (code, before, conversation, then) => {
+    const mine = ++channelAsked;
     const started = Date.now();
     const look = () => {
-      const now = document.querySelector('#main');
-      if ((now && now !== before) || Date.now() - started >= CHANNEL_OPEN_WAIT_MS) { then(); return; }
-      setTimeout(look, 100);
+      if (mine !== channelAsked) return;
+      const channel = openChannel();
+      const main = document.querySelector('#main');
+      const up = channel && main && (channel === before
+        ? channel.newsletterMetadata?.inviteCode === code : main !== conversation);
+      if (up) then(channel);
+      else if (Date.now() - started < CHANNEL_OPEN_WAIT_MS) setTimeout(look, 100);
     };
     setTimeout(look, 100);
   };
@@ -1706,7 +1732,8 @@ const start = ({ send, on }) => {
     if (!parsed || parsed.type !== 'view') return false;
     closeStatusViewer();
     const conversation = document.querySelector('#main');
-    fileUnderChannels();
+    const before = openChannel();
+    const chatBefore = grab('WAWebSideNavButtonsActivityModel')?.getLastActiveChat?.() || null;
     try {
       await command.execNewsletterApiCmd(parsed);
     } catch (err) {
@@ -1714,7 +1741,10 @@ const start = ({ send, on }) => {
       return false;
     }
     log(post ? 'asked WhatsApp for a post in a channel' : 'asked WhatsApp for a channel');
-    whenConversationChanges(conversation, showChannelsSection);
+    whenChannelIsUp(code, before, conversation, channel => {
+      fileUnderChannels(channel, chatBefore);
+      showChannelsSection();
+    });
     return true;
   };
 

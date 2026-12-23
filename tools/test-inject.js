@@ -1291,6 +1291,88 @@ const check = (label, got, want) => {
   await sleep(10);
   check('a catalogue link with no number in it asks for nothing', shopFallbacks.length, 1);
 
+  /* --------------------------------------------------------- channel links */
+
+  /* Issue #27. WhatsApp's own command loads the channel and opens it, or says
+     "Couldn't load channel" over the chat that was open. The sidebar follows
+     the channel, and stays where it is for one that never came. */
+  const NEWS = '0029Va8mNkjElagtV8G9Lw1z';
+  const filed = { button: 'Chats', chat: 'joo@c.us', channel: null };
+  const channelCalls = [];
+  let channelOn = null;
+  let drawers = 0;
+  let channelsDrawer = null;
+  waModules['WAWebNewsletterApiParse'] = {
+    parseNewsletter: url => ({ type: 'view', identifier: url.split('/')[4], serverId: url.split('/')[5] }),
+  };
+  waModules['WAWebNewsletterExecApiCmd'] = {
+    execNewsletterApiCmd: parsed => { channelCalls.push(parsed); return Promise.resolve(); },
+  };
+  waModules['WAWebNewsletterCollection'] = { default: { getActive: () => channelOn || undefined } };
+  waModules['WAWebNavBarTypes'] = { NavBarItems: { Chats: 'Chats', Newsletters: 'Newsletters' } };
+  waModules['WAWebSideNavButtonsActivityModel'] = {
+    getLastActiveButton: () => filed.button, setLastActiveButton: item => { filed.button = item; },
+    getLastActiveChat: () => filed.chat, setLastActiveChat: id => { filed.chat = id; },
+    getLastActiveNewsletter: () => filed.channel, setLastActiveNewsletter: id => { filed.channel = id; },
+  };
+  waModules['WAWebOpenNewsletterTab'] = {
+    openNewsletterTab: () => {
+      drawers++;
+      channelsDrawer = el('div', { 'data-testid': 'newsletter-tab-drawer' });
+      root.append(channelsDrawer);
+    },
+  };
+  waModules['WAWebCmd'] = { Cmd: { setActiveNavBarItem() {}, closeStatusViewer() {} } };
+  /* Another conversation in the pane, filed the way WhatsApp files one. */
+  const converse = (id, code) => {
+    channelOn = code ? { id: { toString: () => id }, newsletterMetadata: { inviteCode: code } } : null;
+    if (filed.button === 'Chats') filed.chat = id;
+    else if (code) filed.channel = id;
+    main.remove();
+    main = el('div', { id: 'main' });
+    root.append(main);
+  };
+  const toChats = () => { channelsDrawer?.remove(); filed.button = 'Chats'; converse('joo@c.us'); drawers = 0; };
+
+  toChats();
+  push('open-channel', { channel: NEWS, post: '42' });
+  await sleep(150);
+  check('a channel link is handed to WhatsApp\'s own command, post and all',
+        JSON.stringify(channelCalls), JSON.stringify([{ type: 'view', identifier: NEWS, serverId: '42' }]));
+  check('and the sidebar stays on the chats while the channel loads', drawers, 0);
+  converse('99@newsletter', NEWS);
+  await sleep(150);
+  check('it goes to Channels once the channel is on screen', drawers, 1);
+  check('which is filed there, and the chat before it under Chats',
+        JSON.stringify(filed), JSON.stringify({ button: 'Newsletters', chat: 'joo@c.us', channel: '99@newsletter' }));
+
+  toChats();
+  push('open-channel', { channel: NEWS });
+  await sleep(150);
+  check('a channel that is gone leaves Chats as the button used last', filed.button, 'Chats');
+  converse('mona@c.us');
+  await sleep(150);
+  advance(10000);
+  await sleep(150);
+  check('and the sidebar where it is, whatever chat is opened after it', drawers, 0);
+  check('which WhatsApp remembers as it does any', filed.chat, 'mona@c.us');
+
+  converse('98@newsletter', 'some_other_code');
+  filed.button = 'Chats';
+  drawers = 0;
+  push('open-channel', { channel: NEWS });
+  await sleep(150);
+  check('another channel that was open already is not taken for it', drawers, 0);
+  converse('99@newsletter', NEWS);
+  await sleep(150);
+  check('nor does it hide the one that comes', drawers, 1);
+  channelsDrawer.remove();
+  push('open-channel', { channel: NEWS });
+  await sleep(150);
+  check('a link to the channel on screen moves the sidebar as well', drawers, 2);
+  channelsDrawer.remove();
+  delete waModules['WAWebCmd'];
+
   /* ---------------------------------------------------------- group invites */
 
   /*
