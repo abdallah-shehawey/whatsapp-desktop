@@ -257,6 +257,7 @@ const cover = ({ focused = true, language = 'en', dark = true, config: values = 
     setInterval: fn => timers.push(fn),
     win, lock, config, pages, shown: first, lockView: null, MAIN: 'main', remapping: false,
     WebContentsView: View, nativeTheme: { shouldUseDarkColors: dark }, brand: { name: 'WhatsApp' },
+    popups: new Set(),
     desktop: { whenLocked: onLock => { context.desktopLocks = onLock; } }, powerMonitor: power,
     createTranslator, supportedLanguage, desktopLocale: () => language,
     alive: page => !!page && !page.contents.isDestroyed(),
@@ -278,7 +279,7 @@ const cover = ({ focused = true, language = 'en', dark = true, config: values = 
   });
   vm.runInContext([
     slice('const pushFocus = () =>', '\n};\n') + '\n};',
-    slice('const wirePage = page =>', '/* WhatsApp\'s own page for a channel link'),
+    slice('const CROSSING = ', '/* WhatsApp\'s own page for a channel link'),
     slice('const lookingAt = page =>', ';\n') + ';',
     slice('const LOCK_WORDS = [', '/* ------------------------------------------------------------- spellcheck'),
     slice('const layoutViews = () =>', '/* What the rail in one page is drawn from'),
@@ -379,6 +380,55 @@ const cover = ({ focused = true, language = 'en', dark = true, config: values = 
   t.ask('lock:now');
   check('locked from Settings, the window is where the owner is taken', [t.views.length, t.did.includes('window up')],
         [1, true]);
+}
+
+/* When it closes by itself. */
+{
+  const t = cover();
+  const longAgo = () => { t.lock.lastActivity = Date.now() - 16 * 60 * 1000; };
+  const does = type => t.first.contents.emit('input-event', {}, { type });
+  t.context.startLockTimer();
+  t.halfMinute();
+  check('a client that was just used stays open', t.lock.isLocked, false);
+  for (const [what, type] of [['the wheel', 'mouseWheel'], ['the mouse', 'mouseMove'], ['a touch', 'touchStart']]) {
+    longAgo();
+    does(type);
+    t.halfMinute();
+    check(`so does one that is read with nothing but ${what}`, t.lock.isLocked, false);
+  }
+  longAgo();
+  t.win.webContents.audible = true;
+  t.halfMinute();
+  check('and one with a call in it', t.lock.isLocked, false);
+  t.win.webContents.audible = false;
+  longAgo();
+  const call = { webContents: { isCurrentlyAudible: () => true } };
+  t.context.popups.add(call);
+  t.halfMinute();
+  check('or in the window WhatsApp opens for one', t.lock.isLocked, false);
+  t.context.popups.delete(call);
+  longAgo();
+  t.win.focused = false;
+  does('mouseWheel');
+  t.halfMinute();
+  check('or behind another window, and scrolled there', t.lock.isLocked, false);
+  longAgo();
+  for (const type of ['mouseEnter', 'mouseMove', 'mouseLeave']) does(type);
+  t.halfMinute();
+  check('fifteen minutes with the owner in another window, and it is covered', [t.lock.isLocked, t.views.length], [true, 1]);
+}
+{
+  const t = cover();
+  t.context.startLockTimer();
+  t.context.desktopLocks();
+  check('the desktop locks and so does the client', t.views.length, 1);
+  t.unlock('2580');
+  t.power.emit('suspend');
+  check('and when the machine goes to sleep', t.views.length, 1);
+  const apart = cover({ config: { 'lock.on-system-lock': false } });
+  apart.context.startLockTimer();
+  apart.power.emit('suspend');
+  check('unless it was told not to follow', [apart.context.desktopLocks, apart.views.length], [undefined, 0]);
 }
 
 /*

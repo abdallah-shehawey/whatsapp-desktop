@@ -2221,10 +2221,19 @@ const createWindow = () => {
 
 /* ------------------------------------------------------------- the page */
 
+/* The pointer crossing the window on its way to another is nobody using this
+   one. */
+const CROSSING = new Set(['mouseMove', 'mouseEnter', 'mouseLeave']);
+
 /* Everything a page of WhatsApp's needs from this process, whichever account it
    is signed in to. */
 const wirePage = page => {
   const contents = page.contents;
+
+  /* Reading is using it too, and may be nothing but the wheel. */
+  contents.on('input-event', (event, input) => {
+    if (!CROSSING.has(input.type) || (win && !win.isDestroyed() && win.isFocused())) lock.recordActivity();
+  });
 
   contents.on('before-input-event', (event, input) => {
     /* Behind the lock no key is meant for WhatsApp, and least of all a passcode
@@ -3260,9 +3269,13 @@ const unlockApp = () => {
 /* Every half minute, which is as often as a fifteen-minute timeout needs
    asking. The activity it measures is the window's own -- see recordActivity --
    and not the machine's: a client left alone while its owner works in another
-   window is exactly the case this is for. */
+   window is exactly the case this is for. A call, or anything else that plays,
+   is not a client left alone. */
 const startLockTimer = () => {
   setInterval(() => {
+    const playing = [...[...pages.values()].filter(alive).map(page => page.contents),
+                     ...[...popups].map(popup => popup.webContents)];
+    if (playing.some(contents => contents.isCurrentlyAudible())) lock.recordActivity();
     if (lock.checkIdleTimeout()) {
       openLock();
       console.log('lock: covered (nothing has happened for %d minutes)',
@@ -3274,12 +3287,8 @@ const startLockTimer = () => {
      away from the machine, which is the moment this is most worth doing and the
      one a timeout would get to minutes late. */
   if (config.get('lock.on-system-lock') !== false) {
-    try {
-      powerMonitor.on('lock-screen', () => lockApp('the desktop locked'));
-      powerMonitor.on('suspend', () => lockApp('the machine suspended'));
-    } catch (err) {
-      console.warn('lock: cannot follow the desktop\'s own lock (%s)', err.message);
-    }
+    desktop.whenLocked(() => lockApp('the desktop locked'));
+    powerMonitor.on('suspend', () => lockApp('the machine suspended'));
   }
 };
 

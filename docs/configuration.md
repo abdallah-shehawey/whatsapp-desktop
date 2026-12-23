@@ -111,8 +111,8 @@ settings.
 | Key | Default | Description |
 |---|---|---|
 | `enabled` | `false` | The client sets this when you add or remove a passcode. Don't edit it by hand. |
-| `timeout` | `15` | Minutes of inactivity before the window locks. Use `0` to turn off the timer. |
-| `on-system-lock` | `true` | Also lock when the desktop locks or the computer suspends. |
+| `timeout` | `15` | Minutes of inactivity before the window locks. Keys, the mouse, a call and anything playing count as activity. Use `0` to turn off the timer. |
+| `on-system-lock` | `true` | Also lock when the desktop locks (GNOME, KDE Plasma, Cinnamon, MATE, Xfce) or the computer suspends. |
 
 The passcode isn't stored in this file. A PBKDF2 hash of it is kept in
 `security.json` (mode 0600) next to the config file. The lock covers the window
