@@ -25,6 +25,13 @@ const registry = require('./registry.js');
  * box measures 391px wide, exactly as when it is showing, and only
  * elementFromPoint tells it apart -- it answers the Calls box there. The same
  * question keeps this off whatever a photo viewer or a menu is covering.
+ *
+ * The box of a panel that was just asked for is the exception. It slides in
+ * with the panel, from beyond the edge of the window, and it used to be left
+ * alone until it stood still: whatever was typed on the way went nowhere, and
+ * on a machine slow enough to take a second over it the caret never came. It
+ * is given the caret as soon as it is there, and again when WhatsApp takes it
+ * away for that bare div, a few milliseconds later.
  */
 
 const start = ({ press, log, window: view = window }) => {
@@ -37,8 +44,13 @@ const start = ({ press, log, window: view = window }) => {
      the chat list, then the chat list itself. */
   const PLACES = ['[data-testid="drawer-left"]', '#side'];
   const HUB = '[data-testid="media-hub-modal"]';
-  /* The panel slides in and its box arrives with it; give up after this. */
-  const OPEN_MS = 1000;
+  /* What has the focus because somebody put it there, rather than a div
+     WhatsApp focuses by itself. */
+  const CONTROL = 'input, button, a, [role="button"], [contenteditable="true"]';
+  /* The first search of a session fetches its code; give up after this. */
+  const OPEN_MS = 5000;
+  /* How long the caret is looked after once the panel stands in its place. */
+  const SETTLE_MS = 250;
   /* How long WhatsApp's command is given before the magnifier is pressed
      instead: the command is a private name, and one deploy can empty it. */
   const COMMAND_MS = 300;
@@ -53,8 +65,11 @@ const start = ({ press, log, window: view = window }) => {
     return !!top && (el === top || el.contains(top));
   };
   const boxIn = root => root ? [...root.querySelectorAll(BOX)].find(onTop) || null : null;
+  /* Without scrolling to it: a box still beyond the edge of the window would
+     drag the whole app sideways. */
+  const caretTo = box => box.focus({ preventScroll: true });
   const take = box => {
-    box.focus();
+    caretTo(box);
     /* A query left from last time is selected, so the next keystroke replaces
        it -- the way a browser's find bar takes Ctrl+F. */
     if (typeof box.select === 'function') box.select();
@@ -94,16 +109,30 @@ const start = ({ press, log, window: view = window }) => {
 
     const mine = ++opening;
     const asked = Date.now();
+    let box = null;
+    let inPlace = 0;
     const wait = () => {
       if (mine !== opening) return;
-      const box = boxIn(panel());
-      if (box) { take(box); return; }
-      if (!pressed && !panel() && Date.now() - asked >= COMMAND_MS) {
+      const now = Date.now();
+      const drawer = panel();
+      const found = drawer && drawer.querySelector(BOX);
+      if (found && found !== box) { box = found; inPlace = 0; take(box); }
+      else if (box) {
+        /* Closed again, or left for something else in it. */
+        if (!found) return;
+        const focused = doc.activeElement;
+        if (focused !== box) {
+          if (focused?.matches?.(CONTROL)) return;
+          caretTo(box);
+        }
+        if (!inPlace && onTop(box)) inPlace = now;
+        if (inPlace && now - inPlace >= SETTLE_MS) return;
+      } else if (!pressed && !drawer && now - asked >= COMMAND_MS) {
         press(button, deepestIn(button));
         pressed = true;
       }
-      if (Date.now() - asked < OPEN_MS) view.setTimeout(wait, 16);
-      else log('Ctrl+F: the message search did not open');
+      if (now - asked < OPEN_MS) view.setTimeout(wait, 16);
+      else if (!box) log('Ctrl+F: the message search did not open');
     };
     wait();
     return true;

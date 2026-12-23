@@ -27,6 +27,7 @@ class Node {
   contains(other) { for (let n = other; n; n = n.parent) if (n === this) return true; return false; }
   querySelectorAll(selector) { return [...this.walk()].filter(match(selector)); }
   querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
+  matches(selector) { return match(selector)(this); }
   getBoundingClientRect() { return { left: this.index * 200, top: 10, width: 100, height: 30 }; }
 }
 
@@ -44,6 +45,8 @@ const SELECTORS = {
   '#main header': n => n.tag === 'header' && ancestor(n, m => m.attrs.id === 'main'),
   '[data-testid="media-hub-modal"]': testid('media-hub-modal'),
   '[aria-label="Search"]': n => n.attrs['aria-label'] === 'Search',
+  'input, button, a, [role="button"], [contenteditable="true"]': n =>
+    ['input', 'button', 'a'].includes(n.tag) || n.attrs.role === 'button' || n.attrs.contenteditable === 'true',
 };
 const match = selector => {
   if (!SELECTORS[selector]) throw new Error('unexpected selector: ' + selector);
@@ -52,7 +55,11 @@ const match = selector => {
 
 const icon = name => new Node('svg', {}, [new Node('title', { text: name })]);
 
-const build = ({ commands = true, answers = true, magnifierOpens = true } = {}) => {
+/* `arrives` is when the panel is there, `slides` how long it takes from beyond
+   the window's edge to its place, and `lands` when WhatsApp gives the focus to
+   the bare div in it. Measured: 60 to 130ms, 200ms and 15ms. */
+const build = ({ commands = true, answers = true, magnifierOpens = true,
+                 arrives = 40, slides = 200, lands = 15 } = {}) => {
   let clock = 0;
   const timers = [];
   const listeners = [];
@@ -61,16 +68,20 @@ const build = ({ commands = true, answers = true, magnifierOpens = true } = {}) 
 
   const box = () => {
     const input = new Node('input', { type: 'text' });
-    input.focus = () => { t.focused = input; };
+    input.focus = how => {
+      if (input.beyond && !how?.preventScroll) t.dragged = true;
+      t.focused = input;
+    };
     input.select = () => { t.selected = input; };
     return input;
   };
   const view = {
     document: {
+      get activeElement() { return t.focused; },
       querySelector: selector => body.querySelector(selector),
       elementFromPoint: x => {
         const node = [body, ...body.walk()].find(n => n.index * 200 + 50 === x);
-        return node && (node.under || node);
+        return node && !node.beyond ? node.under || node : null;
       },
     },
     setTimeout: (fn, ms) => { timers.push({ at: clock + ms, fn }); },
@@ -84,15 +95,23 @@ const build = ({ commands = true, answers = true, magnifierOpens = true } = {}) 
       throw new Error('no module ' + name);
     },
   };
-  /* The panel arrives a little after it is asked for, the way React commits. */
+  /* The panel arrives a little after it is asked for, the way React commits.
+     Asked for twice before it is there, it is put up anew the second time. */
   const openPanel = () => {
     if (t.panel) return;
     view.setTimeout(() => {
-      t.panel = body.add(new Node('div', { 'data-testid': 'drawer-right' },
-        [new Node('button', {}, [icon('wds-ic-calendar-search')])]));
+      if (t.panel) closePanel();
+      t.calendar = new Node('button', {}, [icon('wds-ic-calendar-search')]);
+      t.panel = body.add(new Node('div', { 'data-testid': 'drawer-right' }, [t.calendar]));
       t.panelBox = t.panel.add(box());
-    }, 40);
+      t.panelBox.beyond = slides > 0;
+      const bare = t.panel.add(new Node('div', { tabindex: '-1' }));
+      const input = t.panelBox;
+      view.setTimeout(() => { if (input === t.panelBox) t.focused = bare; }, lands);
+      view.setTimeout(() => { input.beyond = false; }, slides);
+    }, arrives);
   };
+  const closePanel = () => { body.kids.splice(body.kids.indexOf(t.panel), 1); t.panel = null; t.focused = null; };
   const press = (element, target) => {
     assert.ok(element.contains(target), 'a press is aimed inside what it presses');
     t.pressed.push(element);
@@ -109,6 +128,7 @@ const build = ({ commands = true, answers = true, magnifierOpens = true } = {}) 
   withClock(() => start({ press, log: line => t.logs.push(line), window: view }));
 
   return Object.assign(t, {
+    closePanel,
     chatList: () => {
       t.side = body.add(new Node('div', { id: 'side' }));
       t.sideBox = t.side.add(box());
@@ -175,9 +195,16 @@ const build = ({ commands = true, answers = true, magnifierOpens = true } = {}) 
   assert.ok(event.prevented, 'Ctrl+F in a conversation is taken');
   assert.deepEqual(t.searched, ['the open chat'], 'the search is asked of the open chat');
   assert.equal(t.focused, null, 'nothing is focused while the panel is on its way');
-  t.tick(100);
-  assert.equal(t.focused, t.panelBox, 'the caret lands in the message search box');
+  t.tick(50);
+  assert.equal(t.focused, t.panelBox, 'the caret is in the message search box while it still slides in');
+  assert.ok(!t.dragged, 'and nothing is scrolled to reach it there');
   assert.equal(t.selected, t.panelBox, 'with its last query selected');
+  t.selected = null;
+  t.tick(30);
+  assert.equal(t.focused, t.panelBox, 'WhatsApp focusing a div of the panel does not keep it');
+  assert.equal(t.selected, null, 'and what has been typed by then is not selected');
+  t.tick(1000);
+  assert.equal(t.focused, t.panelBox, 'nor is it lost once the panel stands still');
   assert.deepEqual(t.pressed, [], 'and the magnifier is never pressed');
 
   /* Again, with the panel up: straight back to its box, nothing asked twice. */
@@ -185,6 +212,52 @@ const build = ({ commands = true, answers = true, magnifierOpens = true } = {}) 
   t.key();
   assert.equal(t.focused, t.panelBox, 'a second Ctrl+F goes back to the open panel\'s box');
   assert.deepEqual(t.searched, ['the open chat'], 'without asking WhatsApp again');
+}
+
+/* A desktop that asks for less motion: the panel is in its place at once, and
+   WhatsApp focuses its div after that. */
+{
+  const t = build({ slides: 0 });
+  t.conversation();
+  t.key();
+  t.tick(500);
+  assert.equal(t.focused, t.panelBox, 'the box has the caret there as well');
+}
+
+/* A slow machine, or a search whose code is still to be fetched. */
+{
+  const t = build({ arrives: 2500, slides: 1500, lands: 400 });
+  t.conversation();
+  t.key();
+  t.tick(2600);
+  assert.equal(t.focused, t.panelBox, 'a panel that is long in coming gets the caret when it comes');
+  t.tick(2000);
+  assert.equal(t.focused, t.panelBox, 'and keeps it');
+  assert.deepEqual(t.logs, [], 'with nothing to report');
+}
+
+/* The owner is quicker than the slide: the date button is pressed in it, or
+   the panel is closed again. */
+{
+  const t = build();
+  t.conversation();
+  t.key();
+  t.tick(100);
+  t.focused = t.calendar;
+  t.tick(1000);
+  assert.equal(t.focused, t.calendar, 'the caret is not taken back from a button that was pressed');
+
+  t.key();
+  assert.equal(t.focused, t.panelBox, 'Ctrl+F takes it');
+}
+{
+  const t = build();
+  t.conversation();
+  t.key();
+  t.tick(100);
+  t.closePanel();
+  t.tick(2000);
+  assert.deepEqual([t.panel, t.pressed, t.logs], [null, [], []], 'a panel closed on its way in stays closed');
 }
 
 /* WhatsApp's command gone with a deploy: the magnifier is pressed instead. */
@@ -216,7 +289,7 @@ const build = ({ commands = true, answers = true, magnifierOpens = true } = {}) 
   const t = build({ answers: false, magnifierOpens: false });
   t.conversation();
   t.key();
-  t.tick(2000);
+  t.tick(6000);
   assert.equal(t.focused, null, 'a panel that never arrives focuses nothing');
   assert.deepEqual(t.logs, ['Ctrl+F: the message search did not open'], 'and is reported once');
 }

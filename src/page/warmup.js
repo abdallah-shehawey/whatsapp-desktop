@@ -72,6 +72,9 @@ const SEED = [
   ['WAWebChatThemeDefinitions.stylex', ''],
   ['WAWebInfoFlow.react', 'WAWebInfoFlowLoadable'],
   ['WAWebMediaViewerFlow.react', 'WAWebMediaViewerFlowLoadable'],
+  /* And its search, which Ctrl+F opens (src/page/find.js): what is typed
+     before its box is there is typed into the composer. */
+  ['WAWebChatSearchDrawer.react', 'WAWebChatSearchDrawerLoadable'],
   /* Lists. "Add to list" on a business account picks chats and then opens
      "Choose list", a modal behind a react-loadable whose first render was
      WhatsApp's loading modal: its entrance began, and 32ms later the real
