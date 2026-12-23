@@ -2065,6 +2065,12 @@ const pagePreferences = () => {
        and Chromium blocks audio from a page the user has not interacted with
        yet -- which a window sitting in the tray never has. */
     autoplayPolicy: 'no-user-gesture-required',
+    /* A page takes the keyboard by loading, on screen or not. With two
+       accounts, nothing typed after a start or an outage reached the one in
+       front until the window was clicked: the one behind it, loading last, had
+       the keyboard. It is given here instead, to the page that comes forward --
+       see showAccount. */
+    focusOnNavigation: false,
     /* Chromium picks its default families from fontconfig, which answers with
        the system default rather than the font chosen for the desktop. The user
        stylesheet is what actually draws the page, but these decide what

@@ -781,6 +781,9 @@ for (const wayland of [false, true]) {
   check('and not from getContentBounds()', /getContentBounds/.test(layout), false);
   check('and follow the root view when it changes without a resize',
         /win\.contentView\.on\('bounds-changed', layoutViews\)/.test(main), true);
+  /* Every page, or the keyboard goes to whichever loaded last. */
+  const preferences = main.slice(main.indexOf('const pagePreferences = () =>'), main.indexOf('\n};', main.indexOf('const pagePreferences = () =>')));
+  check('no account takes the keyboard by loading', /^    focusOnNavigation: false,$/m.test(preferences), true);
 }
 
 console.log(failures ? `\n${failures} window check(s) failed` : '\nwindow checks pass');
