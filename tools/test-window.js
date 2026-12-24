@@ -798,7 +798,6 @@ for (const [wayland, maximized] of [[false, true], [true, true], [false, false]]
   for (const [what, came] of [
     ['in another tile', { x: 2, y: 22, width: 1596, height: 488 }],
     ['carried off as it came up', { x: 340, y: 180, width: 1000, height: 600 }],
-    ['pushed down from under the top of the screen', { x: 300, y: 257, width: 1000, height: 600 }],
     ['sent to one half of the screen as it came up', { x: 0, y: 37, width: 1760, height: 1043 }],
   ]) {
     const other = up({ x: 300, y: 220, width: 1000, height: 600 });
@@ -810,6 +809,56 @@ for (const [wayland, maximized] of [[false, true], [true, true], [false, false]]
     check(`X11: a window ${what} is left there`, [asked(other), place(other)],
           [['show'], [came.x, came.y, came.width, came.height]]);
   }
+
+  /* Mutter 51 puts the title bar where the window was. Left alone a window comes
+     back where it was up, and one given its place is a title bar lower: every
+     one that is made at the place in the config, to begin with. */
+  const comeUpLower = t => {
+    t.calls.length = 0;
+    t.show('the tray was asked for it');
+    t.state.bounds = { ...t.state.bounds, y: t.state.bounds.y + 37 };
+    settle(t);
+  };
+  const lowerTrip = t => {
+    t.hide();
+    t.state.bounds = { ...t.state.bounds, y: t.state.bounds.y - 37 };
+    comeUpLower(t);
+  };
+  const lower = build({ wayland: false });
+  lower.giveBounds({ x: 300, y: 220, width: 1000, height: 600 });
+  lower.state.bounds = { x: 300, y: 220, width: 1000, height: 600 };
+  comeUpLower(lower);
+  check('X11: one that is mapped a title bar lower than it was made is put back', [asked(lower), place(lower)],
+        [['show', 'setBounds 1000x600 at 300,220'], [300, 220, 1000, 600]]);
+  const trips = [];
+  for (let i = 0; i < 3; i++) { lowerTrip(lower); trips.push(asked(lower)); }
+  check('and from then on it is left where that window manager put it away', [trips, lower.state.bounds, place(lower)],
+        [[['show'], ['show'], ['show']], { x: 300, y: 220, width: 1000, height: 600 }, [300, 220, 1000, 600]]);
+  lower.state.bounds = { x: 700, y: 400, width: 1100, height: 500 };
+  lowerTrip(lower);
+  check('moved, it is back at the new place there too', [asked(lower), place(lower)],
+        [['show'], [700, 400, 1100, 500]]);
+  /* Down and up in one go: it is not where the window manager leaves it yet. */
+  lower.hide();
+  comeUpLower(lower);
+  check('put up before it was moved, it is asked for that much higher', [asked(lower), place(lower)],
+        [['setBounds 1100x500 at 700,363', 'show'], [700, 400, 1100, 500]]);
+  trip(lower);
+  check('one that then comes up where it is asked for is put back', [asked(lower), place(lower)],
+        [['show', 'setBounds 1100x500 at 700,400'], [700, 400, 1100, 500]]);
+  trip(lower);
+  check('and is asked for at its own place again', [asked(lower), place(lower)],
+        [['setBounds 1100x500 at 700,400', 'show'], [700, 400, 1100, 500]]);
+
+  /* Pushed down because there was no room for its title bar: nothing was learnt
+     about any other place from that. */
+  const top = up({ x: 300, y: 20, width: 1000, height: 600 });
+  trip(top, { y: 57 });
+  check('X11: a window pushed down from under the top of the screen is left there', [asked(top), place(top)],
+        [['setBounds 1000x600 at 300,20', 'show'], [300, 57, 1000, 600]]);
+  trip(top);
+  check('and is asked for there the next time', [asked(top), place(top)],
+        [['setBounds 1000x600 at 300,57', 'show'], [300, 57, 1000, 600]]);
 
   const wayland = up({ x: 0, y: 0, width: 1000, height: 600 }, true);
   trip(wayland);

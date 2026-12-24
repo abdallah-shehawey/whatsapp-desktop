@@ -602,37 +602,50 @@ const asGiven = now => {
  * bar off the height of a window that was tiled to one half of the screen. Not
  * for anything else that is different: that is the owner's doing, or the
  * decision of a window manager that places its windows itself.
+ *
+ * Mutter 51 takes a window down the same way and maps it the other way about:
+ * the place the window has is the one its title bar gets. So there a window that
+ * is left alone comes back where it was, and one that was given its place came
+ * up a title bar lower -- at every trip, and at every start, where it is made at
+ * the place it was left at. Nothing tells the two apart but the first window to
+ * go up: it is put back, and from then on the window is asked for as much higher
+ * as it came up lower.
  */
 const UP_AGAIN_MS = 100;
+let mapsLower = 0;
 const backToItsPlace = () => {
   if (!normalBounds || normalBounds.x === undefined) return;
+  const to = { ...normalBounds, y: normalBounds.y - mapsLower };
   const { x, y } = asGiven(win.getBounds());
   given = { asked: normalBounds, got: null, askAgain: true };
-  if (x !== normalBounds.x || y !== normalBounds.y) win.setBounds(normalBounds);
+  if (x !== to.x || y !== to.y) win.setBounds(to);
   setTimeout(() => { if (isAtItsOwn()) putBack(); }, UP_AGAIN_MS);
 };
 const putBack = () => {
   if (!given || given.got || !given.askAgain) return false;
+  const { asked } = given;
   const now = win.getBounds();
-  if (!isTitleBarOff(now, given.asked)) return false;
+  if (!isTitleBarOff(now, asked, electronScreen.getDisplayMatching(asked).workArea)) return false;
   given.askAgain = false;
+  if (isNear(now.height, asked.height)) mapsLower = Math.max(0, mapsLower + now.y - asked.y);
   debug.trace('window: up at %dx%d at %d,%d, a title bar off its place; put back', now.width, now.height,
               now.x, now.y);
-  win.setBounds(given.asked);
+  win.setBounds(asked);
   keepSoon();
   return true;
 };
 
-/* A title bar higher than it was, or a title bar shorter at the top, and the
-   same in everything else. */
+/* A title bar higher or lower than it was, or a title bar shorter at the top, and
+   the same in everything else. Lower only where there was room for the title bar
+   above it: with none, it was pushed down from under the top of the screen. */
 const TITLE_BAR_MAX = 80;
-const isTitleBarOff = (now, asked) => {
-  const near = (a, b) => Math.abs(a - b) <= ROUNDED_BY;
-  if (!near(now.x, asked.x) || !near(now.width, asked.width)) return false;
-  const higher = asked.y - now.y;
+const isNear = (a, b) => Math.abs(a - b) <= ROUNDED_BY;
+const isTitleBarOff = (now, asked, area) => {
+  if (!isNear(now.x, asked.x) || !isNear(now.width, asked.width)) return false;
+  const lower = now.y - asked.y;
   const shorter = asked.height - now.height;
-  return near(shorter, 0) ? !near(higher, 0) && higher > 0 && higher <= TITLE_BAR_MAX
-                          : near(shorter, -higher) && shorter > 0 && shorter <= TITLE_BAR_MAX;
+  if (!isNear(shorter, 0)) return isNear(shorter, lower) && shorter > 0 && shorter <= TITLE_BAR_MAX;
+  return !isNear(lower, 0) && Math.abs(lower) <= TITLE_BAR_MAX && asked.y - lower >= area.y - ROUNDED_BY;
 };
 
 /* What a window maximised on `display` goes back to: the size and the place it
