@@ -14,7 +14,7 @@ const KEY = 'whatsapp-desktop:warm-up';
 const stray = [];
 process.on('unhandledRejection', err => stray.push(err));
 
-const rig = ({ stored = null, booted = ['WAWebVoipInit'], loader = true, refuse = [], hang = [] } = {}) => {
+const rig = ({ stored = null, booted = ['WAWebVoipInit'], loader = true, refuse = [], hang = [], map = null, brings = {} } = {}) => {
   let clock = 0;
   let timers = [];
   const idles = [];
@@ -42,11 +42,13 @@ const rig = ({ stored = null, booted = ['WAWebVoipInit'], loader = true, refuse 
   };
   const action = { preloadChatMessagesAction: chat => { action.nativeCalls = (action.nativeCalls || 0) + 1; return Promise.resolve(chat); } };
   const registry = {
-    Bootloader: { getBootloadedComponents: () => bootloaded },
+    Bootloader: { getBootloadedComponents: () => bootloaded, ...(map ? { __debug: { componentMap: map } } : {}) },
     JSResource: name => ({
       load: () => {
         loads.push(name);
-        if (hang.includes(name)) return new Promise(() => {});
+        /* As WhatsApp's: a name it was never told of is filed, not refused. */
+        if (hang.includes(name) || (map && !map.has(name))) return new Promise(() => {});
+        for (const other of brings[name] || []) map.add(other);
         if (refuse.includes(name)) return Promise.reject(new Error('[INTERNAL ONLY] Bootloading module failed'));
         bootloaded.set(name, 1);
         return Promise.resolve({});
@@ -173,6 +175,28 @@ const rig = ({ stored = null, booted = ['WAWebVoipInit'], loader = true, refuse 
   await offline.advance(60000);
   assert.equal(offline.loads.length, 1, 'no answer stops the warm-up');
   assert.ok(offline.logs.some(line => /no answer/.test(line)));
+
+  /* A learned section this session has not met: nothing has told the loader of
+     it yet, so asking would get no answer, and that is not a line that is down.
+     It is passed over and everything behind it is still made ready... */
+  const learnedToday = names => ({ v: 1, seen: Object.fromEntries(names.map(name => [name, today])) });
+  const met = [...SEED.map(([name]) => name), 'WAWebNewChatFlow.react', 'WAWebForwardMessageFlow.react'];
+  const unmet = rig({ map: new Set(met),
+    stored: learnedToday(['WAWebStartChatContextModal.react', 'WAWebNewChatFlow.react', 'WAWebForwardMessageFlow.react']) });
+  unmet.showList();
+  await unmet.advance(60000);
+  assert.ok(!unmet.loads.includes('WAWebStartChatContextModal.react'), 'a section the loader does not know is not asked for');
+  assert.ok(unmet.loads.includes('WAWebNewChatFlow.react') && unmet.loads.includes('WAWebForwardMessageFlow.react'),
+    'and the ones behind it are made ready');
+  assert.ok(!unmet.logs.some(line => /no answer/.test(line)), 'nobody is told the line is down');
+  assert.ok('WAWebStartChatContextModal.react' in unmet.stored().seen, 'it stays remembered');
+  /* ...and it is made ready too once one of those has made it known. */
+  const brought = rig({ map: new Set(met), brings: { 'WAWebNewChatFlow.react': ['WAWebStartChatContextModal.react'] },
+    stored: learnedToday(['WAWebStartChatContextModal.react', 'WAWebNewChatFlow.react', 'WAWebForwardMessageFlow.react']) });
+  brought.showList();
+  await brought.advance(60000);
+  assert.equal(brought.loads[brought.loads.length - 1], 'WAWebStartChatContextModal.react', 'asked for last, now that it is known');
+  assert.ok(brought.logs.some(line => new RegExp(`^warm-up: ${SEED.length + 3} sections ready`).test(line)));
 
   /* The owner at work: the queue waits for quiet. */
   const busy = rig();
