@@ -1568,7 +1568,7 @@ const changeSetting = (key, value) => {
     shield.blurContacts = config.get('privacy.blur-contacts') !== false;
     applyShield();
   }
-  if (key.startsWith('shortcuts.')) wireGlobalKeys();
+  if (key.startsWith('shortcuts.')) wireGlobalKeys({ ask: key === 'shortcuts.global' && value === true });
   if (key.startsWith('behaviour.spellcheck')) for (const ses of allSessions()) applySpellcheck(ses);
   /* The media card is registered on a bus name, and a name is taken or it is
      not -- there is no half of it to change in place, so this is the one switch
@@ -3523,16 +3523,24 @@ const applySpellcheck = ses => {
  *
  * On a Wayland session the keys are asked of the desktop's portal instead --
  * see src/portal-keys.js for why a grab cannot work there, through XWayland or
- * not. The desktop asks the user once which keys they go on, and from then on
- * owns them: a key changed in the config afterwards opens the desktop's own
- * dialog, because that is where the binding lives. No portal for it, and the
- * keys are grabbed from X as before.
+ * not. The desktop asks the user which keys they go on, and owns them from then
+ * on. It is only asked from the switch in Settings: opened by itself, that
+ * question came back at every start for whoever had not said yes to it. No portal
+ * for it, or Plasma 5's that takes none, and the keys are grabbed from X as
+ * before.
  */
-const portalKeys = portal.waylandSession()
+const portalKeys = portal.waylandSession() && portal.desktopOf() !== 'Plasma 5'
   ? portal.create({ appId: APP_ID, file: path.join(app.getPath('userData'), 'global-keys.json'),
+                    parent: () => {
+                      const from = settingsWin && !settingsWin.isDestroyed() ? settingsWin : win;
+                      return !onWayland && from && !from.isDestroyed() && from.isVisible()
+                        ? `x11:${from.getNativeWindowHandle().readUInt32LE(0).toString(16)}` : '';
+                    },
+                    changed: bound => tellKeys(bound.length > 0),
                     log: line => console.log('%s', line) })
   : null;
 let portalBroken = false;
+let keysTurn = 0;
 
 const globalKeys = () => {
   if (config.get('shortcuts.global') === false) return [];
@@ -3563,42 +3571,71 @@ const globalKeys = () => {
   ].filter(one => one.accelerator);
 };
 
-const grabGlobalKeys = wanted => {
-  for (const one of wanted) {
-    try {
-      if (!globalShortcut.register(one.accelerator, one.run)) {
-        console.warn('keys: %s is already taken, so %s has no global key', one.accelerator, one.what);
-      }
-    } catch (err) {
-      console.warn('keys: %s is not a key this desktop understands (%s)', one.accelerator, err.message);
-    }
+/* Answers with whether any of them was free. */
+const grabGlobalKeys = wanted => wanted.filter(one => {
+  try {
+    if (globalShortcut.register(one.accelerator, one.run)) return true;
+    console.warn('keys: %s is already taken, so %s has no global key', one.accelerator, one.what);
+  } catch (err) {
+    console.warn('keys: %s is not a key this desktop understands (%s)', one.accelerator, err.message);
+  }
+  return false;
+}).length > 0;
+
+/* What the row in Settings shows: whether the keys work, which wanting them does
+   not say. They are named where the config is what they are on, and not where the
+   desktop has the last word about that. */
+let keysOn = false;
+let keysRefused = false;
+const globalKeysState = () => {
+  const desktops = !!portalKeys && !portalBroken;
+  return {
+    on: keysOn,
+    refused: keysRefused,
+    asks: desktops && portalKeys.asks,
+    /* Grabbed from X on a Wayland session, they are heard only while a window of an
+       X11 program has the focus. */
+    partly: !desktops && portal.waylandSession(),
+    change: desktops && keysOn && portalKeys.version >= 2,
+    keys: desktops ? [] : ['shortcuts.toggle', 'shortcuts.mute-call'].map(key => config.get(key)).filter(Boolean),
+  };
+};
+const tellKeys = (on, refused = false) => {
+  keysOn = on;
+  keysRefused = refused;
+  if (settingsWin && !settingsWin.isDestroyed()) {
+    settingsWin.webContents.send('settings:changed', { globalKeys: globalKeysState() });
   }
 };
 
-const wireGlobalKeys = () => {
+/* `ask` is for the switch in Settings alone: with it the desktop may put up a
+   window of its own. A later call has the last word, whichever is done first. */
+const wireGlobalKeys = async ({ ask = false } = {}) => {
+  const turn = ++keysTurn;
   globalShortcut.unregisterAll();
   const wanted = globalKeys();
-  if (!portalKeys || portalBroken) { grabGlobalKeys(wanted); return; }
-
-  if (!wanted.length) { portalKeys.close(); return; }
-  const asked = wanted.map(one => one.accelerator).join(', ');
-  portalKeys.bind(wanted).then(result => {
-    if (result.declined) {
-      console.log('keys: the desktop was asked for %s and the request was turned down', asked);
+  if (!wanted.length) {
+    if (portalKeys) portalKeys.close();
+    tellKeys(false);
+    return;
+  }
+  if (portalKeys && !portalBroken) {
+    try {
+      const bound = await portalKeys.bind(wanted, { ask });
+      if (turn !== keysTurn) return;
+      console.log(bound.length ? `keys: the desktop has ${bound.join(', ')} on a key`
+        : ask ? 'keys: the desktop gave no global keys'
+          : 'keys: the desktop has given no global keys, and is only asked for them from Settings');
+      tellKeys(bound.length > 0, ask && !bound.length);
       return;
+    } catch (err) {
+      console.warn('keys: no desktop portal for global keys (%s), so they are grabbed from X', err.message);
+      portalBroken = true;
+      if (turn !== keysTurn) return;
     }
-    console.log('keys: the desktop holds %s for this client', result.bound.join(', ') || 'none of them');
-    /* The desktop answers with the key it already has for an id, not the one
-       now written in the config -- so the change is made in its own dialog. */
-    if (result.changed) {
-      console.log('keys: %s in the config is not what the desktop was last asked for, so it is asked to change them', asked);
-      portalKeys.configure();
-    }
-  }).catch(err => {
-    console.warn('keys: no desktop portal for global keys (%s), so they are grabbed from X', err.message);
-    portalBroken = true;
-    grabGlobalKeys(globalKeys());
-  });
+  }
+  const free = grabGlobalKeys(wanted);
+  tellKeys(free, !free);
 };
 
 /* -------------------------------------------------------------- the shield */
@@ -4338,6 +4375,7 @@ const wireIpc = () => {
       autostart: autostart.isEnabled(),
       closeToTray: !!config.get('behaviour.close-to-tray'),
       minimizeToTray: !!config.get('behaviour.minimize-to-tray'),
+      globalKeys: globalKeysState(),
       rememberSize: config.get('window.remember-size') !== false,
       notifyEnabled: !!config.get('notifications.enabled'),
       notifySound: !!config.get('notifications.sound'),
@@ -4417,6 +4455,11 @@ const wireIpc = () => {
     if (!fromPanel(event)) return false;
     setAutostart(!!enable);
     return true;
+  });
+
+  /* The desktop's own dialog for the keys it holds. */
+  ipcMain.on('settings:change-keys', event => {
+    if (fromPanel(event) && portalKeys) portalKeys.configure();
   });
 
   /* Only a setting the client knows, with a value of its type -- see settable

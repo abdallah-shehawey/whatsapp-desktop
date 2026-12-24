@@ -86,10 +86,11 @@ Global shortcuts work even when the window isn't focused. They use
 [Electron's accelerator syntax](https://www.electronjs.org/docs/latest/api/accelerator).
 Leave a value empty to turn that shortcut off.
 
-On Wayland the desktop owns the keys, and keeps the ones you confirmed the first
-time. After you change one here, the next start opens the desktop's own dialog,
-where you set the new key. If your desktop doesn't have one, use its keyboard
-settings.
+On Wayland the desktop owns the keys, and gives them out only after you confirm
+them. Turn on **Global Shortcuts** in Settings (`Ctrl+,`), and it asks you once,
+suggesting the keys below. The client never asks by itself, at startup or at
+login. After that the keys are changed in the desktop's settings and not here:
+**Change** in the same row opens them, where the desktop allows it.
 
 | Key | Default | Description |
 |---|---|---|

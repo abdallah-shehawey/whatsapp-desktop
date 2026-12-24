@@ -40,7 +40,7 @@ a passcode lock and proper Arabic text.
 - **Fonts.** You can pick a family, size and style for Latin and another for Arabic. By default both follow the desktop font.
 - **Privacy.** `Ctrl+Alt+P` blurs messages and contacts. An optional passcode locks the window when it's idle or when the desktop locks, and notifications can hide message text.
 - **Calls and screen sharing.** The camera and microphone are allowed for WhatsApp only. On Wayland, you can share a window or the whole screen over PipeWire.
-- **Global shortcuts.** Show or hide the window and mute yourself in a call from anywhere. On Wayland these go through the desktop portal.
+- **Global shortcuts.** Show or hide the window and mute yourself in a call from anywhere. On Wayland the desktop has to give the keys, so you turn them on in Settings.
 - **Media keys.** Voice notes show up as a media player (MPRIS), so headset buttons control them.
 - **Smooth.** Scrolling runs on the GPU and animations run on the compositor, so it moves more smoothly than a browser tab. To speed up the first chat, a hidden account can briefly open and close its own **Message yourself** thread once per session. It skips this step if the thread is missing, unread, archived or locked.
 - **Update notices.** It checks GitHub once a day and tells you when a new version is out. Your package manager does the actual update.
@@ -123,7 +123,7 @@ To remove it, run `make uninstall`.
 | `Super+Alt+W` | Show or hide the window (global) |
 | `Super+Alt+M` | Mute or unmute your microphone in a call (global) |
 
-You can change the global shortcuts in the `[shortcuts]` section of the config file. On Wayland they belong to the desktop: it asks you to confirm them the first time you start the client, and opens its own dialog when you change them later.
+On X11 the global shortcuts work from the start, and you can change them in the `[shortcuts]` section of the config file. On Wayland they belong to the desktop: turn on **Global Shortcuts** in Settings, and confirm the keys in the dialog your desktop opens. The client never opens that dialog by itself.
 
 ## Configuration
 
