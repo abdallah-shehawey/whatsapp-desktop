@@ -157,7 +157,8 @@ assert.doesNotMatch(shipped, /span\[title\]\[dir\]:dir\(/);
    sits in its box; `direction` or `unicode-bidi` on a name would be this client
    deciding which way a name reads, which is WhatsApp's answer to give. */
 assert.doesNotMatch(list.slice(0, list.indexOf('}')), /direction:|unicode-bidi:/);
-assert.doesNotMatch(list.slice(list.indexOf(':dir(rtl)')), /direction:|unicode-bidi:/);
+const mirrored = list.slice(list.indexOf(':dir(rtl)'));
+assert.doesNotMatch(mirrored.slice(0, mirrored.indexOf('}')), /direction:|unicode-bidi:/);
 
 /* The chat list is only one of those columns. The same names are listed again
    in the forward picker, on the Status tab, under New chat and in the search
@@ -259,6 +260,101 @@ outweighs(inDrawer[3], BODY + ' > span');
    way a name or a bio reads is WhatsApp's answer to give, not this sheet's. */
 const wide = shipped.slice(shipped.indexOf('[data-testid="cell-frame-title"] span[dir]'));
 assert.doesNotMatch(wide.slice(0, wide.indexOf('}')), /direction:|unicode-bidi:/);
+
+/* The icon of a contact, a photo or a place touches its words, on the side they
+   begin at: the right of Arabic, the left of English. WhatsApp draws the two
+   together in four places and parted them in each, by 222 to 395px in the line
+   under a chat's name and by 625 in the banner of a pinned message. */
+const iconRules = shipped.slice(shipped.indexOf('[data-testid="last-msg-status"]'),
+  shipped.indexOf('#main div.copyable-text[data-pre-plain-text]'))
+  .split('}').slice(0, -1).map(rule => rule.split('{'))
+  .map(([selectors, body]) => ({ selectors: selectors.trim().split(',\n'), body: body.trim() }));
+const told = selector => {
+  const rules = iconRules.filter(rule => rule.selectors.includes(selector)).map(rule => rule.body);
+  assert.ok(rules.length, `no rule for ${selector}`);
+  return rules.join('\n');
+};
+const orderOf = selector => Number(/(?:^|\s)order: (-?\d+) !important;/.exec(told(selector))[1]);
+const SYMBOL = '[data-testid="chat-msg-symbol"]';
+const KINDS = [SYMBOL, '[data-testid="chat_list_last_msg_media_thumb"]'];
+const KIND = `:is(${KINDS.join(', ')})`;
+const STATUS = '[aria-hidden="true"]';
+const REACTED = 'span:first-child:not([class], [dir])';
+const ARABIC = '[dir]:dir(rtl)';
+const LINE = '[data-testid="last-msg-status"]';
+const inLine = part => `${LINE}:dir(ltr) > ${part}`;
+/* From the left, in an English interface: the words, the icon of their kind,
+   and outside it the icon of a reply to a status. The ticks and the sender keep
+   the order they had, before all of them. */
+for (const kind of KINDS) {
+  const icon = inLine(`${kind}:has(~ ${ARABIC}:last-child)`);
+  assert.strictEqual(orderOf(icon), 1);
+  /* The 3px to the words are a margin at the icon's inline end, so an icon that
+     goes over to the other side turns round as well. */
+  assert.match(told(icon), /direction: rtl !important/);
+}
+assert.strictEqual(orderOf(inLine(`${STATUS}:not(${REACTED} ~ *):has(~ ${ARABIC}:last-child)`)), 2);
+/* An Arabic caption is at the left, beside the ticks, and used to fill the rest
+   of the line: the icon after it would have been at the far end. */
+for (const words of [`:is(${KIND}, ${STATUS}) ~ [dir="rtl"]:last-child`, `${REACTED} ~ ${KIND} ~ ${ARABIC}:last-child`]) {
+  assert.match(told(inLine(words)), /flex-grow: 0 !important;\s+width: auto !important/);
+}
+/* "You reacted to:" and then quote marks round the icon and the words. The first
+   mark is bare text, which no rule can move from 0, so all that stands before it
+   is under 0: the sentence, the words, their icon, the icon of a status. */
+for (const kind of KINDS) {
+  const before = [REACTED, `${REACTED} + span`, `${REACTED} ~ ${KIND} ~ ${ARABIC}:last-child`,
+    `${REACTED} ~ ${kind}:has(~ ${ARABIC}:last-child)`,
+    `${REACTED} ~ ${STATUS}:has(+ ${KIND} ~ ${ARABIC}:last-child)`].map(part => orderOf(inLine(part)));
+  assert.strictEqual(before[0], before[1], 'the sentence and the space after it stay together');
+  for (let i = 2; i < before.length; i += 1) assert.ok(before[i - 1] < before[i], `${before}`);
+  assert.ok(before.at(-1) < 0, `${before}`);
+}
+/* The banner of a pinned message: the words, the icon, and a photo's small
+   picture, which stays at the far end. The room for the menu goes from between
+   the icon and the words to the side the menu is on. */
+const PINNED = '[data-testid="conversation-subheader"]';
+const pinned = [`${SYMBOL} + ${ARABIC}`, `${SYMBOL}:has(+ ${ARABIC})`, `${SYMBOL} + ${ARABIC} + div`]
+  .map(part => `${PINNED}:dir(ltr) ${part}`);
+assert.deepStrictEqual(pinned.map(orderOf), [1, 2, 3]);
+assert.match(told(pinned[1]), /margin-right: auto !important/);
+const room = `${PINNED}:dir(ltr) :not([data-testid]) > `;
+assert.match(told(`${room}${SYMBOL}:has(+ ${ARABIC})`), /padding-right: 28px !important/);
+assert.match(told(pinned[0]), /padding: 0 !important/);
+outweighs(pinned[0], `${room}[dir="rtl"]`);
+/* A quoted name reads from the right whole, icon and words. A caption's box has
+   a dir of its own, which is right, and is not touched. */
+for (const box of ['[data-testid="quoted-message"] [role="button"]', 'footer [data-testid="quoted-message"] div']) {
+  assert.strictEqual(told(`${box}:not([dir]):has(> ${SYMBOL} + .quoted-mention[dir="auto"]:dir(rtl))`), 'direction: rtl !important;');
+}
+/* The names on the cards go where the picture is, at the interface's side. */
+for (const name of ['[data-testid="vcard-msg"] .selectable-text[dir="auto"]',
+  '[data-testid="msg-container"] [role="button"][title] > div + div > div[dir="auto"]',
+  '[data-testid="document-thumb-details"] span[dir="auto"]']) {
+  assert.strictEqual(told(name), 'text-align: -webkit-match-parent !important;');
+}
+for (const name of ['[data-testid="event-creation-msg"] button .selectable-text[dir="auto"]',
+  '[data-testid="sharable_event_invite_icon"] + div > .selectable-text[dir="auto"]']) {
+  assert.strictEqual(told(name), 'width: fit-content !important;');
+}
+for (const { selectors, body } of iconRules) {
+  for (const selector of selectors) {
+    /* An Arabic interface has every icon at the right already: nothing is moved
+       there, only words that went to the far side of their line. */
+    if (/(?:^|\s)order:/.test(body)) assert.match(selector, /^\[data-testid="[\w-]+"\]:dir\(ltr\) /);
+    /* The page's own rules are answered, and this sheet is at user origin. */
+    for (const line of body.split('\n')) assert.match(line, / !important;$/);
+    if (!selector.includes(':has(')) continue;
+    /* :has() is asked of an icon or a button by its own attribute, or inside the
+       composer: never of a row, of any div, or behind an :is(), all of which are
+       tried on every element of the page. */
+    let plain = selector;
+    while (/\([^()]*\)/.test(plain)) plain = plain.replace(/\([^()]*\)/g, '');
+    const subject = plain.split(/[\s>~+]+/).at(-1);
+    assert.ok(selector.startsWith('footer ') || /^\[(?:data-testid|aria-hidden|role)=/.test(subject), selector);
+    assert.doesNotMatch(subject, /last-msg-status|conversation-subheader/);
+  }
+}
 
 /* There is no size knob for the conversation's own text any more. It was
    `view.chat-font-size`, it was a percentage that belonged to neither script

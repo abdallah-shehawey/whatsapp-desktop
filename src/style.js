@@ -366,7 +366,7 @@ ${BODY} li::before {
  * box goes back to the inline WhatsApp drew, where the icon and the words share
  * a line and the parent's own ellipsis cuts it. Nothing is said about direction
  * there -- what such a preview holds is a duration or the word "Video", which
- * has none to take.
+ * has none to take. The name of a contact or a place has one: see QUOTE_ICON.
  *
  * It is spelled out of BODY rather than written short, and that is not tidiness:
  * both rules are important and in the same sheet, so the one that wins is the
@@ -637,6 +637,172 @@ ${IN_DRAWER} ${BODY}[data-testid*="-read-only"]:not([data-testid*="description"]
 ${GROUP_CARD},
 ${GROUP_CARD} > span {
   text-align: -webkit-match-parent !important;
+}`;
+
+/*
+ * The icon of a contact, a photo or a place, and the words it goes with.
+ *
+ * The line under a chat's name is a flex box that runs the way the interface
+ * does: the icon, then the words, which fill what is left of it. An Arabic name
+ * sent as a contact went to the right margin and left its icon alone at the
+ * other one: "حط الايقونه بتاعه انه جهه اتصال جنب الكلام يعني لو الاسم عربي ...
+ * الايقونه تكون معاها ع اليمين ولو الاسم انجليزي الايقونه تكون معاها علي الشمال".
+ * So an icon touches its words, on the side they begin at: the right of Arabic
+ * ones, the left of English ones.
+ *
+ * WhatsApp keeps words beside their icon by aligning them to their END when they
+ * read against the interface, and it asks the text of the message which way they
+ * read. The name of a contact or of a place is not such a text, nor is a line of
+ * WhatsApp's own ("صورة", "ملصق", "تم حذف هذه الرسالة"): those get dir="auto" and
+ * count as left to right. So in an English interface an Arabic name is at its
+ * start, which is the far side, and in an Arabic one every Arabic word of that
+ * sort is at its end, which is the far side again. Measured on WhatsApp's own
+ * rows, 30 with an icon, in both languages: 222 to 395px between the two in a
+ * line of 442, where 3 are meant.
+ *
+ * Those words stand at the right in either interface. A caption, a file's name
+ * and a question are texts and get dir="rtl"; they stay where WhatsApp puts
+ * them, beside the ticks or the sender, and only give up the room they do not
+ * use, so that an icon after them is beside them. In an English interface the
+ * icon goes after the words and takes their direction with it, because the 3px
+ * between the two are a margin at its inline end. An Arabic one has it at the
+ * right already. A reply to a status has an icon for that as well, outside the
+ * other one, and it stays outside.
+ *
+ * Who reacted or voted is the same line with a sentence before it, and the icon
+ * and the words in quotes. The opening mark is text with no element around it,
+ * a flex item no rule can name, so its order is 0 for good; the closing one is
+ * at the end of the words, the left of Arabic ones. So the sentence, the words
+ * and the icon go in front of the first mark, and the two close round them. With
+ * no icon for its kind WhatsApp has both marks right, and leaves nothing to do.
+ *
+ * :has() is asked of the icons, of which a page has few, never of a row or of any
+ * div: see src/privacy.js for what that costs. Each icon is spelled out, and not
+ * one :is() for them all, which is tried on every element there is and took more
+ * than twice as long.
+ */
+const LINE = '[data-testid="last-msg-status"]';
+const SYMBOL = '[data-testid="chat-msg-symbol"]';
+const THUMB = '[data-testid="chat_list_last_msg_media_thumb"]';
+const KIND = `:is(${SYMBOL}, ${THUMB})`;
+const STATUS = '[aria-hidden="true"]';
+const REACTED = 'span:first-child:not([class], [dir])';
+const ARABIC = '[dir]:dir(rtl)';
+const PREVIEW_ICON = `
+${LINE} > [dir="auto"]:dir(rtl):last-child {
+  text-align: right !important;
+}
+${LINE}:dir(ltr) > ${SYMBOL}:has(~ ${ARABIC}:last-child),
+${LINE}:dir(ltr) > ${THUMB}:has(~ ${ARABIC}:last-child) {
+  order: 1 !important;
+  direction: rtl !important;
+}
+${LINE}:dir(ltr) > ${STATUS}:not(${REACTED} ~ *):has(~ ${ARABIC}:last-child) {
+  order: 2 !important;
+  direction: rtl !important;
+}
+${LINE}:dir(ltr) > :is(${KIND}, ${STATUS}) ~ [dir="rtl"]:last-child,
+${LINE}:dir(ltr) > ${REACTED} ~ ${KIND} ~ ${ARABIC}:last-child {
+  flex-grow: 0 !important;
+  width: auto !important;
+}
+${LINE}:dir(ltr) > ${REACTED},
+${LINE}:dir(ltr) > ${REACTED} + span {
+  order: -4 !important;
+}
+${LINE}:dir(ltr) > ${REACTED} ~ ${KIND} ~ ${ARABIC}:last-child {
+  order: -3 !important;
+}
+${LINE}:dir(ltr) > ${REACTED} ~ ${SYMBOL}:has(~ ${ARABIC}:last-child),
+${LINE}:dir(ltr) > ${REACTED} ~ ${THUMB}:has(~ ${ARABIC}:last-child) {
+  order: -2 !important;
+}
+${LINE}:dir(ltr) > ${REACTED} ~ ${STATUS}:has(+ ${KIND} ~ ${ARABIC}:last-child) {
+  order: -1 !important;
+  direction: rtl !important;
+}`;
+
+/*
+ * The same icon in a quoted message, above a reply and over the composer. There
+ * the icon and the words are one line of text, and it runs the way the box
+ * around them says: dir="rtl" for an Arabic caption, which has its icon at the
+ * right, and nothing at all for a name, which had it at the left. So the box of
+ * an Arabic name runs from the right too, and a place's second line comes under
+ * its first.
+ *
+ * That box is a button in a conversation and a plain div over the composer, and
+ * each is asked for by what it is. One rule for any div is simpler and takes
+ * 1.9ms of a 60ms recalculation, against 0.2 for the two (25,000 elements).
+ */
+const QUOTED_NAME = `:not([dir]):has(> ${SYMBOL} + .quoted-mention[dir="auto"]:dir(rtl))`;
+const QUOTE_ICON = `
+[data-testid="quoted-message"] [role="button"]${QUOTED_NAME},
+footer [data-testid="quoted-message"] div${QUOTED_NAME} {
+  direction: rtl !important;
+}`;
+
+/*
+ * And in the banner of a pinned message, a flex row again: the sender in a
+ * group, the icon, the words, and a small picture at the far end for a photo.
+ * An Arabic name was 625px away from its icon in a banner of 774. An Arabic
+ * caption was 31px away, because the words end in 28px of room for the menu that
+ * comes up at the end of the banner, and Arabic words end where their icon is.
+ * So the icon goes to the right of the words, and the room to the side the menu
+ * is on, for words with no icon as well: Arabic ones began 28px further in than
+ * English ones.
+ *
+ * A channel's banner keeps that room on the row, the only one of the two rows
+ * with a data-testid, and there it is right. A dozen other banners are drawn in
+ * the same box, and none of them gives its words a direction.
+ */
+const PINNED = '[data-testid="conversation-subheader"]';
+const PINNED_ICON = `
+${PINNED}:dir(ltr) ${SYMBOL} + ${ARABIC} {
+  order: 1 !important;
+  flex-grow: 0 !important;
+  width: auto !important;
+  padding: 0 !important;
+}
+${PINNED}:dir(ltr) ${SYMBOL}:has(+ ${ARABIC}) {
+  order: 2 !important;
+  direction: rtl !important;
+  margin-right: auto !important;
+}
+${PINNED}:dir(ltr) ${SYMBOL} + ${ARABIC} + div {
+  order: 3 !important;
+}
+${PINNED}:dir(ltr) :not([data-testid]) > ${SYMBOL}:has(+ ${ARABIC}),
+${PINNED}:dir(ltr) :not([data-testid]) > [dir="rtl"] {
+  padding-left: 0 !important;
+  padding-right: 28px !important;
+}
+${PINNED}:dir(rtl) ${SYMBOL} + ${ARABIC} {
+  text-align: right !important;
+}
+${PINNED}:dir(rtl) :not([data-testid]) > [dir="ltr"],
+${PINNED}:dir(rtl) :not([data-testid]) > ${SYMBOL} + [dir]:dir(ltr) {
+  padding-right: 0 !important;
+  padding-left: 28px !important;
+}`;
+
+/*
+ * And the name on a card in the conversation: of a contact, of several, of a
+ * file, of an event. The picture is where the card begins and the name went by
+ * its own words, so an Arabic one was at the far side of the card in an English
+ * interface; a file's is at the END of its words, so there it was an Arabic
+ * interface that parted the two. Each goes to the interface's side, as the
+ * names in a list do. An event's can take two lines, and those keep the side
+ * they read from: it is the box round them that shrinks and moves over.
+ */
+const CARD_NAME = `
+[data-testid="vcard-msg"] .selectable-text[dir="auto"],
+[data-testid="msg-container"] [role="button"][title] > div + div > div[dir="auto"],
+[data-testid="document-thumb-details"] span[dir="auto"] {
+  text-align: -webkit-match-parent !important;
+}
+[data-testid="event-creation-msg"] button .selectable-text[dir="auto"],
+[data-testid="sharable_event_invite_icon"] + div > .selectable-text[dir="auto"] {
+  width: fit-content !important;
 }`;
 
 /*
@@ -1230,8 +1396,8 @@ html {
  */
 const build = ({ fontSize, chatCards }, before) => {
   const rules = [CONVERSATION_SCROLL, DRAWER_MOTION, PANEL_MOUNT, SETTINGS_PANEL, TOOLTIP,
-    ARABIC_CLIP, STORY_REPLY, MESSAGE_BIDI, DRAWER_TEXT, BUBBLE_MIN, ICON_FIT, RAIL_ANCHOR,
-    SCREEN_CLIP];
+    ARABIC_CLIP, STORY_REPLY, MESSAGE_BIDI, DRAWER_TEXT, PREVIEW_ICON, QUOTE_ICON, PINNED_ICON,
+    CARD_NAME, BUBBLE_MIN, ICON_FIT, RAIL_ANCHOR, SCREEN_CLIP];
 
   /* Switched off is switched OUT, not overridden: see the note on CHAT_CARDS.
      This is also why the sheet still takes what the last one said -- turning
