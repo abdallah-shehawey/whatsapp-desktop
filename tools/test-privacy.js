@@ -272,6 +272,19 @@ checkPage('contact info keeps its labels, and not the name, the number or the pi
     <span class="selectable-text"><span>+20 100 000 0000</span></span>
     <button><span>Media, links and docs</span></button><div data-testid="media-canvas" alt="one of the pictures"/>
     <button><span>Block</span></button></div>`), ['Contact info', 'Media, links and docs', 'Block']);
+checkPage('and one who goes by a username: the name, and the number under a title of its own', app(`
+  <div data-testid="drawer-right"><header><span>Contact info</span></header><section>
+    <span data-testid="contact-info-subtitle selectable-text" dir="auto">Mega M.</span>
+    <div data-testid="contact-info-secondary-title"><span data-testid="selectable-text" dir="auto"><span>@mega</span></span></div></section>
+    <section><div><div><div data-testid="section-phone-number"><div><div><span>Phone number</span></div></div></div>
+      <div><div><span>+20 100 000 0000</span></div></div></div></div></section></div>`), ['Contact info', 'Phone number']);
+checkPage('Status: whose, and what there is of it, the user\'s own too', app(`
+  <div data-testid="drawer-left"><header><h1>Status</h1></header>
+    <div data-testid="status-header"><div data-testid="status-thumbnail"><div alt="the one put up yesterday"/></div>
+      <div><span>My status</span><span>Yesterday at 3:19 PM</span></div></div>
+    <div role="listitem"><div data-testid="status-row-cell"><div data-testid="status-thumbnail" alt="hers"/>
+      <span dir="auto" title="Mega">Mega</span><span>Today at 9:02 AM</span></div></div></div>`),
+  ['Status', 'My status', 'Yesterday at 3:19 PM']);
 checkPage('"Forward to", over the page: the button stays, the people do not', app(`
   <span><div aria-modal="true"><h1>Forward message to</h1><div role="listitem"><div data-testid="cell-frame-container">
     ${FACE}<span dir="auto" title="Omar">Omar</span></div></div><button><span>Send</span></button></div></span>`),

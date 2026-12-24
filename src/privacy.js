@@ -156,13 +156,19 @@ const SAID = [
 const WHO = [
   [ROW, ['span[title]', 'span[dir]', ...byId('cell-frame-title', 'last-msg-status')], 7, ROW],
   [ASIDE, ['span[title]', 'span[dir]', 'span.selectable-text'], 7, LINE],
+  /* The number of somebody who goes by a username: it stands in a section of
+     its own, under a title that has the mark. */
+  [ASIDE, ['[data-testid="section-phone-number"] + div'], 7, LINE],
   [PERSON, ['span[title]', 'span[dir]'], 7, PERSON],
   ['header', ['span[title]', 'span[dir]'], 7, 'header'],
   /* The chat that "View replies" is about, on a line under the title. */
   ['[aria-modal="true"] header + div', ['> span'], 7],
   [NOTICE, ['span[dir]'], 7, NOTICE],
   [ROW, [...FACE, ...byId('chat_list_last_msg_media_thumb')], 10, ROW],
-  [ASIDE, [...FACE, ...byId('status-row-cell')], 10, LINE],
+  /* The user's own status is no row like the others, and its picture is the
+     background of a box. */
+  [ASIDE, [...FACE, ...byId('status-row-cell'),
+    '[data-testid="status-header"] [data-testid="status-thumbnail"]'], 10, LINE],
   [PERSON, FACE, 10, PERSON],
   ['header', FACE, 10, 'header'],
   [PHOTO, ['img', 'video'], 32],
