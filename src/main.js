@@ -3056,12 +3056,13 @@ const storeActive = (page, chatId) => {
    events above are the whole story while the client is listening; this is for
    the spell where it was not -- a laptop out of suspend, a socket that dropped
    and came back -- where the only thing that can be trusted is the answer now.
-   Only this page's banners: the other accounts answer for their own. */
+   A chat it does not name is one WhatsApp has not put up yet, and its banners
+   stay. Only this page's banners: the other accounts answer for their own. */
 const storeUnread = (page, map) => {
   if (!banners || !map || typeof map !== 'object') return;
   for (const key of banners.keys()) {
     const chat = chatOfKey(page, key);
-    if (chat !== null) storeRead(page, chat, Number(map[chat]) || 0);
+    if (chat !== null && Object.hasOwn(map, chat)) storeRead(page, chat, Number(map[chat]) || 0);
   }
 };
 

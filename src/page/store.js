@@ -1817,7 +1817,7 @@ const start = ({ send, log, fetchAvatar, faceFor, onReactions = () => {}, readCh
        optimistic count drops to nothing and `unreadCount` does not move. The
        title listens to exactly this, and to chats coming and going. */
     chats.on('change:showUnreadInTitle', recount);
-    chats.on('add', recount);
+    chats.on('add', () => { recount(); sayUnread(); });
     chats.on('remove', recount);
 
     /* The conversation on screen, as WhatsApp itself understands it. This
@@ -1949,19 +1949,28 @@ const start = ({ send, log, fetchAvatar, faceFor, onReactions = () => {}, readCh
     } catch (e) { return ''; }
   };
 
-  /* Every chat that still has something waiting, so the app can take down what
-     is no longer unread after a spell where it was not listening -- a laptop
-     coming out of suspend, or a socket that dropped. */
+  /* What is waiting in every chat WhatsApp has here, so the app can take down
+     what was read after a spell where it was not listening -- a page that was
+     loaded again, a laptop coming out of suspend. A chat with nothing waiting is
+     named as well, because one that is left out says nothing: WhatsApp puts its
+     list up in pieces, a screenful of chats on a reload and the rest 170ms
+     behind, and a chat of the second piece has not been read for being late. */
   const unreadNow = () => {
     if (!S) return null;
     const out = {};
     try {
-      for (const chat of S.chats.getModelsArray()) {
-        const waiting = waitingIn(chat);
-        if (waiting > 0) out[widOf(chat.id)] = waiting;
-      }
+      for (const chat of S.chats.getModelsArray()) out[widOf(chat.id)] = Math.max(0, waitingIn(chat));
     } catch (e) { return null; }
     return out;
+  };
+
+  /* So it is said again when the rest is there -- while the store is settling
+     and no longer. Nothing is announced until then, and what is announced after
+     it can be about a chat with nothing unread: a reaction is. */
+  let unreadTimer = 0;
+  const sayUnread = () => {
+    if (unreadTimer || Date.now() - liveAt >= SETTLE_MS) return;
+    unreadTimer = setTimeout(() => { unreadTimer = 0; send('store-unread', unreadNow()); }, 250);
   };
 
   /* ---------------------------------------------------------------- start */

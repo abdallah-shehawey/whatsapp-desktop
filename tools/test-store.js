@@ -94,9 +94,25 @@ const run = async ({ withGetter }) => {
   check('and the tray clears once everything shown is read',
         counts().pop(), { chats: 0, messages: 0 });
   /* The map banners are withdrawn against counts what the rows show too; the
-     archived chat is still unread, it is only left off the tray. */
+     archived chat is still unread, it is only left off the tray. The read ones
+     are in it, or there would be no telling them from the ones not there yet. */
   check('the withdrawal map reads the same counts as the rows', store.unreadNow(),
-        { 'old@c.us': 4 });
+        { 'broadcast-like@c.us': 0, 'friend@c.us': 0, 'old@c.us': 4, 'team@g.us': 0 });
+
+  /* WhatsApp puts its list up in pieces, and the store is there for the first. */
+  const maps = () => sent.filter(([channel]) => channel === 'store-unread').map(([, map]) => map);
+  check('what is unread is said as the store comes up', maps().length, 1);
+  chats.models.push(chat('later@c.us', { unreadCount: 2, optimistic: 2 }), chat('last@c.us', { optimistic: 0 }));
+  for (const late of chats.models.slice(-2)) chats.trigger('add', late);
+  await wait(400);
+  check('and once more for the rest of the list', maps().slice(1).map(map => [map['later@c.us'], map['last@c.us']]), [[2, 0]]);
+  const realNow = Date.now;
+  Date.now = () => realNow() + 10000;
+  chats.models.push(chat('new@c.us', { optimistic: 0 }));
+  chats.trigger('add', chats.models[chats.models.length - 1]);
+  await wait(400);
+  Date.now = realNow;
+  check('but not for a chat that is new', maps().length, 2);
   delete require.cache[require.resolve('../src/page/store.js')];
 };
 

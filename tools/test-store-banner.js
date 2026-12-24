@@ -117,6 +117,30 @@ check('a reaction', announce({ why: 'reaction', emoji: '\u{1F44D}', about: 'hola
 check('a locked chat', announce({ locked: true }).body, 'Mensaje nuevo');
 check('and the words a person wrote are left alone', announce({ text: 'Photo' }).body, 'Photo');
 
+/* What a page says is waiting, once it has been loaded again: the banners of a
+   chat read in the meantime come down, those of one it has not named yet stay,
+   and so do another account's. */
+{
+  const up = new Map([['read@c.us', 2], ['partly@c.us', 3], ['late@c.us', 1], ['other/read@c.us', 1]]);
+  const work = {
+    console: { log() {} }, Number, Object, Map,
+    tagged: (_, chat) => chat,
+    chatOfKey: (_, key) => (key.startsWith('other/') ? null : key),
+    banners: {
+      keys: () => [...up.keys()], countFor: key => up.get(key) || 0,
+      trim: (key, keep) => { const gone = Math.max(0, up.get(key) - keep); up.set(key, up.get(key) - gone); return gone; },
+    },
+  };
+  vm.runInNewContext(slice('const storeRead = (page, chatId, unread) =>', '/* The conversation on screen.') + '\n' +
+    slice('const storeUnread = (page, map) =>', '/* Whether the store') +
+    '\nglobalThis.said = storeUnread;', work, { filename: 'main.js (what is unread)' });
+  work.said({ id: 'main', chatTitles: new Map() }, { 'read@c.us': 0, 'partly@c.us': 1, 'quiet@c.us': 0 });
+  check('read while the page was away: its banners come down', up.get('read@c.us'), 0);
+  check('read in part: the newest stays', up.get('partly@c.us'), 1);
+  check('a chat the page has not put up yet keeps its own', up.get('late@c.us'), 1);
+  check('and another account answers for itself', up.get('other/read@c.us'), 1);
+}
+
 if (failures) {
   console.log(`\n${failures} store banner check(s) failed`);
   process.exit(1);
