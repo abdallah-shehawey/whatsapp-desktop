@@ -105,8 +105,9 @@ const setupRequest = cookie => {
   return out;
 };
 
-const OP = { GET_WINDOW_ATTRIBUTES: 3, CONFIGURE_WINDOW: 12, INTERN_ATOM: 16,
-             GET_PROPERTY: 20, GET_SELECTION_OWNER: 23, QUERY_POINTER: 38, GET_INPUT_FOCUS: 43 };
+const OP = { CHANGE_WINDOW_ATTRIBUTES: 2, GET_WINDOW_ATTRIBUTES: 3, CONFIGURE_WINDOW: 12, GET_GEOMETRY: 14,
+             QUERY_TREE: 15, INTERN_ATOM: 16, CHANGE_PROPERTY: 18, GET_PROPERTY: 20, GET_SELECTION_OWNER: 23,
+             QUERY_POINTER: 38, GET_INPUT_FOCUS: 43 };
 /* The five mouse buttons, in the state a pointer is answered with. */
 const BUTTONS = 0x1f00;
 const VIEWABLE = 2;
@@ -114,6 +115,13 @@ const CONFIGURE_X = 0x1;
 const CONFIGURE_Y = 0x2;
 const CONFIGURE_WIDTH = 0x4;
 const CONFIGURE_HEIGHT = 0x8;
+const BACKGROUND_PIXEL = 0x2;
+/* Atoms the protocol itself numbers, and the two bits of the first property that
+   say who chose the window's place: its owner, or the program. */
+const WM_NORMAL_HINTS = 40;
+const WM_SIZE_HINTS = 41;
+const OWNERS_PLACE = 0x1;
+const PROGRAMS_PLACE = 0x4;
 
 const request = (opcode, data, words) => {
   const out = Buffer.alloc(4 + words.length * 4);
@@ -287,14 +295,29 @@ const waitForXSettings = async ({ display, within = 5000, every = 40 } = {}) => 
   }
 };
 
-/* A ConfigureWindow, which goes to the window manager. Nothing comes back for
-   one but an error, so a round trip follows it: an error for it -- the window
-   gone in between -- has arrived by the time it is asked about. */
-const configure = async (connection, xid, mask, values) => {
-  const sent = connection.send(request(OP.CONFIGURE_WINDOW, 0, [xid, mask, ...values]));
+/* A request that nothing comes back for but an error, so a round trip follows
+   it: an error for it -- the window gone in between -- has arrived by the time it
+   is asked about. */
+const tell = async (connection, opcode, words) => {
+  const sent = connection.send(request(opcode, 0, words));
   await connection.ask(request(OP.GET_INPUT_FOCUS, 0, []));
   const error = connection.errors.get(sent);
   if (error) throw error;
+};
+
+/* A ConfigureWindow, which goes to the window manager. */
+const configure = (connection, xid, mask, values) =>
+  tell(connection, OP.CONFIGURE_WINDOW, [xid, mask, ...values]);
+
+/* Whether the window says that its place was chosen for it. */
+const sayPlaced = async (connection, xid, placed) => {
+  const reply = await connection.ask(request(OP.GET_PROPERTY, 0, [xid, WM_NORMAL_HINTS, WM_SIZE_HINTS, 0, 18]));
+  const count = reply[1] === 32 ? reply.readUInt32LE(16) : 0;
+  if (!count) return;
+  const [flags, ...rest] = Array.from({ length: count }, (_, i) => reply.readUInt32LE(32 + i * 4));
+  const said = placed ? flags | PROGRAMS_PLACE : flags & ~(OWNERS_PLACE | PROGRAMS_PLACE);
+  if (said !== flags)
+    await tell(connection, OP.CHANGE_PROPERTY, [xid, WM_NORMAL_HINTS, WM_SIZE_HINTS, 32, count, said, ...rest]);
 };
 
 /*
@@ -311,10 +334,19 @@ const configure = async (connection, xid, mask, values) => {
  * came up maximised. One that did not is left alone: resizing it would be
  * resizing a window the owner is looking at.
  *
+ * `anywhere` is for GNOME. There a window that says its place was chosen is
+ * un-maximised to the corner of the screen, the first time, and moved to its own
+ * place after -- and the picture of the maximised window that GNOME fades out
+ * goes to the corner all the same, with the window coming up elsewhere. One that
+ * says nothing of its place goes to the middle, as a new window does, which is
+ * near enough to anybody's own for the picture to be over it. It is not for longer
+ * than the window is maximised: see saysPlaced.
+ *
  * Answers what became of it: 'sent', or 'not maximised' when the window was up
  * and not maximised, or 'not up' when it never got there in `within` ms.
  */
-const sizeToUnmaximiseTo = async (xid, width, height, { display, within = 3000, every = 40 } = {}) => {
+const sizeToUnmaximiseTo = async (xid, width, height,
+                                  { display, within = 3000, every = 40, anywhere = false } = {}) => {
   const connection = await connect(display);
   try {
     const atom = async name => (await connection.ask(internAtom(name))).readUInt32LE(8);
@@ -331,11 +363,57 @@ const sizeToUnmaximiseTo = async (xid, width, height, { display, within = 3000, 
         const atoms = new Set(Array.from({ length: count }, (_, i) => reply.readUInt32LE(32 + i * 4)));
         if (!atoms.has(vert) || !atoms.has(horz)) return 'not maximised';
         await configure(connection, xid, CONFIGURE_WIDTH | CONFIGURE_HEIGHT, [width, height]);
+        if (anywhere) await sayPlaced(connection, xid, false);
         return 'sent';
       }
       if (Date.now() >= until) return 'not up';
       await sleep(every);
     }
+  } finally {
+    connection.close();
+  }
+};
+
+/* Its place counts again, or the window manager would pick one the next time the
+   window goes up. */
+const saysPlaced = async (xid, { display } = {}) => {
+  const connection = await connect(display);
+  try {
+    await sayPlaced(connection, xid, true);
+  } finally {
+    connection.close();
+  }
+};
+
+/*
+ * What the server paints where a window has grown and nothing is drawn in it yet.
+ *
+ * Chromium asks for nothing, and that is black: maximised in the light theme, the
+ * window was black around a small page for as long as Chromium took over its first
+ * frame at the new size. The server does this at the moment the window grows,
+ * however busy the client is.
+ *
+ * The picture itself is in a window of the graphics process inside this one, black
+ * where it has nothing, and it grows a frame before it is drawn in as well. That
+ * process makes a new one at every size the window comes to, and Chromium takes the
+ * colour off its own when it first draws in it, so this is asked for again once the
+ * window stands still. One that has gone by the time it is asked for is no matter.
+ *
+ * A pixel of 24 bits, or of 32, is the colour as it is written. One of 30 is not,
+ * and is left black rather than some other colour.
+ */
+const paintBehind = async (xid, colour, { display } = {}) => {
+  const connection = await connect(display);
+  const pixel = 0xff000000 + parseInt(colour.slice(1), 16);
+  const paint = async window => {
+    const depth = (await connection.ask(request(OP.GET_GEOMETRY, 0, [window])))[1];
+    if (depth === 24 || depth === 32)
+      await tell(connection, OP.CHANGE_WINDOW_ATTRIBUTES, [window, BACKGROUND_PIXEL, pixel]);
+  };
+  try {
+    await paint(xid);
+    const tree = await connection.ask(request(OP.QUERY_TREE, 0, [xid]));
+    for (let i = 0; i < tree.readUInt16LE(16); i++) await paint(tree.readUInt32LE(32 + i * 4)).catch(() => {});
   } finally {
     connection.close();
   }
@@ -397,5 +475,5 @@ const hasKeyboard = async (xid, { display } = {}) => {
   }
 };
 
-module.exports = { sizeToUnmaximiseTo, moveResize, untilLetGo, hasKeyboard, waitForXSettings, displayNumber,
-                   findCookie };
+module.exports = { sizeToUnmaximiseTo, saysPlaced, paintBehind, moveResize, untilLetGo, hasKeyboard,
+                   waitForXSettings, displayNumber, findCookie };

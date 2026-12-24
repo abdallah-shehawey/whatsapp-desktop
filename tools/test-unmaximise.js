@@ -41,7 +41,7 @@ const build = ({ scaleFactor = 1, own = OWN, made = AREA } = {}) => {
   /* What was asked for, and how the window manager answers it: the bounds it
      gives the window, or null to turn it down. */
   const asked = [];
-  const t = { state, asked, logged: [], maximised: 0, backs: 0, cursor: 0,
+  const t = { state, asked, logged: [], placed: [], maximised: 0, backs: 0, cursor: 0,
               answer: bounds => bounds, takes: 1, pointer: () => ({ held: false, travel: 0 }) };
 
   const win = {
@@ -59,6 +59,7 @@ const build = ({ scaleFactor = 1, own = OWN, made = AREA } = {}) => {
     getCursorScreenPoint: () => ({ x: t.cursor, y: 0 }),
   };
   const x11 = {
+    saysPlaced: xid => { t.placed.push(xid); return Promise.resolve(); },
     untilLetGo: xid => {
       const answer = t.pointer(xid);
       if (answer instanceof Error) return Promise.reject(answer);
@@ -135,6 +136,24 @@ const run = async () => {
     check('and is not back before it has settled there', t.end(), ['1300x800 at 1900,150', 'on its way', 0]);
     await t.wait(2000);
     check('and then is, with nothing asked twice', [...t.end(), t.asked.length], ['1300x800 at 1900,150', 'back', 1, 1]);
+  }
+
+  {
+    /* GNOME, told nothing of its place while it was maximised, see x11.js. It is
+       to know it again before the window can go to the tray and be put up. */
+    const t = build();
+    await t.up();
+    check('while it is maximised nothing is said of its place', t.placed, []);
+    t.unmaximise();
+    check('it is its own again as soon as it is out of maximised', t.placed, [0x400004]);
+    await t.wait(100);
+    t.unmaximise();
+    await t.wait(2000);
+    t.maximise();
+    await t.wait(2000);
+    t.unmaximise();
+    await t.wait(2000);
+    check('which is said once each time it has gone up', t.placed, [0x400004]);
   }
 
   {

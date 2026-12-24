@@ -9,7 +9,7 @@
  */
 'use strict';
 
-const { app, BrowserWindow, WebContentsView, Menu, dialog, clipboard, session, shell, nativeTheme, ipcMain, globalShortcut, powerMonitor, screen: electronScreen, desktopCapturer, Notification } = require('electron');
+const { app, BrowserWindow, View, WebContentsView, Menu, dialog, clipboard, session, shell, nativeTheme, systemPreferences, ipcMain, globalShortcut, powerMonitor, screen: electronScreen, desktopCapturer, Notification } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -37,6 +37,7 @@ const restart = require('./relaunch.js');
 const { LockManager } = require('./lock.js');
 const x11 = require('./x11.js');
 const unmaximise = require('./unmaximise.js');
+const curtains = require('./curtain.js');
 const { shortcutKey } = require('./keys.js');
 const portal = require('./portal-keys.js');
 const { Accounts, MAIN, partitionOf, words: accountWords, tagged: accountTag,
@@ -243,6 +244,7 @@ const explicitOzonePlatform = process.argv.some(arg => arg.startsWith('--ozone-p
 const forceX11 = explicitOzonePlatform ? ozonePlatform === 'x11' :
                  config.get('system.force-x11') === true;
 const onWayland = ozonePlatform === 'wayland';
+const onGnome = (process.env.XDG_CURRENT_DESKTOP || '').split(':').includes('GNOME');
 if (forceX11 && ozonePlatform !== 'x11') {
   /* Let go of at once rather than at the relaunch: the wait for XSettings
      below can take seconds at login, and a link followed in those seconds
@@ -260,8 +262,7 @@ if (forceX11 && ozonePlatform !== 'x11') {
   /* GNOME starts XSettings on demand alongside XWayland. Electron 44 reads
      GTK settings early and sticks with Adwaita if the cursor theme is still
      unset. Give GNOME a bounded wait before the replacement process starts. */
-  if (onWayland && process.env.DISPLAY &&
-      process.env.XDG_CURRENT_DESKTOP?.split(':').includes('GNOME')) {
+  if (onWayland && process.env.DISPLAY && onGnome) {
     x11.waitForXSettings().then(ready => {
       if (!ready) console.log('GNOME published no XSettings in time; the cursor theme may fall back to Adwaita');
       switchToX11();
@@ -725,7 +726,7 @@ const giveNormalSize = () => {
   const xid = win.getNativeWindowHandle().readUInt32LE(0);
   const width = Math.round(normalBounds.width * scaleFactor);
   const height = Math.round(normalBounds.height * scaleFactor);
-  x11.sizeToUnmaximiseTo(xid, width, height).then(
+  x11.sizeToUnmaximiseTo(xid, width, height, { anywhere: onGnome }).then(
     result => debug.trace('window: %dx%d to un-maximise to: %s', width, height, result),
     error => console.log('window: could not tell the window manager the size to un-maximise to (%s)',
                          error.message));
@@ -1497,6 +1498,15 @@ const wearMode = theme => {
   if (!win || win.isDestroyed()) return;
   win.setBackgroundColor(pageBackground());
   for (const page of pages.values()) if (page.view) page.view.setBackgroundColor(pageBackground());
+  paintBehind();
+};
+
+/* And the colour of the window itself, which a larger one is before Chromium has
+   drawn anything in it: see paintBehind in src/x11.js. */
+const paintBehind = () => {
+  if (onWayland) return;
+  x11.paintBehind(win.getNativeWindowHandle().readUInt32LE(0), groundInFront()).catch(error =>
+    console.log('window: could not give it a colour of its own (%s)', error.message));
 };
 
 const setTheme = theme => {
@@ -2187,6 +2197,29 @@ const pagePreferences = () => {
 
 const pageBackground = () => (nativeTheme.shouldUseDarkColors ? '#0b141a' : '#ffffff');
 
+/* And what most of a page is once WhatsApp is up in it: the palette's ground, or
+   WhatsApp's own. */
+const pageGround = () => {
+  const { theme } = themes.markFor(config.get('view.theme'));
+  if (theme) return themes.THEMES[theme].bg;
+  return nativeTheme.shouldUseDarkColors ? '#161717' : '#ffffff';
+};
+
+const groundInFront = () => (lockView ? lockGround() : pageGround());
+
+/* What hides the page while the window jumps to another size, as it does when it
+   is maximised: see src/curtain.js. */
+const curtain = curtains.create({
+  View,
+  front: () => {
+    const contents = inFront();
+    return contents && !contents.isDestroyed() ? { contents, ground: groundInFront() } : null;
+  },
+  wanted: () => curtains.fadesOn() && !systemPreferences.getAnimationSettings().prefersReducedMotion,
+  still: () => paintBehind(),
+  trace: (...args) => debug.trace(...args),
+});
+
 /* A page's way back from a failed or half-finished load. Each account has its
    own: the network is one network, but a WhatsApp that came up half-loaded
    came up half-loaded in one page and not in the others. */
@@ -2296,6 +2329,11 @@ const createWindow = () => {
   /* And when the client area changes without the window saying so -- the
      title bar a compositor adds after a maximise. See layoutViews. */
   win.contentView.on('bounds-changed', layoutViews);
+  /* After them, because what it waits for is a page at the size it was given. */
+  curtain.hangIn(win);
+  win.on('resize', curtain.resized);
+  win.contentView.on('bounds-changed', curtain.resized);
+  win.on('show', paintBehind);
   /* And the keyboard goes back to the lock, or to the account on screen, when
      the window comes back, rather than to the window's own page underneath. */
   win.on('focus', () => { if (lockView || (shown && shown.view)) focusFront(); });
@@ -3322,6 +3360,7 @@ const LOCK_WORDS = [
   'WhatsApp Locked', 'Enter passcode to unlock', 'Unlock', 'Incorrect passcode',
   'Too many failed attempts. Try again in {{seconds}}s.', 'Unlock failed',
 ];
+const lockGround = () => (nativeTheme.shouldUseDarkColors ? '#111b21' : '#f0f2f5');
 const openLock = () => {
   offerWhatsNew(false);
   if (lockView || !win || win.isDestroyed()) return;
@@ -3347,7 +3386,7 @@ const openLock = () => {
   });
   /* The page's own background, so that this covers from its first frame, before
      the page has drawn one. */
-  lockView.setBackgroundColor(dark ? '#111b21' : '#f0f2f5');
+  lockView.setBackgroundColor(lockGround());
   const { webContents: contents } = lockView;
   contents.on('before-input-event', (event, input) => {
     const key = input.type === 'keyDown' && (input.control || input.meta) ? shortcutKey(input) : '';
@@ -3716,9 +3755,12 @@ const layoutViews = () => {
   if (lockView) lockView.setBounds({ x: 0, y: 0, width, height });
 };
 
-/* The keyboard, to what is in front: the lock, or the account on screen. */
+/* What is in front: the lock, or the account on screen. */
+const inFront = () => (lockView ? lockView.webContents : shown && shown.contents);
+
+/* The keyboard, to it. */
 const focusFront = () => {
-  const front = lockView ? lockView.webContents : shown && shown.contents;
+  const front = inFront();
   if (front && !front.isDestroyed()) front.focus();
 };
 

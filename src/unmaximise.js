@@ -148,6 +148,8 @@ const create = ({ screen, x11, ownBounds, settleSoon, back, trace = () => {} }) 
     /* On 'unmaximize'. */
     left() {
       if (!up) return;
+      if (!up.left) x11.saysPlaced(xid()).catch(error =>
+        console.log('window: could not say that its place is its own again (%s)', error.message));
       up.left = true;
       if (!up.busy && isNormal()) leave(false);
     },

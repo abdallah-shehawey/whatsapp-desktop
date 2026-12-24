@@ -30,7 +30,8 @@ const check = (label, got, want) => {
               '\n         want ' + JSON.stringify(want));
 };
 
-const build = ({ wayland = true, strategy = 'auto', values = {}, hasKeyboard = () => Promise.resolve(false) } = {}) => {
+const build = ({ wayland = true, strategy = 'auto', values = {}, gnome = false,
+                 hasKeyboard = () => Promise.resolve(false) } = {}) => {
   let now = 10000;
   let saves = 0;
   let nextTimer = 0;
@@ -86,6 +87,7 @@ const build = ({ wayland = true, strategy = 'auto', values = {}, hasKeyboard = (
   const context = vm.createContext({
     win,
     onWayland: wayland,
+    onGnome: gnome,
     config: {
       get: key => key === 'behaviour.raise' ? strategy : values[key],
       set: (key, value) => { values[key] = value; },
@@ -104,8 +106,8 @@ const build = ({ wayland = true, strategy = 'auto', values = {}, hasKeyboard = (
                                                    workArea: { x: 0, y: 0, width: 1920, height: 1080 } }) },
     /* The size told to mutter from a connection of its own, which the window
        itself never hears about. */
-    x11: { sizeToUnmaximiseTo(xid, width, height) {
-      calls.push(`x11 ${xid.toString(16)} ${width}x${height}`);
+    x11: { sizeToUnmaximiseTo(xid, width, height, { anywhere }) {
+      calls.push(`x11 ${xid.toString(16)} ${width}x${height}${anywhere ? ' anywhere' : ''}`);
       return Promise.resolve('sent');
     }, hasKeyboard: xid => { calls.push(`who has the keyboard, ${xid.toString(16)}?`); return hasKeyboard(); } },
     unmaximise: { create: options => {
@@ -428,6 +430,7 @@ const build = ({ wayland = true, strategy = 'auto', values = {}, hasKeyboard = (
         webContents: { getZoomFactor: () => page },
       },
       onWayland: wayland,
+      onGnome: false,
       openMaximized: false,
       electronScreen: { getPrimaryDisplay: () => ({ workAreaSize: { width: 1920, height: 1080 } }),
                         getDisplayMatching: bounds => bounds.x >= 1920 ? right : left },
@@ -892,6 +895,18 @@ for (const [wayland, maximized] of [[false, true], [true, true], [false, false]]
   t.show('a second copy was started');
   check('X11: a maximised window re-mapped is told its own size once it is up',
         t.calls, ['hide', 'show', 'x11 400004 958x1047', 'focus']);
+}
+
+/* GNOME un-maximises one that says where it was put to the corner of the screen,
+   the first time, and only there is it told to say nothing of it. */
+{
+  const t = build({ wayland: false, gnome: true });
+  t.made();
+  t.leftMaximized();
+  t.show('the client started');
+  t.tick(1000);
+  check('X11: on GNOME a maximised window may come out of it anywhere',
+        t.calls.filter(call => call.startsWith('x11')), ['x11 400004 958x1047 anywhere']);
 }
 
 /* A window in the tray is mapped by either way up, so a raise of one is not
