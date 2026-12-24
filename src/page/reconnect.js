@@ -31,6 +31,12 @@
  *     sleep: one address, then another, then a VPN. The page is told nothing
  *     of that, so connection.js sends an ordinary request along with each
  *     attempt, and passes it on when Chromium drops that one;
+ *   - that request fails by itself, and with it goes the only word of a change.
+ *     A network that is just up does this: its address is there a moment before
+ *     the way out, so the request fails within 2 ms (ERR_ADDRESS_UNREACHABLE)
+ *     and a websocket made in the same moment gets away. Measured on a
+ *     signed-in client: the network changed six seconds later, and it was two
+ *     minutes more before WhatsApp tried again;
  *   - WhatsApp is asked to reconnect, by Retry now.
  *
  * Each of them leaves a line in the log: grep it for "reconnect:".
@@ -54,6 +60,8 @@ const start = ({ send, on, log = () => {}, window: view = window,
   /* Whether WhatsApp makes its connection from this page at all. */
   let ours = false;
   let retryHeard = false;
+  /* Whether the attempt before this one was given up for being on its own. */
+  let wasAlone = false;
 
   const say = text => log('reconnect: ' + text);
   const since = at => ((now() - at) / 1000).toFixed(1) + ' s';
@@ -81,6 +89,7 @@ const start = ({ send, on, log = () => {}, window: view = window,
   };
 
   const giveUp = why => {
+    wasAlone = false;
     hearRetry();
     const madeAt = waitingSince();
     const connecting = madeAt !== undefined || state() === 'OPENING';
@@ -144,8 +153,21 @@ const start = ({ send, on, log = () => {}, window: view = window,
       { value: Watched, writable: true, enumerable: false, configurable: true });
   }
 
+  /* WhatsApp makes the next attempt a second later, and a request goes along
+     with that one. Never two in a row, though: where it is the request alone
+     that does not get through, WhatsApp's other port may. */
+  const goneAlone = () => {
+    if (waitingSince() === undefined) return;
+    const again = wasAlone;
+    wasAlone = false;
+    if (again) return;
+    giveUp('the request that went along failed');
+    wasAlone = true;
+  };
+
   on('woke', () => giveUp('the machine woke'));
   on('network-changed', () => giveUp('the network changed'));
+  on('alone', goneAlone);
   view.addEventListener('offline', () => giveUp('the network went'));
   view.addEventListener('online', () => giveUp('the network came back'));
 };

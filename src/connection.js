@@ -320,13 +320,17 @@ const attach = (win, { url, file, ipcMain, probe, beside, retryMs = 2000, bootMs
      * #32). When the network changes under that with the page still online, the
      * page is told nothing and the websocket goes on waiting, where Chromium
      * drops an ordinary request there and then. So one is sent along, and if
-     * that is how it ends the page hears of it. Any other end says nothing about
-     * the websocket. */
+     * that is how it ends the page hears of it. Answered, it says nothing about
+     * the websocket. Failed in any other way it leaves the websocket on its
+     * own, and the page hears of that as well -- but for want of any network at
+     * all the websocket has failed with it. */
     dialling: () => {
       if (accompanied || !alive()) return;
       accompanied = true;
       beside().catch(err => {
-        if (/ERR_NETWORK_CHANGED/.test(err && err.message) && alive()) contents.send('wa:network-changed');
+        const why = String(err && err.message);
+        if (!alive() || /ERR_INTERNET_DISCONNECTED/.test(why)) return;
+        contents.send(/ERR_NETWORK_CHANGED/.test(why) ? 'wa:network-changed' : 'wa:alone');
       }).finally(() => { accompanied = false; });
     },
   };

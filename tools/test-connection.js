@@ -361,21 +361,29 @@ const build = () => {
     });
     t.controller.dialling();
     await end(({ resolve }) => resolve({ status: 400 }));
+    check('answered, it says nothing about the attempt', () => {
+      assert.deepStrictEqual(told(), ['wa:network-changed']);
+    });
     t.controller.dialling();
-    await end(({ reject }) => reject(new Error('net::ERR_NAME_NOT_RESOLVED')));
+    await end(({ reject }) => reject(new Error('net::ERR_INTERNET_DISCONNECTED')));
+    check('nor failed with no network at all, where the attempt has failed as well', () => {
+      assert.deepStrictEqual(told(), ['wa:network-changed']);
+    });
+    t.controller.dialling();
+    await end(({ reject }) => reject(new Error('net::ERR_ADDRESS_UNREACHABLE')));
     t.controller.dialling();
     await end(({ reject }) => reject(undefined));
-    check('answered, or failed any other way, it says nothing about the attempt', () => {
-      assert.strictEqual(t.besides.length, 4, 'and the next attempt has one of its own');
-      assert.deepStrictEqual(told(), ['wa:network-changed']);
+    check('failed any other way, it has left the attempt alone, and says that', () => {
+      assert.strictEqual(t.besides.length, 5, 'and the next attempt has one of its own');
+      assert.deepStrictEqual(told(), ['wa:network-changed', 'wa:alone', 'wa:alone']);
     });
     t.controller.dialling();
     t.destroy();
     await end(({ reject }) => reject(new Error('net::ERR_NETWORK_CHANGED')));
     t.controller.dialling();
     check('and a page that is gone is neither told nor kept company', () => {
-      assert.strictEqual(t.besides.length, 5);
-      assert.deepStrictEqual(told(), ['wa:network-changed']);
+      assert.strictEqual(t.besides.length, 6);
+      assert.strictEqual(told().length, 3);
     });
   }
   {

@@ -84,6 +84,7 @@ const rig = ({ state = 'OPENING', bus = true } = {}) => {
     online: () => untimed(() => listeners.online()),
     woke: () => untimed(() => handlers.woke()),
     changed: () => untimed(() => handlers['network-changed']()),
+    alone: () => untimed(() => handlers.alone()),
     retry: () => untimed(() => reconnects.forEach(fn => fn())),
     said: pattern => logs.filter(line => pattern.test(line)).length,
   };
@@ -193,6 +194,52 @@ for (const event of EVENTS) {
   r.dialBoth();
   assert.strictEqual(r.sent.length, 2, 'the next attempt has a request of its own');
   assert.strictEqual(second.closes, 1);
+}
+
+/* That request can fail by itself, as on a network whose address has arrived
+   and whose way out has not, and leave the attempt with nothing to tell it of a
+   change. So the attempt is given up with it, and the next one has a request of
+   its own. */
+{
+  const r = rig();
+  const both = r.dialBoth();
+  r.alone();
+  r.settle();
+  assert.deepStrictEqual(both.map(socket => socket.told), [[1006], [1006]], 'an attempt left alone is given up');
+  assert.strictEqual(r.said(/the request that went along failed, 0\.0 s into an attempt to connect; closing it/), 1);
+  r.pass(1000);
+  const next = r.dialBoth();
+  assert.deepStrictEqual(r.sent, ['connecting', 'connecting'], 'and the next one has company');
+  r.alone();
+  assert.deepStrictEqual(next.map(socket => socket.closes), [0, 0],
+                         'which is left to its other port, should that fail as well');
+  next[1].fail();
+  next[0].fail();
+  const third = r.dial();
+  r.alone();
+  assert.strictEqual(third.closes, 1, 'and not for good');
+}
+for (const event of EVENTS) {
+  const r = rig();
+  r.dial();
+  r.alone();
+  r.settle();
+  r[event]();
+  const socket = r.dial();
+  r.alone();
+  assert.strictEqual(socket.closes, 1, 'after ' + event + ' it counts from the start');
+}
+{
+  const r = rig();
+  r.dial().fail();
+  r.alone();
+  const socket = r.dial();
+  socket.open();
+  socket.answer();
+  r.alone();
+  assert.strictEqual(socket.closes, 0, 'a connection that works needs no company');
+  assert.strictEqual(r.logs.length, 0, 'and with nothing under way there is nothing to say');
+  assert.deepStrictEqual(r.sent, ['connecting', 'connecting'], 'or to ask for');
 }
 
 /* How long it took, for the next report. */
