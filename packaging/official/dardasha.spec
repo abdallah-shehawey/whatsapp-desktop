@@ -26,7 +26,7 @@
 %global upstream whatsapp-desktop
 %global app_id io.github.abdallah_shehawey.dardasha
 Name:           dardasha
-Version:        1.10.33
+Version:        1.10.34
 Release:        1%{?dist}
 Summary:        Independent desktop client for WhatsApp Web
 # The Dardasha artwork is GPL-3.0-or-later and the AppStream metadata CC0-1.0.
@@ -101,6 +101,30 @@ grep -q '"id": "%{app_id}"' %{buildroot}%{_datadir}/%{name}/data/brand.json
 %{_mandir}/man1/%{name}.1*
 
 %changelog
+* Thu Dec 24 2026 Abdallah Shehawey <shehawey9@gmail.com> - 1.10.34-1
+- Never open the desktop's shortcut dialog by itself: on Wayland the global
+  shortcuts are turned on in Settings, and keys given before stay on
+- Connect again within seconds of a wake or a change of network, where it
+  could take minutes
+- Keep a mark on the chat and on the tray for a reaction until it is seen
+- Announce what WhatsApp itself would announce, by its own switches and
+  mutes, with one banner for an album
+- Put the passcode lock inside the window it covers, and lock with the
+  desktop
+- Blur what the privacy blur had been missing, calls included
+- Give a window that was left maximised its own size and place back, and
+  bring it back from the tray where it was
+- Show nothing out of place while the window is maximised
+- Open a link that starts the client, once WhatsApp is up to be asked for it
+- Let Ctrl+F's search box have what is typed as soon as it is there
+- Give pictures of one name that are saved together a name each
+- Take a global key that is held down for one press, and leave no letter
+  typing itself
+- Start at login from an AppImage
+- Put the banners, the right-click menu and the lock in Spanish
+- Keep the icon of a contact, a photo or a file beside its Arabic words: in
+  the chat list, in a reply, in a pinned message and on the cards in a chat
+
 * Tue Dec 15 2026 Abdallah Shehawey <shehawey9@gmail.com> - 1.10.33-1
 - Keep the reply box under a story clear of the Send arrow, which covered
   the first letters of an Arabic reply
