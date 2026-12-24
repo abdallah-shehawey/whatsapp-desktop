@@ -1224,12 +1224,21 @@ const start = ({ send, log, fetchAvatar, faceFor, onReactions = () => {}, readCh
 
   /* A message's row, asked of WhatsApp's own database for the reactions it
      files without loading one -- see previewed(). The answer arrives as an
-     `add`, with whatever has been seen already marked read. */
+     `add`, with whatever has been seen already marked read.
+     A message whose chat is not up yet is answered the way one that has gone
+     is, with nothing (_processMultipleMessages), and the list goes up in pieces
+     (see unreadNow). So it is asked again while the store is settling. */
   const loading = new Set();          // the keys not answered for yet
   const load = async parent => {
     const key = String(parent);
+    if (loading.has(key)) return;
     loading.add(key);
-    try { await S.reactions.find(key); } catch (e) { /* the message has gone */ }
+    for (;;) {
+      let row = null;
+      try { row = await S.reactions.find(key); } catch (e) { /* the message has gone */ }
+      if (row || Date.now() - liveAt >= SETTLE_MS) break;
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
     loading.delete(key);
     sayUnseen();
   };
@@ -1464,9 +1473,9 @@ const start = ({ send, log, fetchAvatar, faceFor, onReactions = () => {}, readCh
    * chat's preview line does -- "Reacted 👍 to ..." -- and names the message.
    *
    * WhatsApp often files them before it has a chat list to put them on, so the
-   * lines already there are read once as the store comes up, and it sets every
-   * line again whenever it restores the list. Hence `since`: a line stays until
-   * a newer one takes its place, and one from last year is not news.
+   * line a chat comes with is read as well, and it sets every line again
+   * whenever it restores the list. Hence `since`: a line stays until a newer one
+   * takes its place, and one from last year is not news.
    */
   const previewed = chat => {
     try {
@@ -1851,6 +1860,7 @@ const start = ({ send, log, fetchAvatar, faceFor, onReactions = () => {}, readCh
 
       for (const key of kept()) load(key);
       chats.on('change:chatlistPreview', chat => previewed(chat));
+      chats.on('add', chat => previewed(chat));
       for (const chat of modelsIn(chats)) previewed(chat);
       sayUnseen();
     } else {

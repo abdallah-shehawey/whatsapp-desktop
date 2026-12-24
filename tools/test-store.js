@@ -345,8 +345,10 @@ const runStuckRead = async () => {
  * people who chose it. The collection speaks when a row is loaded and never
  * again. What happens to a row after that is said on its entries and on their
  * senders, in the order written here -- measured on WhatsApp's own modules.
+ * A message that has gone is answered with nothing, and so is one whose chat is
+ * not among `chats`.
  */
-const reactionsOf = () => {
+const reactionsOf = chats => {
   const rows = collection([]);
   const filed = new Map();            // the database: key -> a row nobody has loaded
   const asked = [];
@@ -370,10 +372,11 @@ const reactionsOf = () => {
       asked.push(key);
       const loaded = rows.get(key);
       if (loaded) return loaded;
-      if (!filed.has(key)) throw new Error('No message found for one or more ids');
-      rows.models.push(filed.get(key));
-      rows.trigger('add', filed.get(key));
-      return filed.get(key);
+      const row = filed.get(key);
+      if (!row || (chats && !chats.get(row.id.remote))) return undefined;
+      rows.models.push(row);
+      rows.trigger('add', row);
+      return row;
     },
     file: row => { filed.set(row.id._serialized, row); return row; },
     load: row => { rows.models.push(row); rows.trigger('add', row); return row; },
@@ -433,7 +436,7 @@ const runUnseenReactions = async () => {
     chat('status@broadcast', { formattedTitle: 'Status' })]);
   chats.getActive = () => chats.models.find(one => one.active) || null;
   const msgs = collection([]);
-  const reactions = reactionsOf();
+  const reactions = reactionsOf(chats);
   const modules = {
     WAWebChatCollection: { ChatCollection: chats },
     WAWebMsgCollection: { MsgCollection: msgs },
@@ -625,6 +628,29 @@ const runUnseenReactions = async () => {
          'other@c.us_P9', 'quiet@c.us_P1', 'team@g.us_T2']);
   check('and what is still unseen is marked, and not announced again',
         [marked(), raised()], [['Bob, Carol 🔥', 'Other ☕'], []]);
+
+  /* And one where the list goes up in pieces, with the chats that matter in the
+     last: those of the kept ones, and that of one that came while it was away.
+     A kept one whose message has been deleted since is let go in the end. */
+  const kept = () => JSON.parse(storage.get('whatsapp-desktop:unseen-reactions'));
+  const missed = reactions.file(reactions.react(reactionRow(FRIEND, 'P10'), FRIEND, '🍀'));
+  friend.chatlistPreview = line(missed, '🍀', Date.now());
+  storage.set('whatsapp-desktop:unseen-reactions',
+              JSON.stringify({ ...kept(), keys: [...kept().keys, 'true_friend@c.us_GONE'] }));
+  const rest = chats.models.splice(0, 4);
+  store = await load();
+  await settle();
+  check('a chat that is not up yet has no mark, and its reaction is not forgotten',
+        [marked(), kept().keys.includes('true_team@g.us_T2')], [[], true]);
+  chats.models.push(...rest);
+  for (const one of rest) chats.trigger('add', one);
+  await wait(900);
+  check('and it is marked once the chat is up, kept or new',
+        [marked(), raised()], [['Bob, Carol 🔥', 'Other ☕', 'Friend 🍀'], []]);
+  ahead += 10000;
+  await wait(900);
+  check('while one whose message has gone is let go',
+        [kept().keys.includes('true_friend@c.us_GONE'), marked().length], [false, 3]);
 
   /* Seen by opening their chats: the next start has nothing to ask about. */
   store.setFocus(true);
