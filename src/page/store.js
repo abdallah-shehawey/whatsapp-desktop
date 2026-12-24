@@ -101,6 +101,13 @@ const KINDS = wording.MARKS;
    remembered, and announced when it turns into something. */
 const PENDING = 'ciphertext';
 
+/* An album, and a poll with pictures for answers. WhatsApp files the message
+   that stands for the whole of it first and keeps it out of sight until what it
+   holds has begun to come -- 36ms, measured on a real one -- so on its arrival
+   it is hidden from a notification like the pictures inside it. It is remembered
+   the same way, and announced when WhatsApp brings it into sight. */
+const PLACEHOLDER = 'INVISIBLE_PLACEHOLDER';
+
 /* A call, which WhatsApp files as an ordinary message in the chat it was made
    from. It is a system message -- WAWebMsgType.SYSTEM_MESSAGE_TYPES lists it
    beside gp2 and e2e_notification -- and the table above drops all of those,
@@ -973,7 +980,7 @@ const start = ({ send, log, fetchAvatar, faceFor, onReactions = () => {}, readCh
     try { return chat.active === true && focused; } catch (e) { return false; }
   };
 
-  const pending = new Set();          // ciphertext ids waiting to become messages
+  const pending = new Set();          // ids filed before there is a message to show
   const announced = new Set();        // ids already sent over, so a retype is not a repeat
 
   const remember = id => {
@@ -995,7 +1002,7 @@ const start = ({ send, log, fetchAvatar, faceFor, onReactions = () => {}, readCh
 
     /* Not decrypted yet: WhatsApp will rewrite the type when the key lands, and
        this is asked again then. */
-    if (msg.type === PENDING) { pending.add(id); return; }
+    if (msg.type === PENDING || msg.viewMode === PLACEHOLDER) { pending.add(id); return; }
 
     /* Meta AI, still at it. The three dots are a message in this collection, an
        empty one, and the answer that takes their place arrives with its first
@@ -1762,6 +1769,11 @@ const start = ({ send, log, fetchAvatar, faceFor, onReactions = () => {}, readCh
         return;
       }
       if (pending.has(id)) { pending.delete(id); arrived(msg, 'decrypted'); }
+    });
+    msgs.on('change:viewMode', msg => {
+      let id = '';
+      try { id = keyOf(msg.id); } catch (e) { return; }
+      if (pending.has(id)) { pending.delete(id); arrived(msg, 'shown'); }
     });
     msgs.on('change:activeBotMsgStreamingInProgress', (msg, still) => { if (!still) arrived(msg, 'written'); });
 

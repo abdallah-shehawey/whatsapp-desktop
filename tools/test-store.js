@@ -738,9 +738,27 @@ const runBanners = async () => {
   await rings('an ordinary message rings', FRIEND, {});
   await quiet('one read on the phone already does not', FRIEND, { read: true });
   modules['WAWebViewMode.flow'] = { ViewModeSurface: { NOTIFICATION: 'notification' } };
-  modules.WAWebViewModeUtils = { isViewModeVisibleInSurface: (surface, mode) => !(surface === 'notification' && mode === 'album') };
-  await quiet('the pictures of an album are its own banner\'s', FRIEND, { type: 'image', viewMode: 'album' });
-  await rings('which is one for all of them', FRIEND, { type: 'album' });
+  modules.WAWebViewModeUtils = { isViewModeVisibleInSurface: (surface, mode) =>
+    !(surface === 'notification' && (mode === 'MEDIA_ALBUM' || mode === 'INVISIBLE_PLACEHOLDER')) };
+  await quiet('the pictures of an album are its own banner\'s', FRIEND, { type: 'image', viewMode: 'MEDIA_ALBUM' });
+  /* The order a real one comes in: the album, out of sight; its first picture;
+     and the album brought into sight, which WhatsApp says once. */
+  const brought = msg => { msg.viewMode = 'VISIBLE'; msgs.trigger('change:viewMode', msg, msg.viewMode); };
+  const album = message(FRIEND, { type: 'album', body: undefined, viewMode: 'INVISIBLE_PLACEHOLDER' });
+  let from = sent.length;
+  msgs.trigger('add', album);
+  await wait(15);
+  check('an album with nothing in it yet waits', notes(from).length, 0);
+  brought(album);
+  await wait(15);
+  check('and is one banner for all of them', notes(from).map(note => said(note).replace(/^[^\p{L}]+/u, '')), ['Album']);
+  brought(album);
+  await wait(15);
+  check('said once', notes(from).length, 1);
+  from = sent.length;
+  brought(message(FRIEND, { type: 'image' }));
+  await wait(15);
+  check('a picture coming into sight that nobody was waiting for is not news', notes(from).length, 0);
 
   const reply = { quotedParticipant: me };
   const named = { mentionedJidList: [me] };
