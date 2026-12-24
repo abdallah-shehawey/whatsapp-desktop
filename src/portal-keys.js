@@ -42,6 +42,7 @@ const REQUEST = 'org.freedesktop.portal.Request';
 const SESSION = 'org.freedesktop.portal.Session';
 const REGISTRY = 'org.freedesktop.host.portal.Registry';
 const PROPERTIES = 'org.freedesktop.DBus.Properties';
+const IDLE = 'org.gnome.Mutter.IdleMonitor';
 
 /* A Wayland session is one the desktop says is, or one with a compositor to
    talk to -- whichever backend this window happens to be drawn through. */
@@ -148,6 +149,17 @@ const memory = (file, desktop, log) => {
 
 /* -------------------------------------------------------------- the client */
 
+/* A key the desktop has not said was let go is looked into this long after the
+   press, and then every so often. */
+const LOOK_AFTER_MS = 250;
+const LOOK_AGAIN_MS = 50;
+/* What the desktop says has reached this client this long after it happened. */
+const WORD_MS = 30;
+/* Activated this soon after the last one is the same press repeating. The first
+   repeat of a held key comes half a second after the press. */
+const REPEAT_MS = 600;
+/* And no key is waited for longer than this. */
+const LONGEST_MS = 3000;
 /* A desktop that has only just answered a bind and has nothing to ask about the
    next answers it well inside this, on a slow machine too, and nobody reads a
    dialog and presses a button in it that soon. */
@@ -181,6 +193,7 @@ const create = ({ appId = '', file = '', desktop = desktopOf(), parent = () => '
   let asking = '';
   let queue = Promise.resolve();
   const waiting = new Map();
+  const down = new Map();
   const took = memory(file, desktop, log);
 
   const token = () => `whatsapp_${process.pid}_${++serial}`;
@@ -229,9 +242,58 @@ const create = ({ appId = '', file = '', desktop = desktopOf(), parent = () => '
     if (msg.interface !== SHORTCUTS) return;
     const [handle, what] = msg.body || [];
     if (!session || handle !== session) return;
-    if (msg.member === 'ShortcutsChanged') { changed(onAKey(what)); return; }
-    const run = msg.member === 'Activated' && handlers.get(what);
-    if (run) run();
+    if (msg.member === 'Activated') press(what);
+    else if (msg.member === 'Deactivated') letGo(what);
+    else if (msg.member === 'ShortcutsChanged') changed(onAKey(what));
+  };
+
+  /* A key held down is one press. GNOME 51 said Activated 35 times for one held a
+     second and a half, and every one of them put the window away or fetched it
+     back, or muted the call and unmuted it.
+   *
+   * What a press runs is handed a promise for the key being let go, for what
+   * must not happen before that -- see globalKeys in main.js. */
+  const press = id => {
+    const run = handlers.get(id);
+    if (!run) return;
+    const now = Date.now();
+    if (down.has(id)) { down.get(id).heardAt = now; return; }
+    const key = { heardAt: now, timer: setTimeout(look, LOOK_AFTER_MS, id) };
+    down.set(id, key);
+    run(new Promise(resolve => { key.up = resolve; }));
+  };
+
+  const letGo = id => {
+    const key = down.get(id);
+    if (!key) return;
+    clearTimeout(key.timer);
+    down.delete(id);
+    key.up();
+  };
+
+  /* GNOME does not say that a key was let go when Super or Alt goes up before the
+     letter. Its idle clock tells: it starts again with everything that is pressed,
+     let go or moved, so one that has run since the desktop last spoke of this key
+     says that the whole chord is still held. One that has only just started may be
+     the mouse, or a repeat the word of which is on its way, and is asked again. A
+     desktop without the clock is not waited on. */
+  const look = async id => {
+    const key = down.get(id);
+    const quiet = Date.now() - key.heardAt;
+    const idle = await call('GetIdletime', undefined, undefined, IDLE, '/org/gnome/Mutter/IdleMonitor/Core', IDLE)
+      .then(([ms]) => ms, () => WORD_MS);
+    if (down.get(id) !== key) return;
+    const held = idle >= quiet - 1 && quiet < LONGEST_MS;
+    const unsure = idle < WORD_MS && quiet < REPEAT_MS;
+    if (!held && !unsure) key.up();
+    if (!held && quiet >= REPEAT_MS) down.delete(id);
+    else key.timer = setTimeout(look, LOOK_AGAIN_MS, id);
+  };
+
+  /* Without a word to what was waiting: the keys are not this client's now. */
+  const forget = () => {
+    for (const key of down.values()) clearTimeout(key.timer);
+    down.clear();
   };
 
   const open = () => opening || (opening = connectAndAsk().catch(err => {
@@ -257,7 +319,7 @@ const create = ({ appId = '', file = '', desktop = desktopOf(), parent = () => '
     }
     bus.onSignal(onSignal);
     await match(`type='signal',interface='${REQUEST}',member='Response'`);
-    for (const member of ['Activated', 'ShortcutsChanged']) {
+    for (const member of ['Activated', 'Deactivated', 'ShortcutsChanged']) {
       await match(`type='signal',interface='${SHORTCUTS}',member='${member}'`);
     }
     /* The question that says whether there is a portal for this at all. A
@@ -273,6 +335,7 @@ const create = ({ appId = '', file = '', desktop = desktopOf(), parent = () => '
   const startSession = async () => {
     const before = session;
     session = null;
+    forget();
     if (before) {
       try { await call('Close', undefined, undefined, SESSION, before); }
       catch (err) { /* the desktop had let go of it already */ }
@@ -396,6 +459,7 @@ const create = ({ appId = '', file = '', desktop = desktopOf(), parent = () => '
      them, and they are still remembered for the next session. */
   const drop = () => {
     handlers = new Map();
+    forget();
     const closing = session;
     session = null;
     if (closing) bus.call({ destination: PORTAL, path: closing, interface: SESSION, member: 'Close' }, () => {});

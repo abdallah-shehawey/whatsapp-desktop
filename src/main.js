@@ -3550,12 +3550,20 @@ const globalKeys = () => {
       id: 'toggle-window', what: 'showing the window',
       description: t('Show {{title}}, or put it away', { title: TITLE }),
       accelerator: config.get('shortcuts.toggle'),
-      run: () => {
+      run: letGo => {
         if (!win || win.isDestroyed()) return;
         /* The same decision the tray's own item makes, so the key and the item
            never disagree about which of the two they are offering. */
-        if (windowInFront()) hideWindow();
-        else showWindow('a global key');
+        const act = windowInFront() ? hideWindow : () => showWindow('a global key');
+        /* GNOME tells a window it gives the keyboard to which keys are down, and
+           not that the letter of its own shortcut is let go afterwards. XWayland
+           then holds it down for good: W was typed into the message field thirty
+           times a second, the next press reached the page as Super+W as well and
+           closed the window just before the desktop's word for it fetched it back,
+           and putting the window away left the same W in the program behind it. So
+           there the window changes places once the key is up. */
+        if (letGo && onGnome) letGo.then(act);
+        else act();
       },
     },
     {

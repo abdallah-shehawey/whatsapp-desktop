@@ -190,6 +190,69 @@ const keys = (presses, toggle = 'Super+Alt+W', mute = 'Super+Alt+M') => [
   { id: 'mute-call', description: 'Mute', accelerator: mute, run: () => presses.push('mute') },
 ].filter(one => one.accelerator);
 
+/* A key held down takes time, and none of it is real: `pass` is how it goes by. */
+const onAClock = async run => {
+  const real = { setTimeout, clearTimeout, now: Date.now };
+  const timers = new Map();
+  let now = 50000;
+  let serial = 0;
+  global.setTimeout = (fn, ms, ...args) => { timers.set(++serial, { at: now + ms, run: () => fn(...args) }); return serial; };
+  global.clearTimeout = id => { timers.delete(id); };
+  Date.now = () => now;
+  const pass = async ms => {
+    const end = now + ms;
+    for (;;) {
+      await tick();
+      const [next] = [...timers].filter(([, one]) => one.at <= end).sort(([, a], [, b]) => a.at - b.at);
+      if (!next) break;
+      timers.delete(next[0]);
+      now = next[1].at;
+      next[1].run();
+    }
+    now = end;
+  };
+  try { await run({ pass, now: () => now }); } finally {
+    Object.assign(global, { setTimeout: real.setTimeout, clearTimeout: real.clearTimeout });
+    Date.now = real.now;
+  }
+};
+
+/* Super+Alt+W on GNOME 51, as its bus told it: Activated when the chord goes down
+   and again for every repeat, half a second later and every 30ms from then on,
+   while all of it is held; Deactivated when the letter goes up first, and nothing
+   at all when Super does. The idle clock starts again with every key, and with the
+   mouse. Answers when each press was acted on and when it was told the key is up,
+   both counted from the press. */
+const onGnome = ({ clock = true } = {}) => run => onAClock(async time => {
+  let touched = 0;
+  const fake = fakePortal({ keeps: { 'toggle-window': 'Alt+Super+W' }, idle: clock ? () => time.now() - touched : null });
+  const acted = [];
+  let pressedAt = 0;
+  const client = fake.start();
+  const wanted = [{ id: 'toggle-window', description: 'Show WhatsApp', accelerator: 'Super+Alt+W',
+                    run: letGo => {
+                      const one = { at: time.now() - pressedAt, up: null };
+                      acted.push(one);
+                      letGo.then(() => { one.up = time.now() - pressedAt; });
+                    } }];
+  await client.bind(wanted);
+  const session = () => fake.seen.filter(m => m.member === 'BindShortcuts').at(-1).body[0];
+  const say = member => fake.bus.emit({ interface: SHORTCUTS, member, body: [session(), 'toggle-window', 0, []] });
+  const at = (ms, what = () => {}) => setTimeout(() => { touched = time.now(); what(); }, ms);
+  const chord = async ({ letter, modifier, mouse = 0, repeats = true, wait = 2500 }) => {
+    pressedAt = touched = time.now();
+    acted.length = 0;
+    say('Activated');
+    for (let ms = 500; repeats && ms < letter; ms += 30) at(ms, () => { if (ms < modifier) say('Activated'); });
+    at(letter, () => { if (letter < modifier) say('Deactivated'); });
+    at(modifier);
+    for (let ms = 8; ms < mouse; ms += 8) at(ms);
+    await time.pass(wait);
+    return acted.map(one => ({ ...one }));
+  };
+  await run({ chord, client, wanted, pass: time.pass, acted, fake });
+});
+
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'portal-keys-'));
 process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }));
 
@@ -465,6 +528,108 @@ process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }));
     pressed(fake, '/some/other/session', 'toggle-window');
     pressed(fake, session, 'not-ours');
     assert.deepStrictEqual(presses, ['toggle', 'mute']);
+  });
+
+  await ok('and is told when the key is let go, as soon as the desktop says so', () => onGnome()(async ({ chord }) => {
+    assert.deepStrictEqual(await chord({ letter: 90, modifier: 130 }), [{ at: 0, up: 90 }]);
+    assert.deepStrictEqual(await chord({ letter: 240, modifier: 260 }), [{ at: 0, up: 240 }]);
+    assert.deepStrictEqual(await chord({ letter: 420, modifier: 460 }), [{ at: 0, up: 420 }]);
+  }));
+
+  await ok('a key held down is one press, however often the desktop says it', () => onGnome()(async ({ chord }) => {
+    assert.deepStrictEqual(await chord({ letter: 1500, modifier: 1540, wait: 4000 }), [{ at: 0, up: 1500 }]);
+    assert.strictEqual((await chord({ letter: 9000, modifier: 9040, wait: 12000 })).length, 1);
+  }));
+
+  await ok('GNOME does not say it when Super goes up first, and its idle clock does', () => onGnome()(async ({ chord }) => {
+    assert.deepStrictEqual(await chord({ letter: 130, modifier: 90 }), [{ at: 0, up: 250 }]);
+    const [late, ...more] = await chord({ letter: 420, modifier: 380 });
+    assert.ok(late.up >= 380 && late.up <= 480, `a slower one was up at ${late.up}ms`);
+    const [long, ...again] = await chord({ letter: 1540, modifier: 1500, wait: 4000 });
+    assert.ok(long.up >= 1500 && long.up <= 1700, `a long one was up at ${long.up}ms`);
+    assert.deepStrictEqual([more, again], [[], []]);
+  }));
+
+  await ok('a press soon after one like that is another press', () => onGnome()(async ({ chord }) => {
+    await chord({ letter: 130, modifier: 90, wait: 800 });
+    assert.deepStrictEqual(await chord({ letter: 90, modifier: 130, wait: 150 }), [{ at: 0, up: 90 }]);
+    assert.deepStrictEqual(await chord({ letter: 90, modifier: 130 }), [{ at: 0, up: 90 }]);
+  }));
+
+  await ok('the mouse moving meanwhile does not pass for the key going up', () => onGnome()(async ({ chord }) => {
+    assert.deepStrictEqual(await chord({ letter: 420, modifier: 460, mouse: 800 }), [{ at: 0, up: 420 }]);
+    assert.deepStrictEqual(await chord({ letter: 1500, modifier: 1540, mouse: 1800, wait: 4000 }), [{ at: 0, up: 1500 }]);
+    const [one, ...more] = await chord({ letter: 130, modifier: 90, mouse: 1500 });
+    assert.ok(one.up > 0 && one.up <= 700, `with nothing else to go by it was up at ${one.up}ms`);
+    assert.deepStrictEqual(more, []);
+  }));
+
+  await ok('the clock answering late, about a key that is up by then, is not about anything', () => onGnome()(async ({ chord, fake, pass }) => {
+    const late = [];
+    const call = fake.bus.call;
+    fake.bus.call = (msg, cb) => { if (msg.member === 'GetIdletime') late.push(() => call(msg, cb)); else call(msg, cb); };
+    assert.deepStrictEqual(await chord({ letter: 260, modifier: 300, wait: 400 }), [{ at: 0, up: 260 }]);
+    assert.strictEqual(late.length, 1);
+    late.pop()();
+    await pass(1000);
+    assert.strictEqual(late.length, 0, 'and it is not asked again');
+  }));
+
+  await ok('a keyboard that does not repeat, and a clock that stands still, are not waited on for ever', async () => {
+    await onGnome()(async ({ chord }) => {
+      assert.deepStrictEqual(await chord({ letter: 1500, modifier: 1540, repeats: false }), [{ at: 0, up: 1500 }]);
+      const [one] = await chord({ letter: 60000, modifier: 60000, repeats: false, wait: 5000 });
+      assert.ok(one.up >= 3000 && one.up <= 3100, `up at ${one.up}ms`);
+    });
+  });
+
+  await ok('nor is a desktop without such a clock', () => onGnome({ clock: false })(async ({ chord }) => {
+    assert.deepStrictEqual(await chord({ letter: 90, modifier: 130 }), [{ at: 0, up: 90 }]);
+    assert.deepStrictEqual(await chord({ letter: 130, modifier: 90 }), [{ at: 0, up: 250 }]);
+  }));
+
+  await ok('a key that is down when the keys are let go of never comes up for them', async () => {
+    await onGnome()(async ({ chord, client, wanted, acted, pass }) => {
+      await chord({ letter: 5000, modifier: 5000, repeats: false, wait: 100 });
+      client.close();
+      await pass(6000);
+      assert.deepStrictEqual(acted, [{ at: 0, up: null }], 'closed');
+      await client.bind(wanted);
+      await chord({ letter: 5000, modifier: 5000, repeats: false, wait: 100 });
+      await client.bind(wanted);
+      await pass(6000);
+      assert.deepStrictEqual(acted, [{ at: 0, up: null }], 'bound again');
+    });
+  });
+
+  await ok('the window changes places once the key is up on GNOME, and at once elsewhere', async () => {
+    const main = fs.readFileSync(path.join(__dirname, '../src/main.js'), 'utf8');
+    const from = main.indexOf('const globalKeys = () => {');
+    const slice = main.slice(from, main.indexOf('\n};\n', from) + 3);
+    const t = { front: false, did: [] };
+    const toggle = gnome => vm.runInNewContext(`${slice} globalKeys()`, {
+      config: { get: key => ({ 'shortcuts.toggle': 'Super+Alt+W' })[key] },
+      createTranslator: () => text => text, desktopLocale: () => 'en', TITLE: 'WhatsApp', onGnome: gnome,
+      win: { isDestroyed: () => false }, windowInFront: () => t.front, pages: new Map(), alive: () => true,
+      hideWindow: () => t.did.push('hidden'), showWindow: why => t.did.push('shown: ' + why),
+    }).find(one => one.id === 'toggle-window').run;
+    const press = async (gnome, front, told = true) => {
+      let up;
+      Object.assign(t, { front, did: [] });
+      toggle(gnome)(told ? new Promise(resolve => { up = resolve; }) : undefined);
+      await tick();
+      const down = [...t.did];
+      t.front = !front;
+      if (told) up();
+      await tick();
+      return [down, t.did];
+    };
+    assert.deepStrictEqual(await press(true, false), [[], ['shown: a global key']]);
+    assert.deepStrictEqual(await press(true, true), [[], ['hidden']], 'and does what was asked when it was pressed');
+    assert.deepStrictEqual(await press(false, false), [['shown: a global key'], ['shown: a global key']]);
+    assert.deepStrictEqual(await press(false, true), [['hidden'], ['hidden']]);
+    assert.deepStrictEqual(await press(true, false, false), [['shown: a global key'], ['shown: a global key']],
+      'a key grabbed from X is never said to be up');
   });
 
   await ok('a compositor without the portal is an error, so the caller grabs from X', async () => {
