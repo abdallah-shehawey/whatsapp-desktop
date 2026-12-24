@@ -13,9 +13,16 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-/* Its own directory: never the login of the machine running this. */
+/* Its own directory: never the login of the machine running this. And never
+   what is installed on it: a package has an entry of its own under /etc/xdg,
+   which is read as well, and with one there the switch was never off. */
 const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'wa-autostart-'));
 process.env.XDG_CONFIG_HOME = path.join(sandbox, 'config');
+for (const name of ['existsSync', 'readFileSync']) {
+  const real = fs[name];
+  fs[name] = (file, ...rest) =>
+    real(String(file).startsWith('/etc/xdg/') ? path.join(sandbox, String(file)) : file, ...rest);
+}
 const mount = path.join(sandbox, '.mount_WhatsA');
 const bundled = path.join(mount, 'usr/lib/whatsapp-desktop/whatsapp-desktop');
 const touch = file => {
@@ -112,6 +119,18 @@ check('and a package never touches an entry', () => {
   startedFrom('');
   fs.writeFileSync(FILE, '[Desktop Entry]\nExec=/gone/W.AppImage --hidden\n');
   assert.equal(autostart.refresh(), false);
+});
+
+check('a package\'s own entry counts as on, and the switch covers it and uncovers it', () => {
+  fs.rmSync(FILE);
+  const system = touch(path.join(sandbox, 'etc/xdg/autostart', path.basename(FILE)));
+  fs.writeFileSync(system, '[Desktop Entry]\nExec=/usr/bin/whatsapp-desktop --hidden\n');
+  assert.equal(autostart.isEnabled(), true);
+  assert.equal(autostart.setEnabled(false), true);
+  assert.match(fs.readFileSync(FILE, 'utf8'), /^Hidden=true$/m, 'taken away, the package\'s would be back');
+  assert.equal(autostart.isEnabled(), false);
+  assert.equal(autostart.setEnabled(true), true);
+  assert.equal(autostart.isEnabled(), true);
 });
 
 fs.rmSync(sandbox, { recursive: true, force: true });
