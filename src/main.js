@@ -14,7 +14,7 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 
-const { Config, CUSTOM_CSS_PATH, settable } = require('./config.js');
+const { Config, CUSTOM_CSS_PATH, DEFAULTS, settable } = require('./config.js');
 const desktop = require('./desktop.js');
 const style = require('./style.js');
 const { TrayIcon } = require('./tray.js');
@@ -646,6 +646,21 @@ const isTitleBarOff = (now, asked, area) => {
   const shorter = asked.height - now.height;
   if (!isNear(shorter, 0)) return isNear(shorter, lower) && shorter > 0 && shorter <= TITLE_BAR_MAX;
   return !isNear(lower, 0) && Math.abs(lower) <= TITLE_BAR_MAX && asked.y - lower >= area.y - ROUNDED_BY;
+};
+
+/* What a window left maximised goes back to, when what is written down for it is
+   the whole screen: the size a new one has, in the middle of the same display. Up
+   to 1.10.33 that is what was written, for any window that opened maximised, and
+   un-maximised it had nowhere smaller to go. Not with remember-size off, where
+   the size is the one the owner wrote. */
+const smallerThanScreen = own => {
+  if (!openMaximized || config.get('window.remember-size') === false) return own;
+  const placed = own.x !== undefined;
+  const { workArea } = placed ? electronScreen.getDisplayMatching(own) : electronScreen.getPrimaryDisplay();
+  if (own.width < workArea.width - ROUNDED_BY || own.height < workArea.height - TITLE_BAR_MAX) return own;
+  const width = DEFAULTS['window.width'];
+  const height = DEFAULTS['window.height'];
+  return placed ? fitMainWindow(centeredBounds(width, height, workArea), workArea) : clampToScreen(width, height);
 };
 
 /* What a window maximised on `display` goes back to: the size and the place it
@@ -2211,7 +2226,7 @@ const createWindow = () => {
   const height = config.get('window.height');
   const restored = restoredPlacement('window', width, height, fitMainWindow);
   openMaximized = config.get('window.maximized') === true;
-  normalBounds = restored || clampToScreen(width, height);
+  normalBounds = smallerThanScreen(restored || clampToScreen(width, height));
   given = { asked: normalBounds, got: null };
   const made = madeBounds(openMaximized, normalBounds, restored);
 

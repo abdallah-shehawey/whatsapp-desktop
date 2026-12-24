@@ -12,6 +12,7 @@ const path = require('path');
 const vm = require('vm');
 const { EventEmitter } = require('events');
 
+const { DEFAULTS } = require('../src/config.js');
 const main = fs.readFileSync(path.join(__dirname, '../src/main.js'), 'utf8');
 const start = main.indexOf('const clampToScreen =');
 const end = main.indexOf('const toggleWindow =', start);
@@ -528,6 +529,7 @@ const build = ({ wayland = true, strategy = 'auto', values = {}, hasKeyboard = (
     const values = Object.assign({ 'window.remember-size': remember }, saved);
     const context = vm.createContext({
       config: { get: key => values[key] === undefined ? '' : values[key] },
+      DEFAULTS,
       onWayland: wayland,
       x11: {},
       unmaximise: { create: () => ({}) },
@@ -539,7 +541,9 @@ const build = ({ wayland = true, strategy = 'auto', values = {}, hasKeyboard = (
       },
     });
     vm.runInContext(controller + '\nglobalThis.restore = (w, h) => restoredPlacement("window", w, h, fitMainWindow);' +
-                    '\nglobalThis.made = madeBounds;', context, { filename: 'main.js (window controller)' });
+                    '\nglobalThis.made = madeBounds;' +
+                    '\nglobalThis.own = (bounds, maximized) => { openMaximized = maximized; return smallerThanScreen(bounds); };',
+                    context, { filename: 'main.js (window controller)' });
     return context;
   };
   const at = (x, y, id) => ({ 'window.x': String(x), 'window.y': String(y), 'window.display-id': String(id) });
@@ -566,6 +570,19 @@ const build = ({ wayland = true, strategy = 'auto', values = {}, hasKeyboard = (
         placement().made(true, restored, restored), { x: 1920, y: 0, width: 2560, height: 1373 });
   check('X11: with no monitor remembered, at the primary\'s, as before',
         placement().made(true, { width: 1200, height: 800 }, null), { width: 1920, height: 1080 });
+  /* 1.10.33 wrote the whole screen down as what a window that opened maximised
+     goes back to: the work area, or that less a title bar once it was tried. */
+  const screen = { x: 1920, y: 0, width: 2560, height: 1373 };
+  check('a window left maximised with the whole screen for its own size gets a new one\'s, on the same monitor',
+        [screen, { ...screen, y: 37, height: 1336 }].map(own => placement().own(own, true)),
+        Array(2).fill({ width: 1200, height: 800, x: 2600, y: 286 }));
+  check('and with no place, a new one\'s size alone',
+        placement().own({ width: 1920, height: 1080 }, true), { width: 1200, height: 800 });
+  check('one that is as wide as the screen, or as high, keeps its size',
+        [{ ...screen, height: 900 }, { ...screen, width: 1280 }].map(own => placement().own(own, true)),
+        [{ ...screen, height: 900 }, { ...screen, width: 1280 }]);
+  check('and so does one that was not left maximised, or with remember-size off',
+        [placement().own(screen, false), placement({ remember: false }).own(screen, true)], [screen, screen]);
   check('a window not left maximised, or on Wayland, is made at its own size',
         [placement().made(false, restored, restored), placement({ wayland: true }).made(true, restored, restored)],
         [restored, restored]);
@@ -692,7 +709,7 @@ const build = ({ wayland = true, strategy = 'auto', values = {}, hasKeyboard = (
   check('and unmaximise.js hears the moment it leaves maximised',
         main.includes("win.on('unmaximize', wayBack.left);"), true);
   check('a window is noted as given what it is made with',
-        /normalBounds = restored \|\| clampToScreen\(width, height\);\s*given = \{ asked: normalBounds, got: null \};/.test(main),
+        /normalBounds = smallerThanScreen\(restored \|\| clampToScreen\(width, height\)\);\s*given = \{ asked: normalBounds, got: null \};/.test(main),
         true);
 }
 

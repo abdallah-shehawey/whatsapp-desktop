@@ -526,4 +526,4 @@ const settable = (key, value) => {
   return true;
 };
 
-module.exports = { Config, CONFIG_PATH, CONFIG_DIR, CUSTOM_CSS_PATH, settable };
+module.exports = { Config, CONFIG_PATH, CONFIG_DIR, CUSTOM_CSS_PATH, DEFAULTS, settable };
