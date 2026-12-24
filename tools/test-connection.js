@@ -378,5 +378,31 @@ const build = () => {
       assert.deepStrictEqual(told(), ['wa:network-changed']);
     });
   }
+  {
+    /* Both of these are a HEAD of which only the status matters. */
+    const { ask } = require('../src/connection.js');
+    const asked = [];
+    const session = { fetch: (target, options) => new Promise((resolve, reject) => {
+      asked.push({ target, options, resolve });
+      options.signal.addEventListener('abort', () => reject(options.signal.reason));
+    }) };
+    const answer = ask(session, remote);
+    check('it asks for the head of the page, and not of a copy', () => {
+      assert.strictEqual(asked[0].target, remote);
+      assert.deepStrictEqual([asked[0].options.method, asked[0].options.cache], ['HEAD', 'no-store']);
+      assert.strictEqual(asked[0].options.signal.aborted, false, 'for as long as it takes');
+    });
+    asked[0].resolve({ status: 400 });
+    const status = await answer;
+    check('and closes the request the moment it is answered', () => {
+      assert.strictEqual(status, 400);
+      assert.strictEqual(asked[0].options.signal.aborted, true);
+    });
+    const stop = new AbortController();
+    const stopped = ask(session, remote, stop.signal).catch(err => err);
+    stop.abort(new Error('stopped'));
+    const reason = await stopped;
+    check('or the moment it is told to', () => assert.strictEqual(reason.message, 'stopped'));
+  }
   console.log('\nconnection checks pass');
 })().catch(err => { console.error(err); process.exitCode = 1; });

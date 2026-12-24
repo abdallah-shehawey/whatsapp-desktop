@@ -57,6 +57,22 @@ const NETWORK_ERROR = /^net::ERR_(INTERNET_DISCONNECTED|NETWORK_|NAME_|CONNECTIO
 const BOOT_HOSTS = new Set(['web.whatsapp.com', 'static.whatsapp.net']);
 const BOOT_TYPES = new Set(['script', 'stylesheet']);
 
+/* What one of WhatsApp's own addresses answers: the status and nothing more, and
+ * the request is closed as soon as that is there. WhatsApp ends its answer to a
+ * HEAD a third of a second after it begins it, and nobody listens to the request
+ * by then. A network that changes in between is an error nothing catches, which
+ * Electron puts up in a dialog, and the client stands still until somebody
+ * presses OK. Ten changes made in that third of a second did it every time, and
+ * with the request closed by then ten more did nothing. */
+const ask = async (session, target, ...signals) => {
+  const answered = new AbortController();
+  const { status } = await session.fetch(target, {
+    method: 'HEAD', cache: 'no-store', signal: AbortSignal.any([...signals, answered.signal]),
+  });
+  answered.abort();
+  return status;
+};
+
 const attach = (win, { url, file, ipcMain, probe, beside, retryMs = 2000, bootMs = 30000,
                        gapMs = 2000, maxGapMs = 60000, stallMs = 8000, now = Date.now }) => {
   const contents = win.webContents;
@@ -316,4 +332,4 @@ const attach = (win, { url, file, ipcMain, probe, beside, retryMs = 2000, bootMs
   };
 };
 
-module.exports = { attach, NETWORK_ERROR };
+module.exports = { attach, ask, NETWORK_ERROR };

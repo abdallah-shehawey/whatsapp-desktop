@@ -2172,16 +2172,11 @@ const attachConnection = page => {
        start lost -- which any answer from it says. A 4xx is still WhatsApp
        answering: a HEAD without a browser's headers gets a 400. Only a server
        in trouble is worth waiting out. */
-    probe: async (signal, target = WHATSAPP_URL) => {
-      const response = await ses.fetch(target, {
-        method: 'HEAD', cache: 'no-store',
-        signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
-      });
-      return response.status < 500;
-    },
+    probe: async (signal, target = WHATSAPP_URL) =>
+      await connectionPage.ask(ses, target, signal, AbortSignal.timeout(10000)) < 500,
     /* The request that goes along with WhatsApp's own attempt to connect. No
        limit on this one: it is there to be dropped with the network. */
-    beside: () => ses.fetch(WHATSAPP_URL, { method: 'HEAD', cache: 'no-store' }),
+    beside: () => connectionPage.ask(ses, WHATSAPP_URL),
   });
   /* What the boot watch in connection.js reads: requests of this page's own
      that never got an answer, and the ones that later did. Electron keeps one
