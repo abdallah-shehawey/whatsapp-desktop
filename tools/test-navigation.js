@@ -3,7 +3,7 @@
 const assert = require('assert');
 const { start } = require('../src/page/navigation.js');
 
-const rig = ({ reduced = false, rtl = false, registry = true, beforeHtml = false, deferRestore = false, scheduled = false, preparation = false, scroll = null, farewell = false } = {}) => {
+const rig = ({ reduced = false, rtl = false, registry = true, beforeHtml = false, deferRestore = false, scheduled = false, preparation = false, scroll = null, farewell = false, blurred = false } = {}) => {
   const handlers = {};
   let update, selected, main = null, active = '', last = 'old', cancelled = 0;
   let layers = [], covered = false, back = false;
@@ -96,8 +96,12 @@ const rig = ({ reduced = false, rtl = false, registry = true, beforeHtml = false
     querySelectorAll: selector => selector.startsWith('[data-testid="drawer-left"]') ? panelNodes : layers,
     elementFromPoint: () => covered ? {} : media ? mediaPanel : chats,
   };
+  /* The blur, which goes by a mark, and by nothing out of the page. */
+  if (blurred) document.body = { classList: { contains: name => name === 'wa-privacy-active' } };
   const view = {
     document,
+    ...(blurred ? { getComputedStyle: el => ({
+      filter: main && el.attributes['data-testid'] === 'msg-container' ? 'blur(8px)' : 'none' }) } : {}),
     performance: { now: () => clock },
     matchMedia: () => ({ matches: reduced }),
     addEventListener: (type, cb) => { handlers[type] = cb; },
@@ -193,6 +197,7 @@ const rig = ({ reduced = false, rtl = false, registry = true, beforeHtml = false
           Object.assign(composer.attributes, { contenteditable: 'true', role: 'textbox', 'data-testid': 'conversation-compose-box-input' });
           const row = animatedElement('row');
           Object.assign(row.attributes, { role: 'row', 'data-testid': 'msg-container' });
+          for (const part of [messages, row, composer]) part.style = {};
           main.querySelectorAll = () => [messages, row, composer];
           main.parts = { messages, row, composer };
         }
@@ -257,6 +262,7 @@ const rig = ({ reduced = false, rtl = false, registry = true, beforeHtml = false
     remountFilters: id => { filterRow.isConnected = false; filterRow = filterRowPressing(id); },
     listCommit: () => update([{ type: 'childList', target: { closest: selector => selector.includes('#pane-side') ? list : null } }]),
     clickOther: () => handlers.click({ target: other }),
+    clickChats: () => handlers.click({ target: chats }),
     selectOther: () => { selected = other; update(); },
     setListReady: ready => { list.firstElementChild = ready ? {} : null; update(); },
     setLayer: on => { layers = on ? [{ contains: () => false, getBoundingClientRect: () => ({ width: 20, height: 20 }), getClientRects: () => [1] }] : []; },
@@ -686,6 +692,53 @@ assert.ok(!rapidClose.state.last, 'closing then changing tabs before paint canno
   assert.equal(stays.attributes['data-wa-navigation-panel'], 'active');
   elsewhere.later(800); elsewhere.drain();
   assert.equal(stays.attributes['data-wa-navigation-panel'], 'inactive', 'past the longest hold the old section goes');
+}
+
+/* Media and Send feedback are buttons of the rail that open a window of their
+   own: the section they are pressed in stays the selected one. Waited for like
+   a section on its way, they took that section down 0.7s later, and neither
+   closing the window nor pressing its button brought it back. */
+{
+  const state = panel => panel.attributes['data-wa-navigation-panel'];
+  const media = rig();
+  media.clickSection(); media.selectSection();
+  const list = media.addPanel(false, 'status-tab-drawer');
+  media.settle();
+  const before = media.state.animations.length;
+  media.clickOther(); media.setMedia(true); media.update();
+  assert.equal(state(list), 'active');
+  media.later(800); media.drain();
+  assert.equal(state(list), 'active', 'the section Media was opened from is still there under it');
+  media.later(5000); media.drain(); media.setMedia(false); media.update();
+  assert.equal(state(list), 'active', 'and when it is closed');
+  assert.equal(media.state.animations.length, before, 'without a second entrance');
+  media.clickSection(); media.update();
+  assert.equal(state(list), 'active', 'and when its own button is pressed again');
+  media.clickOther(); media.removePanel(list); media.selectOther();
+  const next = media.addPanel(false, 'newsletter-tab-drawer');
+  assert.equal(state(next), 'active', 'a section that does come is still brought in');
+  assert.equal(media.state.animations.at(-1).target, next);
+
+  /* From the Chats tab, with one of its own drawers open. */
+  const chats = rig();
+  const newChat = chats.addPanel(false, 'new-chat-drawer');
+  assert.ok(!state(newChat), 'a drawer of the Chats tab is WhatsApp\'s to move');
+  chats.clickOther(); chats.update();
+  chats.later(800); chats.drain(); chats.drain();
+  assert.ok(!state(newChat), 'and is left alone by a Media window opened over it');
+  assert.equal(chats.state.animations.length, 0);
+  chats.pressFilter('unread-filter');
+  assert.equal(chats.state.animations.length, 1, 'the Chats tab moves as it did before');
+
+  /* A page with something unsaved in it: Chats is asked for, WhatsApp asks
+     first, and the owner stays. */
+  const unsaved = rig();
+  unsaved.clickSection(); unsaved.selectSection();
+  const page = unsaved.addPanel(false, 'profile-drawer');
+  unsaved.clickChats(); unsaved.update();
+  assert.equal(state(page), 'inactive', 'on the way to Chats the page is not left standing over the list');
+  unsaved.later(800); unsaved.drain(); unsaved.drain();
+  assert.equal(state(page), 'active', 'a page that was kept after all is put back');
 }
 
 /* A conversation whose history is still on its way. WhatsApp keeps one
@@ -1130,7 +1183,7 @@ const accountRig = ({ reduced = false, chats = null, sectionOpen = false } = {})
       'standing exactly where the chat stood');
     assert.ok(gone.attributes.id === undefined, 'with nothing left that answers to #main');
     assert.equal(gone.attributes[require('../src/style.js').CLOSING_MAIN], '',
-      'but the mark the sheets read as #main, so it keeps the palette and the blur as it goes');
+      'but the mark the sheets read as #main, so it keeps the palette as it goes');
     assert.equal(gone.parts.messages.attributes['data-testid'], 'conversation-panel-messages', 'its scroller keeps the mark the stylesheet draws it by');
     assert.ok(gone.parts.row.attributes['data-testid'] === undefined && gone.parts.row.attributes.role === undefined,
       'and nothing in it that WhatsApp or this client looks things up by');
@@ -1141,6 +1194,15 @@ const accountRig = ({ reduced = false, chats = null, sectionOpen = false } = {})
     assert.ok(fade.options.duration === 200 && fade.options.fill === 'forwards', 'over 200ms, holding its last frame');
     fade.onfinish();
     assert.equal(shut.pane.kids.length, 0, 'and is gone when the fade is');
+
+    const blurred = rig({ farewell: true, blurred: true });
+    blurred.open('a');
+    blurred.key();
+    const dim = blurred.close();
+    assert.ok(blurred.pane.kids.length === 1 && dim.parts.row.attributes['data-testid'] === undefined &&
+      dim.parts.row.style.filter === 'blur(8px)', 'on a covered screen, what was covered in it stays covered as it goes');
+    assert.equal(dim.parts.messages.style.filter, undefined, 'and only that');
+    assert.equal(gone.parts.row.style.filter, undefined, 'as on any other screen nothing is');
 
     const reopened = rig({ farewell: true });
     reopened.open('a');

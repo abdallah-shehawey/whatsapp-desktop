@@ -31,6 +31,7 @@ const build = () => {
   let current = local;
   let destroyed = false;
   let probe = async () => false;
+  const besides = [];
   let clock = 1000;
   const probes = [];
   const calls = [];
@@ -55,9 +56,10 @@ const build = () => {
   const controller = module.exports.attach(win, {
     url: remote, file, ipcMain, now: () => clock,
     probe: (signal, target) => { probes.push(target); return probe(signal, target); },
+    beside: () => new Promise((resolve, reject) => { besides.push({ resolve, reject }); }),
   });
   return {
-    controller, calls, timers, contents, ipcMain, throttling, probes,
+    controller, calls, timers, contents, ipcMain, throttling, probes, besides,
     setProbe: value => { probe = value; },
     setLoading: value => { loading = value; },
     start: (url, inPlace = false, mainFrame = true) => {
@@ -341,6 +343,74 @@ const build = () => {
     });
     t.destroy();
     check('and closing leaves no watch behind', () => assert.strictEqual(t.timers.size, 0));
+  }
+  {
+    const t = build();
+    const told = () => t.calls.filter(call => call[0] === 'send').map(call => call[1]);
+    const end = async how => { how(t.besides[t.besides.length - 1]); await flush(); };
+    t.navigate(remote);
+    t.controller.dialling();
+    t.controller.dialling();
+    check('one request goes along with WhatsApp\'s own attempt to connect, and one at a time', () => {
+      assert.strictEqual(t.besides.length, 1);
+      assert.strictEqual(t.timers.size, 1, 'just the boot window: nothing is timed for it');
+    });
+    await end(({ reject }) => reject(new Error('net::ERR_NETWORK_CHANGED')));
+    check('dropped with the network, it tells the page its attempt is lost too', () => {
+      assert.deepStrictEqual(told(), ['wa:network-changed']);
+    });
+    t.controller.dialling();
+    await end(({ resolve }) => resolve({ status: 400 }));
+    check('answered, it says nothing about the attempt', () => {
+      assert.deepStrictEqual(told(), ['wa:network-changed']);
+    });
+    t.controller.dialling();
+    await end(({ reject }) => reject(new Error('net::ERR_INTERNET_DISCONNECTED')));
+    check('nor failed with no network at all, where the attempt has failed as well', () => {
+      assert.deepStrictEqual(told(), ['wa:network-changed']);
+    });
+    t.controller.dialling();
+    await end(({ reject }) => reject(new Error('net::ERR_ADDRESS_UNREACHABLE')));
+    t.controller.dialling();
+    await end(({ reject }) => reject(undefined));
+    check('failed any other way, it has left the attempt alone, and says that', () => {
+      assert.strictEqual(t.besides.length, 5, 'and the next attempt has one of its own');
+      assert.deepStrictEqual(told(), ['wa:network-changed', 'wa:alone', 'wa:alone']);
+    });
+    t.controller.dialling();
+    t.destroy();
+    await end(({ reject }) => reject(new Error('net::ERR_NETWORK_CHANGED')));
+    t.controller.dialling();
+    check('and a page that is gone is neither told nor kept company', () => {
+      assert.strictEqual(t.besides.length, 6);
+      assert.strictEqual(told().length, 3);
+    });
+  }
+  {
+    /* Both of these are a HEAD of which only the status matters. */
+    const { ask } = require('../src/connection.js');
+    const asked = [];
+    const session = { fetch: (target, options) => new Promise((resolve, reject) => {
+      asked.push({ target, options, resolve });
+      options.signal.addEventListener('abort', () => reject(options.signal.reason));
+    }) };
+    const answer = ask(session, remote);
+    check('it asks for the head of the page, and not of a copy', () => {
+      assert.strictEqual(asked[0].target, remote);
+      assert.deepStrictEqual([asked[0].options.method, asked[0].options.cache], ['HEAD', 'no-store']);
+      assert.strictEqual(asked[0].options.signal.aborted, false, 'for as long as it takes');
+    });
+    asked[0].resolve({ status: 400 });
+    const status = await answer;
+    check('and closes the request the moment it is answered', () => {
+      assert.strictEqual(status, 400);
+      assert.strictEqual(asked[0].options.signal.aborted, true);
+    });
+    const stop = new AbortController();
+    const stopped = ask(session, remote, stop.signal).catch(err => err);
+    stop.abort(new Error('stopped'));
+    const reason = await stopped;
+    check('or the moment it is told to', () => assert.strictEqual(reason.message, 'stopped'));
   }
   console.log('\nconnection checks pass');
 })().catch(err => { console.error(err); process.exitCode = 1; });

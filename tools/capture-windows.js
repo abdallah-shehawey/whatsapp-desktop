@@ -63,6 +63,7 @@ ipcMain.handle('settings:get', () => ({
   privacyBlurContacts: true,
   customCss: false,
   mpris: true,
+  globalKeys: { on: true, refused: false, asks: false, partly: false, change: false, keys: ['Super+Alt+W', 'Super+Alt+M'] },
   font: desktop.interfaceFont(),
   fonts: {
     desktop: desktop.interfaceFont(),

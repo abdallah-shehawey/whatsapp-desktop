@@ -5,16 +5,21 @@
  * half that matters as much is the banner: a client with a passcode on it that
  * still raises "Ahmed: see you at eight" on the desktop has handed over exactly
  * what the passcode was covering, to somebody who never touched the machine.
- * That check is at the bottom of this file and it is the reason it exists.
+ * That check is the reason this file exists. After it come the cover and its
+ * page.
  *
  * Nothing here needs a window, a bus or an account -- the passcode is PBKDF2
- * over a file, and the redaction is one decision in src/notify.js.
+ * over a file, the redaction is one decision in src/notify.js, and the window is
+ * a list of what is in it.
  */
 'use strict';
 
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const vm = require('vm');
+const { EventEmitter } = require('events');
+const { createTranslator, supportedLanguage } = require('../src/i18n.js');
 
 /* Its own config directory, so running the tests never touches the one the
    client on this machine is using. The version this came from wrote a real
@@ -182,34 +187,365 @@ check('unlocking lets the next one through again',
       raised[raised.length - 1].body, 'readable again');
 
 /*
- * The lock window's preload, which runs in Chromium's sandbox. There it can
- * require 'electron' and nothing from this tree; issue #26 was a
- * require('./brand.js') that threw before the unlock API was exposed, and a
- * lock screen whose Unlock did nothing. Run the way the sandbox runs it: with
- * a require that knows only 'electron'.
+ * The cover, which is a page over every account's in the client's one window:
+ * the code from main.js against a window made of a list. Who has the keyboard
+ * is what most of it is about. A lock that is up and does not have it takes the
+ * passcode down with it -- issue #26 -- and a page behind it that has it is
+ * worse.
  */
+const main = fs.readFileSync(path.join(__dirname, '../src/main.js'), 'utf8');
+const slice = (from, to) => {
+  const start = main.indexOf(from);
+  const end = main.indexOf(to, start + from.length);
+  if (start < 0 || end < 0) throw new Error(`Could not find "${from}" in main.js`);
+  return main.slice(start, end);
+};
+const ACCOUNT = '00112233445566aa';
+
+const cover = ({ focused = true, language = 'en', dark = true, config: values = {} } = {}) => {
+  const did = [];
+  let keyboard = null;
+  class Contents extends EventEmitter {
+    constructor(name) { super(); this.name = name; this.said = {}; this.gone = false; this.audible = false; }
+    focus() { did.push('keyboard to ' + this.name); keyboard = this; }
+    isDestroyed() { return this.gone; }
+    close() { this.gone = true; }
+    send(channel, value) { this.said[channel] = value; }
+    loadFile(file) { this.file = path.basename(file); return Promise.resolve(); }
+    isCurrentlyAudible() { return this.audible; }
+    isLoadingMainFrame() { return false; }
+    setWindowOpenHandler() {} setBackgroundThrottling() {} setZoomFactor() {}
+  }
+  class View {
+    constructor({ webPreferences }) {
+      this.webPreferences = webPreferences;
+      this.webContents = new Contents(webPreferences.session || 'the lock');
+    }
+    setBounds(bounds) { this.bounds = bounds; }
+    setBackgroundColor(colour) { this.colour = colour; }
+    setVisible(visible) { this.visible = visible; }
+  }
+  const size = { width: 1200, height: 800 };
+  const views = [];
+  const win = new EventEmitter();
+  Object.assign(win, {
+    focused, webContents: new Contents('the first account'),
+    contentView: {
+      getBounds: () => ({ x: 0, y: 0, ...size }),
+      addChildView(view) { const at = views.indexOf(view); if (at >= 0) views.splice(at, 1); views.push(view); },
+      removeChildView(view) { const at = views.indexOf(view); if (at >= 0) views.splice(at, 1); },
+    },
+    getContentBounds: () => ({ x: 0, y: 0, ...size }), getContentSize: () => [size.width, size.height],
+    isDestroyed: () => false, isVisible: () => true, isMinimized: () => false, isFocused: () => win.focused,
+    focus: () => did.push('window up'), show: () => did.push('window up'), close: () => did.push('close'),
+    setTitle() {},
+  });
+  removeSecurityFile();
+  const config = fake({ 'lock.timeout': 15, ...values });
+  const lock = new LockManager(config);
+  lock.setPasscode('2580');
+
+  const handlers = {};
+  const power = new EventEmitter();
+  const timers = [];
+  const pages = new Map();
+  const first = { id: 'main', contents: win.webContents, view: null, loadedAt: 1, title: '' };
+  pages.set('main', first);
+  const context = vm.createContext({
+    console: { log() {}, warn() {} }, path, Date, JSON, Number, Object, encodeURIComponent,
+    __dirname: path.join(__dirname, '../src'), setTimeout: () => 0,
+    setInterval: fn => timers.push(fn),
+    win, lock, config, pages, shown: first, lockView: null, MAIN: 'main', remapping: false,
+    WebContentsView: View, nativeTheme: { shouldUseDarkColors: dark }, brand: { name: 'WhatsApp' },
+    /* A call in a window of its own is covered by tools/test-privacy.js: here
+       only that it is asked for, and with the client locked or not. */
+    popups: new Map(), callsCovered: [], coverPopups: () => context.callsCovered.push(lock.isLocked),
+    desktop: { whenLocked: onLock => { context.desktopLocks = onLock; } }, powerMonitor: power,
+    createTranslator, supportedLanguage, desktopLocale: () => language,
+    alive: page => !!page && !page.contents.isDestroyed(),
+    tellPages: (active, onScreen) => first.contents.send('told', { active, onScreen }),
+    offerWhatsNew() {}, withdrawOpen: () => did.push('chat read'), withdrawRinging() {},
+    windowOnScreen: () => true, quit: () => did.push('quit'), shortcutKey: input => input.key.toLowerCase(),
+    ipcMain: { on: (name, fn) => { handlers[name] = fn; }, handle: (name, fn) => { handlers[name] = fn; } },
+    fromPanel: () => true,
+    /* What opening and showing an account asks for. */
+    configureSession: () => 'another account', session: { fromPartition: () => null }, partitionOf: id => id,
+    pagePreferences: () => ({}), pageBackground: () => '#fff', SIZING_MS: 0, SIZING_GAP: 0,
+    makePage: (id, contents, view) => ({ id, contents, view, title: '', connection: { start() {} } }),
+    attachConnection() {}, sendAccounts() {}, windowTitle: title => title, removing: new Set(),
+    accounts: { setActive() {}, linked: () => true }, removeAccount() {},
+    /* And what a page behind it is wired to. */
+    debug: { trace() {} }, URL, toggleShield() {}, openSettings() {}, onKey() {}, sound: { tone: () => null },
+    popupOptions: () => ({}), adoptPopup() {}, showContextMenu() {}, applyShield() {},
+    whatsNewPage: null, onTitle() {}, links: {}, shell: {},
+  });
+  vm.runInContext([
+    slice('const pushFocus = () =>', '\n};\n') + '\n};',
+    slice('const CROSSING = ', '/* WhatsApp\'s own page for a channel link'),
+    slice('const onPrivacyKey = ', '/* A call window answers to fewer keys'),
+    slice('const lookingAt = page =>', ';\n') + ';',
+    slice('const LOCK_WORDS = [', '/* ------------------------------------------------------------- spellcheck'),
+    slice('const layoutViews = () =>', '/* What the rail in one page is drawn from'),
+    slice('const openAccountPage = id =>', '/* Accounts being taken out'),
+    slice('const showAccount = (id, why', '\n};\n') + '\n};',
+    slice("ipcMain.handle('lock:unlock'", "ipcMain.handle('lock:status'"),
+    slice("ipcMain.handle('lock:remove-passcode'", "ipcMain.handle('custom-css:open'"),
+    slice("win.on('focus', () => { if (lockView", '\n'),
+    'Object.assign(globalThis, { lockApp, openLock, openAccountPage, showAccount, layoutViews, lookingAt, startLockTimer, wirePage, LOCK_WORDS, cover: () => lockView });',
+  ].join('\n'), context, { filename: 'main.js (the lock)' });
+  context.wirePage(first);
+  if (focused) keyboard = win.webContents;
+  return {
+    context, lock, win, size, views, did, first, power,
+    has: () => (keyboard ? keyboard.name : null),
+    unlock: passcode => handlers['lock:unlock']({ sender: context.cover() && context.cover().webContents }, passcode),
+    ask: (name, ...args) => handlers[name]({}, ...args),
+    halfMinute: () => timers.forEach(fn => fn()),
+    /* A key pressed in one page, and whether that page got to hear it. */
+    press(contents, key, more = {}) {
+      let heard = true;
+      contents.emit('before-input-event', { preventDefault: () => { heard = false; } },
+                    { type: 'keyDown', key, ...more });
+      return heard;
+    },
+  };
+};
+
 {
+  const t = cover();
+  check('nothing covers the window before it is locked', [t.views.length, t.has()], [0, 'the first account']);
+  t.context.lockApp('the test');
+  const lockView = t.context.cover();
+  check('the lock covers the whole window, in the window itself',
+        [t.views, lockView.webContents.file, lockView.bounds].map((one, i) => (i ? one : one.length)),
+        [1, 'lock.html', { x: 0, y: 0, width: 1200, height: 800 }]);
+  check('and has the keyboard', t.has(), 'the lock');
+  check('a call that has a window of its own is covered with it', t.context.callsCovered, [true]);
+  check('with nobody told that the chat under it is being read',
+        [t.first.contents.said.told.active, t.context.lookingAt(t.first), t.did.includes('chat read')],
+        [false, false, false]);
+
+  Object.assign(t.size, { width: 1920, height: 1040 });
+  t.context.layoutViews();
+  check('it stays the size of the window', lockView.bounds, { x: 0, y: 0, width: 1920, height: 1040 });
+
+  t.context.openAccountPage(ACCOUNT);
+  check('an account opened behind it stays behind it',
+        [t.views.length, t.views[t.views.length - 1] === lockView], [2, true]);
+  t.context.showAccount(ACCOUNT, 'the test');
+  check('and one that comes forward leaves it the keyboard', t.has(), 'the lock');
+
+  t.win.webContents.focus();
+  check('a key that lands in a page behind it goes no further, and the keyboard goes back',
+        [t.press(t.win.webContents, '2'), t.press(t.win.webContents, 'Enter'), t.has()], [false, false, 'the lock']);
+  t.win.webContents.focus();
+  t.win.emit('focus');
+  check('and so it does when the window comes back', t.has(), 'the lock');
+
+  check('a wrong passcode opens nothing', [t.unlock('0000'), t.lock.isLocked, t.views.length], [{ ok: false }, true, 2]);
+  t.did.length = 0;
+  check('the right one opens it', [t.unlock('2580'), t.lock.isLocked], [{ ok: true }, false]);
+  check('and takes the lock away for good', [t.views.includes(lockView), lockView.webContents.gone, t.context.cover()],
+        [false, true, null]);
+  check('with the keyboard back in the account on screen, which is being read again',
+        [t.has(), t.first.contents.said.told.active, t.did.includes('chat read')], ['another account', true, true]);
+  check('and its keys its own', t.press(t.win.webContents, '2'), true);
+  check('and the call in its own window uncovered with it', t.context.callsCovered, [true, false]);
+}
+
+{
+  const t = cover({ focused: false });
+  t.context.lockApp('the test');
+  check('a window the owner is not in is covered where it is: not raised, and given nothing',
+        [t.views.length, t.did], [1, []]);
+  t.win.focused = true;
+  t.win.emit('focus');
+  check('until they come to it', t.has(), 'the lock');
+}
+
+{
+  const t = cover();
+  t.context.lockApp('the test');
+  const { webContents } = t.context.cover();
+  const ctrl = { control: true };
+  check('Ctrl+W and Ctrl+Q do on the lock what they do on the client',
+        [t.press(webContents, 'w', ctrl), t.press(webContents, 'q', ctrl), t.press(webContents, 'q'), t.did.slice(1)],
+        [false, false, true, ['close', 'quit']]);
+  check('the passcode is taken off only by who knows it, and the window stays covered',
+        [t.ask('lock:remove-passcode', '0000').ok, t.views.length], [false, 1]);
+  check('taken off from Settings while it is up, it goes', [t.ask('lock:remove-passcode', '2580').ok, t.views.length],
+        [true, 0]);
+  t.did.length = 0;
+  t.ask('lock:now');
+  check('and with none set there is nothing to lock with', [t.views.length, t.did], [0, []]);
+}
+
+{
+  const t = cover();
+  t.ask('lock:now');
+  check('locked from Settings, the window is where the owner is taken', [t.views.length, t.did.includes('window up')],
+        [1, true]);
+}
+
+/* When it closes by itself. */
+{
+  const t = cover();
+  const longAgo = () => { t.lock.lastActivity = Date.now() - 16 * 60 * 1000; };
+  const does = type => t.first.contents.emit('input-event', {}, { type });
+  t.context.startLockTimer();
+  t.halfMinute();
+  check('a client that was just used stays open', t.lock.isLocked, false);
+  for (const [what, type] of [['the wheel', 'mouseWheel'], ['the mouse', 'mouseMove'], ['a touch', 'touchStart']]) {
+    longAgo();
+    does(type);
+    t.halfMinute();
+    check(`so does one that is read with nothing but ${what}`, t.lock.isLocked, false);
+  }
+  longAgo();
+  t.win.webContents.audible = true;
+  t.halfMinute();
+  check('and one with a call in it', t.lock.isLocked, false);
+  t.win.webContents.audible = false;
+  longAgo();
+  const call = { webContents: { isCurrentlyAudible: () => true } };
+  t.context.popups.set(call, {});
+  t.halfMinute();
+  check('or in the window WhatsApp opens for one', t.lock.isLocked, false);
+  t.context.popups.delete(call);
+  longAgo();
+  t.win.focused = false;
+  does('mouseWheel');
+  t.halfMinute();
+  check('or behind another window, and scrolled there', t.lock.isLocked, false);
+  longAgo();
+  for (const type of ['mouseEnter', 'mouseMove', 'mouseLeave']) does(type);
+  t.halfMinute();
+  check('fifteen minutes with the owner in another window, and it is covered', [t.lock.isLocked, t.views.length], [true, 1]);
+}
+{
+  const t = cover();
+  t.context.startLockTimer();
+  t.context.desktopLocks();
+  check('the desktop locks and so does the client', t.views.length, 1);
+  t.unlock('2580');
+  t.power.emit('suspend');
+  check('and when the machine goes to sleep', t.views.length, 1);
+  const apart = cover({ config: { 'lock.on-system-lock': false } });
+  apart.context.startLockTimer();
+  apart.power.emit('suspend');
+  check('unless it was told not to follow', [apart.context.desktopLocks, apart.views.length], [undefined, 0]);
+}
+
+/*
+ * The lock's own page and its preload, which runs in Chromium's sandbox. There
+ * it can require 'electron' and nothing from this tree; issue #26 began as a
+ * require('./brand.js') that threw before the unlock API was exposed, and a
+ * lock screen whose Unlock did nothing. Run the way the sandbox runs it: with a
+ * require that knows only 'electron', and with what main.js tells it.
+ */
+const page = fs.readFileSync(path.join(__dirname, '../src/lock.html'), 'utf8');
+const script = /<script>([\s\S]*?)<\/script>/.exec(page)[1];
+const wordsIn = [...page.replace(script, '').matchAll(/\bdata-i18n\b[^>]*>([^<]*)</g)].map(match => match[1]);
+const openPage = (argv, answers = []) => {
   const exposed = {};
+  const asked = [];
   const sandboxed = name => {
     if (name !== 'electron') throw new Error('module not found: ' + name);
     return {
       contextBridge: { exposeInMainWorld: (key, api) => { exposed[key] = api; } },
-      ipcRenderer: { invoke: (channel, ...args) => Promise.resolve({ channel, args }) },
+      ipcRenderer: { invoke: (channel, passcode) => {
+        asked.push([channel, passcode]);
+        const answer = answers.shift();
+        return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer);
+      } },
     };
   };
-  const doc = { readyState: 'complete', querySelectorAll: () => [] };
-  const source = fs.readFileSync(path.join(__dirname, '../src/lock-preload.js'), 'utf8');
   let thrown = null;
   try {
-    new Function('require', 'process', 'document', source)(
-      sandboxed, { argv: ['--brand-name=Dardasha'] }, doc);
+    new Function('require', 'process', fs.readFileSync(path.join(__dirname, '../src/lock-preload.js'), 'utf8'))(
+      sandboxed, { argv });
   } catch (err) { thrown = err.message; }
-  check('the lock preload runs in the sandbox without asking for a module', thrown, null);
-  check('and the unlock API is there for the page',
-        typeof (exposed.api && exposed.api.unlock), 'function');
-}
 
-fs.rmSync(sandbox, { recursive: true, force: true });
+  const element = (textContent = '') => ({
+    textContent, value: '', listeners: {}, attributes: {},
+    classList: { add() {}, remove() {} },
+    addEventListener(type, fn) { this.listeners[type] = fn; },
+    setAttribute(name, value) { this.attributes[name] = value; },
+    focus() { this.focused = true; },
+  });
+  const ids = Object.fromEntries(['pinInput', 'unlockBtn', 'errorMsg', 'lockCard'].map(id => [id, element()]));
+  const marked = wordsIn.map(element);
+  const root = element();
+  const ticks = [];
+  vm.runInNewContext(script, {
+    window: exposed, Number,
+    setTimeout: (fn, ms, ...args) => ticks.push(() => fn(...args)), clearTimeout() {},
+    document: {
+      documentElement: root, addEventListener() {},
+      getElementById: id => ids[id], querySelectorAll: () => marked,
+    },
+  });
+  return {
+    exposed, asked, thrown, root, words: marked.map(one => one.textContent),
+    says: () => ids.errorMsg.textContent, holds: () => ids.pinInput.value,
+    second: () => ticks.splice(0).forEach(fn => fn()),
+    async enter(passcode) {
+      ids.pinInput.value = passcode;
+      ids.pinInput.listeners.keydown({ key: 'Enter' });
+      await new Promise(resolve => setImmediate(resolve));
+    },
+  };
+};
+/* What main.js really hands it. */
+const told = options => {
+  const t = cover(options);
+  t.context.lockApp('the test');
+  return t.context.cover().webPreferences;
+};
 
-console.log(failures ? `\n${failures} lock check(s) failed` : '\nlock checks pass');
-process.exit(failures ? 1 : 0);
+const checkPage = async () => {
+  const preferences = told({ language: 'es', dark: false });
+  check('the lock\'s page keeps the sandbox', [preferences.sandbox, preferences.nodeIntegration, preferences.contextIsolation],
+        [true, false, true]);
+  const spanish = openPage(preferences.additionalArguments, [{ ok: false }]);
+  check('its preload runs in there without asking for a module', spanish.thrown, null);
+  check('and the unlock API is there for the page', typeof (spanish.exposed.api && spanish.exposed.api.unlock), 'function');
+  check('the page speaks the desktop\'s language and wears its theme',
+        [spanish.words, spanish.root.lang, spanish.root.attributes['data-theme']],
+        [['WhatsApp bloqueado', 'Escribe el código para desbloquear', 'Desbloquear'], 'es', 'light']);
+  await spanish.enter('0000');
+  check('in its answers too', [spanish.asked, spanish.says(), spanish.holds()],
+        [[['lock:unlock', '0000']], 'Código incorrecto.', '']);
+
+  const { LOCK_WORDS } = cover().context;
+  const written = [...wordsIn, ...[...script.matchAll(/\bt\((?:answer \? )?'([^']+)'(?: : '([^']+)')?/g)]
+    .flatMap(match => match.slice(1)).filter(Boolean)];
+  check('every word in the page is one main.js sends it (' + written.length + ')',
+        written.filter(words => !LOCK_WORDS.includes(words)), []);
+
+  const dardasha = openPage(['--lock-page=' + encodeURIComponent(JSON.stringify({ brand: 'Dardasha' }))]);
+  check('a build under another name says that name', dardasha.words[0], 'Dardasha Locked');
+  const untold = openPage([], [{ ok: false, wait: 'Too many failed attempts. Try again in 2s.' }, new Error('no answer'), { ok: true }]);
+  check('told nothing at all it is still a lock, in English', untold.words,
+        ['WhatsApp Locked', 'Enter passcode to unlock', 'Unlock']);
+  await untold.enter('');
+  check('nothing typed is not asked about', untold.asked, []);
+  await untold.enter('2580');
+  const counted = [untold.says()];
+  untold.second(); counted.push(untold.says());
+  untold.second(); counted.push(untold.says());
+  check('a wait is counted down, and then it is over', counted,
+        ['Too many failed attempts. Try again in 2s.', 'Too many failed attempts. Try again in 1s.', '']);
+  await untold.enter('2580');
+  check('an answer that never comes is said to be one', untold.says(), 'Unlock failed');
+  untold.enter('2580');
+  await untold.enter('2580');
+  check('and Enter twice is one question', untold.asked.length, 3);
+};
+
+checkPage().catch(err => { failures++; console.log('  FAIL ' + err.stack); }).then(() => {
+  fs.rmSync(sandbox, { recursive: true, force: true });
+
+  console.log(failures ? `\n${failures} lock check(s) failed` : '\nlock checks pass');
+  process.exit(failures ? 1 : 0);
+});

@@ -33,14 +33,14 @@ a passcode lock and proper Arabic text.
 ## Features
 
 - **Runs in the tray.** Closing the window doesn't disconnect you, and it can start hidden at login. GNOME needs the [AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/) to show the icon.
-- **Notifications.** One per message, with the sender, the text and their picture. Clicking one opens the chat, and it disappears once you read the message on any device. Muted chats stay silent unless someone mentions you. WhatsApp's other notifications come through too, such as poll votes, a call answered on another device and the **Send test notification** button in WhatsApp's notification settings.
+- **Notifications.** One per message, with the sender, the text and their picture. Clicking one opens the chat, and it disappears once you read the message on any device. Muted chats stay silent unless someone mentions you. WhatsApp's other notifications come through too, such as poll votes, a call answered on another device and the **Send test notification** button in WhatsApp's notification settings. With reaction notifications on in WhatsApp, a reaction you haven't seen keeps its emoji in front of the chat's name and marks the tray until you open the chat, without adding to the unread count.
 - **Several accounts.** The plus under Meta AI in WhatsApp's left bar adds another account, each in a session of its own. Switching accounts closes the chat you left. Each account stays connected and receives notifications. Clicking a banner switches to its account and opens the chat. Right-click an account's picture to remove it.
 - **Arabic and RTL text.** Each line follows the direction of its own text, so Arabic and English can share one message. Line spacing and timestamps are fixed too.
 - **Themes.** System, dark, light, OLED Black, Nord, Catppuccin, Dracula or Tokyo Night. It can also take its accent color from pywal or Hyprland.
 - **Fonts.** You can pick a family, size and style for Latin and another for Arabic. By default both follow the desktop font.
 - **Privacy.** `Ctrl+Alt+P` blurs messages and contacts. An optional passcode locks the window when it's idle or when the desktop locks, and notifications can hide message text.
 - **Calls and screen sharing.** The camera and microphone are allowed for WhatsApp only. On Wayland, you can share a window or the whole screen over PipeWire.
-- **Global shortcuts.** Show or hide the window and mute yourself in a call from anywhere. On Wayland these go through the desktop portal.
+- **Global shortcuts.** Show or hide the window and mute yourself in a call from anywhere. On Wayland the desktop has to give the keys, so you turn them on in Settings.
 - **Media keys.** Voice notes show up as a media player (MPRIS), so headset buttons control them.
 - **Smooth.** Scrolling runs on the GPU and animations run on the compositor, so it moves more smoothly than a browser tab. To speed up the first chat, a hidden account can briefly open and close its own **Message yourself** thread once per session. It skips this step if the thread is missing, unread, archived or locked.
 - **Update notices.** It checks GitHub once a day and tells you when a new version is out. Your package manager does the actual update.
@@ -123,11 +123,11 @@ To remove it, run `make uninstall`.
 | `Super+Alt+W` | Show or hide the window (global) |
 | `Super+Alt+M` | Mute or unmute your microphone in a call (global) |
 
-The first time you start the client on Wayland, the desktop asks you to confirm the global shortcuts. You can change them in the `[shortcuts]` section of the config file.
+On X11 the global shortcuts work from the start, and you can change them in the `[shortcuts]` section of the config file. On Wayland they belong to the desktop: turn on **Global Shortcuts** in Settings, and confirm the keys in the dialog your desktop opens. The client never opens that dialog by itself.
 
 ## Configuration
 
-You can set everything from **Settings** (`Ctrl+,`) and **Fonts** (in the tray menu). Your choices are saved in `~/.config/whatsapp-desktop/whatsapp-desktop.conf`, and [docs/configuration.md](docs/configuration.md) lists every key. Your WhatsApp session is stored in `~/.local/share/whatsapp-desktop`.
+Most options are in **Settings** (`Ctrl+,`) and **Fonts** (in the tray menu). Your choices are saved in `~/.config/whatsapp-desktop/whatsapp-desktop.conf`, which has a few more, and [docs/configuration.md](docs/configuration.md) lists every key. Your WhatsApp session is stored in `~/.local/share/whatsapp-desktop`.
 
 ## Documentation
 

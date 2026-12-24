@@ -213,9 +213,12 @@ screenshots:
 # account or live desktop session.
 test:
 	@node tools/test-relaunch.js
+	@node tools/test-autostart.js
 	@node tools/test-connection.js
+	@node tools/test-reconnect.js
 	@node tools/test-inject.js
 	@node tools/test-store.js
+	@node tools/test-store-banner.js
 	@node tools/test-registry.js
 	@node tools/test-navigation.js
 	@node tools/test-motion.js
@@ -228,6 +231,7 @@ test:
 	@node tools/test-portal-keys.js
 	@node tools/test-bidi.js
 	@node tools/test-phone-numbers.js
+	@node tools/test-reaction-marks.js
 	@node tools/test-wording.js
 	@node tools/test-style.js
 	@node tools/test-themes.js
@@ -235,14 +239,20 @@ test:
 	@node tools/test-settings.js
 	@node tools/test-i18n.js
 	@node tools/test-links.js
+	@node tools/test-follow-link.js
+	@node tools/test-downloads.js
 	@node tools/test-tray.js
 	@node tools/test-window.js
+	@node tools/test-unmaximise.js
+	@node tools/test-curtain.js
 	@node tools/test-x11.js
 	@node tools/test-display.js
 	@node tools/test-desktop.js
+	@node tools/test-dbus.js
 	@node tools/test-mpris.js
 	@node tools/test-config.js
 	@node tools/test-accounts.js
+	@node tools/test-sign-out.js
 	@node tools/test-calling.js
 	@node tools/test-notify.js
 	@node tools/test-notification-kinds.js

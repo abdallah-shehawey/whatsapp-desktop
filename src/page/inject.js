@@ -28,8 +28,10 @@ const media = require('./media.js');
 const pictures = require('./pictures.js');
 const arabicDigits = require('./arabic-digits.js');
 const phoneNumbers = require('./phone-numbers.js');
+const reactionMarks = require('./reaction-marks.js');
 const navigation = require('./navigation.js');
 const motion = require('./motion.js');
+const covered = require('./covered.js');
 const wallpaper = require('./wallpaper.js');
 const warmup = require('./warmup.js');
 const picking = require('./picking.js');
@@ -223,10 +225,16 @@ const start = ({ send, on }) => {
   const strip = t => (t || '').replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').trim();
 
   const titlesIn = row => [...row.querySelectorAll('span[title]')];
+  /* The name a row is drawn with, by the box it is drawn in. A group inside a
+     community has the community's name above its own, with a title as well and
+     first in the row, so by the first title every group of a community was one
+     chat: one unread count between them, and one picture. The first title is
+     the name on a row without the box. */
   const nameOf = row => {
     if (!row) return '';
-    const first = titlesIn(row)[0];
-    const fromTitle = strip(first && first.getAttribute('title'));
+    const own = row.querySelector('[data-testid="cell-frame-title"] span[title]') ||
+                titlesIn(row)[0];
+    const fromTitle = strip(own && own.getAttribute('title'));
     if (fromTitle) return fromTitle;
     const dirAuto = row.querySelector('span[dir="auto"], div[dir="auto"]');
     if (dirAuto && dirAuto.innerText) return strip(dirAuto.innerText.split('\n')[0]);
@@ -519,12 +527,12 @@ const start = ({ send, on }) => {
     const last = strip(list[list.length - 1].getAttribute('title'));
     /* A row mid-render can repeat the name where the message should be; that is
        not a message, and announcing it would be the bug this replaced. */
-    return last === strip(list[0] && list[0].getAttribute('title')) ? '' : last;
+    return last === nameOf(row) ? '' : last;
   };
 
   const readRow = row => {
     const titles = titlesIn(row);
-    const name = (titles[0] && strip(titles[0].getAttribute('title'))) || nameOf(row);
+    const name = nameOf(row);
     let preview = labelled(previewIn(row, titles), row);
 
     if (!preview) preview = mediaLabel(row);
@@ -1057,9 +1065,8 @@ const start = ({ send, on }) => {
   const findRow = (name, preview) => {
     const pane = document.querySelector('#pane-side');
     for (const row of (pane ? pane.querySelectorAll('[role="row"]') : [])) {
-      const titles = titlesIn(row);
-      if (strip(titles[0] && titles[0].getAttribute('title')) !== name) continue;
-      if (preview && labelled(previewIn(row, titles), row) !== preview) continue;
+      if (nameOf(row) !== name) continue;
+      if (preview && labelled(previewIn(row), row) !== preview) continue;
       return row;
     }
     return null;
@@ -1152,19 +1159,34 @@ const start = ({ send, on }) => {
     return withTimeout(fetchAvatar(url));
   };
 
+  const rowsInList = () => {
+    const pane = document.querySelector('#pane-side');
+    return [...(pane ? pane.querySelectorAll('[role="row"]') : [])];
+  };
+
+  /* The row carrying this name and no other. */
+  const rowNamed = name => {
+    const wanted = strip(name);
+    return (wanted && rowsInList().find(row => nameOf(row) === wanted)) || null;
+  };
+
   /* The row a notification WhatsApp raised belongs to. WhatsApp titles a group
      notification with the group name and a direct one with the contact, so an
-     exact match is tried first and a containing one after it. */
+     exact match is tried first and a containing one after it.
+
+     The containing one is a guess at how WhatsApp worded a title, and it is for
+     those titles alone. The list draws only the rows near the screen, so for a
+     name this client knows for certain a miss means the row is not drawn, and
+     the guess answers "Ali" with "Ali Hassan": somebody else's face on the
+     banner, or somebody else's chat opened and read. See rowNamed for those. */
   const rowFor = name => {
     const wanted = strip(name);
     if (!wanted) return null;
 
-    const pane = document.querySelector('#pane-side');
-    const rows = [...(pane ? pane.querySelectorAll('[role="row"]') : [])];
-    const exact = rows.find(row => nameOf(row) === wanted);
+    const exact = rowNamed(wanted);
     if (exact) return exact;
 
-    return rows.find(row => {
+    return rowsInList().find(row => {
       const rowName = nameOf(row);
       return rowName.length > 2 &&
              (wanted.indexOf(rowName) >= 0 || rowName.indexOf(wanted) >= 0);
@@ -1215,19 +1237,22 @@ const start = ({ send, on }) => {
      it doubles as the record of it. Nothing else tells this side that WhatsApp
      Web announced something while the window was away, and without it the guess
      in describeUnread would announce the same chat again the moment the window
-     came back and anything asked. */
-  const avatarFor = async name => {
+     came back and anything asked.
+
+     `exact` is for a name taken from WhatsApp's store, which is the chat's own
+     and not a wording of it: that chat's face, or none. */
+  const avatarFor = async (name, exact = false) => {
     const wanted = strip(name);
     if (!wanted) return '';
     rememberName(wanted);
 
-    const match = rowFor(wanted);
+    const match = exact ? rowNamed(wanted) : rowFor(wanted);
     if (match) return avatarOf(match, wanted);
 
     /* No row -- the list is not rendered. The face this chat wore the last time
        it was is the right one; a group's picture does not change between one
        message and the next. */
-    const remembered = chatFaces.get(chatNameFor(wanted) || wanted);
+    const remembered = chatFaces.get((exact ? '' : chatNameFor(wanted)) || wanted);
     return remembered ? withTimeout(fetchAvatar(remembered.url)) : '';
   };
 
@@ -1290,7 +1315,7 @@ const start = ({ send, on }) => {
       /* WhatsApp may recycle a row while the account is coming forward.
          Resolve it at click time, using the preview to distinguish namesakes. */
       const row = (held?.row?.isConnected && nameOf(held.row) === name ? held.row : null) ||
-                  findRow(name, preview) || rowFor(name);
+                  findRow(name, preview) || rowNamed(name);
       if (!row) { log('cannot open "' + name + '": no row for it in the rendered list'); return; }
       if (wanted.token) openable.delete(wanted.token);
       pressRow(row);
@@ -1382,11 +1407,13 @@ const start = ({ send, on }) => {
   const clientReady = () => signedIn() && modalsListening(modalManager());
 
   /* Asked every LINK_POLL_MS until it answers or the minute is up, and then
-     told which of the two it was. */
-  const waitFor = (test, then, waitedFor) => {
-    if (test()) { then(true); return; }
+     told which of the two it was. The app holds a link until it hears that
+     WhatsApp is up to be asked for it: this page may be loaded again before
+     that, and the next one has to be told of the link as well. */
+  const whenReady = (then, waitedFor = 0) => {
+    if (clientReady()) { send('link-taken', null); then(true); return; }
     if (waitedFor >= LINK_WAIT_MS) { then(false); return; }
-    setTimeout(() => waitFor(test, then, waitedFor + LINK_POLL_MS), LINK_POLL_MS);
+    setTimeout(() => whenReady(then, waitedFor + LINK_POLL_MS), LINK_POLL_MS);
   };
 
   /* A status being watched is closed first, as WhatsApp closes it for every
@@ -1516,18 +1543,19 @@ const start = ({ send, on }) => {
     log('no composer to put the link\'s message in');
   };
 
-  /* The microphone button in a call, pressed from a key the desktop caught
-     while the window was behind something else -- which is the whole point of
-     it, and why it cannot be a shortcut in the page. Matched on the label
-     rather than a test id: WhatsApp changes those, and the label is what a
-     screen reader is given and so the thing least likely to move. The Arabic
-     label is here because the client is read in Arabic too. */
+  /* The microphone in a call, from a key the desktop caught while the window
+     was behind something else -- which is the whole point of it, and why it
+     cannot be a shortcut in the page. WhatsApp has a shortcut of its own for
+     it, and this runs that: it goes by the call there is and not by a button,
+     so a call in a window of its own is reached as well, and a microphone that
+     is not allowed is answered the way WhatsApp answers it. The button used to
+     be looked for by its label and in this page only: a call in its own window
+     was never found, and with no call at all the "Mute" of a channel was. */
   on('toggle-call-mute', () => {
-    const found = document.querySelector(
-      'button[aria-label*="mute" i], button[aria-label*="mic" i], button[aria-label*="كتم" i], ' +
-      'span[data-icon="mic-off"], span[data-icon="mic"]');
-    if (!found) { log('no call to mute'); return; }
-    (found.closest('button') || found).click();
+    const own = name => { const found = registry.grab(window, name); return found?.default || found; };
+    const run = own('WAWebKeyboardRun'), action = own('WAWebActions')?.Action?.TOGGLE_CALL_MUTE;
+    if (!own('WAWebCallCollection')?.activeCall || typeof run !== 'function' || !action) { log('no call to mute'); return; }
+    run(action);
     log('call microphone toggled');
   });
 
@@ -1535,10 +1563,10 @@ const start = ({ send, on }) => {
     const phone = chat && chat.phone;
     if (!phone) return;
     const wantsText = !!(chat && chat.wantsText);
-    waitFor(clientReady, ready => {
+    whenReady(ready => {
       if (ready && openChatFlow(String(phone), wantsText)) return;
       openByNumber(String(phone), wantsText, 0);
-    }, 0);
+    });
   });
 
   /*
@@ -1577,14 +1605,14 @@ const start = ({ send, on }) => {
     const product = shop && shop.product ? String(shop.product) : '';
     const owner = String((shop && (product ? shop.owner : shop.catalog)) || '');
     if (!owner) return;
-    waitFor(clientReady, ready => {
+    whenReady(ready => {
       if (ready && openShopInPlace(product, owner)) return;
       /* Handed back to the app, which loads WhatsApp's own /catalog page: a
          reload, and what opened the catalogue in a browser in the first
          place. */
       log('could not open +' + owner + '\'s catalogue in place; asking for its own page');
       send('shop-unresolved', product ? { product: product, owner: owner } : { catalog: owner });
-    }, 0);
+    });
   });
 
   /*
@@ -1620,7 +1648,6 @@ const start = ({ send, on }) => {
     try {
       tab.openNewsletterTab();
       cmd.setActiveNavBarItem(item);
-      fileUnderChannels();
     } catch (err) {
       log('cannot show the Channels section: ' + err.message);
       return false;
@@ -1628,29 +1655,56 @@ const start = ({ send, on }) => {
     return true;
   };
 
-  /* Recorded before the channel opens: WhatsApp files the chat it opens under
-     whichever button was used last (setLastSideBarActivityBasedOnChat), and a
-     channel filed under Chats would be the chat Chats reopens later. */
-  const fileUnderChannels = () => {
+  /* The channel on screen, if one is. WhatsApp keeps channels in a collection
+     of their own, and the one of chats never names one. */
+  const openChannel = () => {
+    const channels = grab('WAWebNewsletterCollection');
+    try { return (channels?.default || channels)?.getActive?.() || null; }
+    catch (err) { return null; }
+  };
+
+  /* WhatsApp files a chat it opens under whichever button was used last
+     (setLastSideBarActivityBasedOnChat). For a link that is most often Chats,
+     and a channel filed there would be the chat Chats reopens later, so it is
+     filed again once it is up. Not ahead of it: a link to a channel that is
+     gone then leaves Channels down as the button used last, and WhatsApp
+     remembers no chat that is opened after it. */
+  const fileUnderChannels = (channel, chatBefore) => {
     const item = grab('WAWebNavBarTypes')?.NavBarItems?.Newsletters;
-    try { if (item) grab('WAWebSideNavButtonsActivityModel')?.setLastActiveButton?.(item); }
-    catch (err) { /* only bookkeeping */ }
+    const activity = grab('WAWebSideNavButtonsActivityModel');
+    try {
+      const id = channel.id.toString();
+      if (item) activity.setLastActiveButton(item);
+      activity.setLastActiveNewsletter(id);
+      if (activity.getLastActiveChat() === id) activity.setLastActiveChat(chatBefore);
+    } catch (err) { /* only bookkeeping */ }
   };
 
   /* The sidebar moves once the channel is on screen, not while it is loading.
    * Measured on the owner's account: moved together, both loads ran at once
    * and the sidebar was blank for a second and a half, then showed a spinner.
    * Moved after, the chat list stays put while the channel loads, the way it
-   * does for any chat, and the Channels list is ready almost at once. The
-   * channel's conversation replaces #main, and execNewsletterApiCmd resolves
-   * before that happens, so the swap is what is waited for. */
-  const CHANNEL_OPEN_WAIT_MS = 8000;
-  const whenConversationChanges = (before, then) => {
+   * does for any chat, and the Channels list is ready almost at once.
+   *
+   * execNewsletterApiCmd resolves before the channel is there, and says nothing
+   * of one that never comes: WhatsApp puts up "Couldn't load channel" over the
+   * chat that was open. So the channel itself is waited for: another one than
+   * before, once its conversation has replaced #main, or the one that was open
+   * already when the link is its own. Waiting for #main alone moved the sidebar
+   * for whichever chat was opened next, and after eight seconds for nothing. */
+  const CHANNEL_OPEN_WAIT_MS = 30000;
+  let channelAsked = 0;
+  const whenChannelIsUp = (code, before, conversation, then) => {
+    const mine = ++channelAsked;
     const started = Date.now();
     const look = () => {
-      const now = document.querySelector('#main');
-      if ((now && now !== before) || Date.now() - started >= CHANNEL_OPEN_WAIT_MS) { then(); return; }
-      setTimeout(look, 100);
+      if (mine !== channelAsked) return;
+      const channel = openChannel();
+      const main = document.querySelector('#main');
+      const up = channel && main && (channel === before
+        ? channel.newsletterMetadata?.inviteCode === code : main !== conversation);
+      if (up) then(channel);
+      else if (Date.now() - started < CHANNEL_OPEN_WAIT_MS) setTimeout(look, 100);
     };
     setTimeout(look, 100);
   };
@@ -1680,7 +1734,8 @@ const start = ({ send, on }) => {
     if (!parsed || parsed.type !== 'view') return false;
     closeStatusViewer();
     const conversation = document.querySelector('#main');
-    fileUnderChannels();
+    const before = openChannel();
+    const chatBefore = grab('WAWebSideNavButtonsActivityModel')?.getLastActiveChat?.() || null;
     try {
       await command.execNewsletterApiCmd(parsed);
     } catch (err) {
@@ -1688,7 +1743,10 @@ const start = ({ send, on }) => {
       return false;
     }
     log(post ? 'asked WhatsApp for a post in a channel' : 'asked WhatsApp for a channel');
-    whenConversationChanges(conversation, showChannelsSection);
+    whenChannelIsUp(code, before, conversation, channel => {
+      fileUnderChannels(channel, chatBefore);
+      showChannelsSection();
+    });
     return true;
   };
 
@@ -1696,13 +1754,13 @@ const start = ({ send, on }) => {
     const code = String((what && what.channel) || '');
     const post = what && /^\d{1,12}$/.test(String(what.post || '')) ? String(what.post) : '';
     if (!/^\w{6,64}$/.test(code)) return;
-    waitFor(clientReady, async ready => {
+    whenReady(async ready => {
       if (ready && await openChannelInPlace(code, post)) return;
       /* Handed back to the app, which loads WhatsApp's own /accept page for
          the channel: a reload, and what a browser would have done. */
       log('could not open the channel in place; asking for its own page');
       send('channel-unresolved', post ? { channel: code, post: post } : { channel: code });
-    }, 0);
+    });
   });
 
   /*
@@ -1766,6 +1824,7 @@ const start = ({ send, on }) => {
       return;
     }
 
+    send('link-taken', null);
     try {
       /* `source` is what the live page passes for an invite followed from
          outside, read off the open dialog rather than invented: it is WhatsApp's
@@ -2878,6 +2937,9 @@ const start = ({ send, on }) => {
    *
    * A page taken out with the next put in its place -- contact info turning
    * into "Media, links and docs" -- changes no width and is not a close.
+   *
+   * On a covered screen it is covered as the drawer was (src/page/covered.js),
+   * and for that to be read the box passes for a drawer until it has been.
    */
   const DRAWER_OUT_MS = 180;
   const DRAWER_OUT_EASE = 'cubic-bezier(0.4, 0, 1, 1)';
@@ -2898,12 +2960,14 @@ const start = ({ send, on }) => {
       host.style.cssText = 'position: fixed; pointer-events: none; overflow: hidden; contain: strict; ' +
         `z-index: 2147483000; left: ${box.left}px; top: ${box.top}px; ` +
         `width: ${box.width}px; height: ${box.height}px;`;
-      for (const el of [page, ...page.querySelectorAll('[data-testid], [id]')]) {
+      host.setAttribute('data-testid', 'drawer-going');
+      host.append(page);
+      parent.append(host);
+      covered.wear(covered.coverOf(window, page));
+      for (const el of [host, page, ...page.querySelectorAll('[data-testid], [id]')]) {
         el.removeAttribute('data-testid');
         el.removeAttribute('id');
       }
-      host.append(page);
-      parent.append(host);
       let gone = false;
       const away = () => {
         if (gone) return;
@@ -3583,6 +3647,7 @@ const start = ({ send, on }) => {
         `left: ${box.left - footBox.left}px; top: ${box.top - footBox.top}px; ` +
         `width: ${box.width}px; height: ${box.height}px; clip-path: ${BAR_CLIP};`;
       copy = span.cloneNode(true);
+      covered.wear(covered.coverOf(window, span, copy));
       /* Nothing in the copy may answer to what the real bar answers to: not
          this file's mount hook, not WhatsApp's own lookups. */
       for (const el of [copy, ...copy.querySelectorAll('[data-testid], [id]')]) {
@@ -5630,7 +5695,7 @@ const start = ({ send, on }) => {
        nominally arrived in -- `status@broadcast` -- would open a screen with
        nothing on it. See openStory in store.js. */
     if (request && request.story && waStore) {
-      const opened = waStore.openStory(request.msg);
+      const opened = waStore.openStory(request.story);
       if (opened === 'story') { log('opened the story the mention was posted on'); return; }
       if (opened === 'list') {
         log('the story is no longer in the collection; opened the updates panel instead');
@@ -5648,8 +5713,9 @@ const start = ({ send, on }) => {
       if (request && request.name) {
         log('opening "' + request.name + '" by name: the store could not place ' + chatId);
         /* The same path a banner raised by the watcher takes. */
-        const row = findRow(request.name, request.preview) || rowFor(request.name);
+        const row = findRow(request.name, request.preview) || rowNamed(request.name);
         if (row) pressRow(row);
+        else log('cannot open "' + request.name + '": no row for it in the rendered list');
       }
     });
   });
@@ -5662,10 +5728,14 @@ const start = ({ send, on }) => {
        collections hold anything -- so everything above stays in charge until
        store-ready arrives with ready: true. */
     if (!waStore) {
+      const marks = reactionMarks.start();
       waStore = store.start({
         send, log,
         fetchAvatar: url => withTimeout(fetchAvatar(url)),
-        faceFor: name => avatarFor(name),
+        faceFor: name => avatarFor(name, true),
+        /* The chats holding a reaction not seen yet, marked on their rows: see
+           reaction-marks.js (issue #31). */
+        onReactions: list => marks.set(list),
       });
       waStore.setFocus(focused);
     }

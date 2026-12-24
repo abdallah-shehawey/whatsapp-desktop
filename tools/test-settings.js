@@ -364,6 +364,48 @@ const open = async (file, answer, before = () => {}) => {
                         'and it did not follow the fonts into their window');
   }
 
+  /* The global keys. The switch is the one place the desktop is asked for them
+     from, and it says whether they work: wanting them is not having them, on a
+     desktop that has to be asked. */
+  {
+    const plain = 'Show the window or mute a call from any program';
+    const asks = `${plain}. Your desktop asks you to confirm the keys.`;
+    const state = { on: false, refused: false, asks: true, partly: false, change: false, keys: [] };
+    let tell;
+    const w = await open('settings.html', { ...settings(), globalKeys: state }, (nodes, win) => {
+      win.api.onSettingsChanged = fn => { tell = fn; };
+      win.api.changeKeys = () => w.called.push(['change keys']);
+    });
+    const row = () => [w.el('globalKeysToggle').checked, w.el('globalKeysDesc').textContent, !w.el('changeKeys').hidden];
+    const press = async on => { w.el('globalKeysToggle').checked = on; await w.el('globalKeysToggle').fire('change'); };
+
+    assert.deepStrictEqual(row(), [false, asks, false], 'off, and it says beforehand that the desktop will ask');
+    await press(true);
+    assert.strictEqual(w.last('shortcuts.global'), true);
+    assert.deepStrictEqual(row(), [true, plain, false], 'on while the desktop is asking');
+    tell({ globalKeys: { ...state, refused: true } });
+    assert.deepStrictEqual(row(), [false, 'Your desktop did not give the keys', false], 'and off again when it said no');
+    await press(true);
+    assert.deepStrictEqual(row(), [true, plain, false], 'asked again, the last answer is not left standing');
+    tell({ globalKeys: { ...state, on: true, change: true } });
+    assert.deepStrictEqual(row(), [true, plain, true]);
+    await w.el('changeKeys').fire('click');
+    assert.deepStrictEqual(w.called.pop(), ['change keys']);
+    tell({ theme: 'dark' });
+    assert.deepStrictEqual(row(), [true, plain, true], 'news of something else is not news of the keys');
+    await press(false);
+    assert.strictEqual(w.last('shortcuts.global'), false);
+
+    /* Grabbed from X there is nothing to confirm, and the config is what they are on. */
+    const grabbed = { on: true, refused: false, asks: false, partly: false, change: false, keys: ['Super+Alt+W', 'Super+Alt+M'] };
+    const x = await open('settings.html', { ...settings(), globalKeys: grabbed });
+    assert.deepStrictEqual([x.el('globalKeysToggle').checked, x.el('globalKeysDesc').textContent],
+                           [true, `${plain}: Super+Alt+W, Super+Alt+M`]);
+    /* And on a Wayland desktop that gives no program any, it does not say "any program". */
+    const some = await open('settings.html', { ...settings(), globalKeys: { ...grabbed, partly: true } });
+    assert.match(some.el('globalKeysDesc').textContent, /does not offer .* some windows only: Super\+Alt\+W, Super\+Alt\+M$/);
+  }
+
   /* The passcode row (#23). A wrong passcode put a warning in the row and a
      timer to take it down 2.5 seconds later; a press of the button inside
      those seconds put a new field in the row, and the old timer then took the

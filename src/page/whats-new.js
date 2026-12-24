@@ -410,10 +410,13 @@ const build = (view, note, onDone) => {
   const root = host.attachShadow({ mode: 'open' });
   const w = note.words || {};
   const steps = (w.steps || []).map((step, i) => `<li><b>${i + 1}</b>${escape(step)}</li>`).join('');
+  /* The words are in the desktop's language and the page in WhatsApp's own, so
+     the card runs the way its words do: in an Arabic WhatsApp the English ones
+     had their steps in reverse and their full stop in front. */
   root.innerHTML =
     `<style>${CSS}</style>` +
     '<div class="backdrop" part="backdrop">' +
-      `<div class="card" role="dialog" aria-modal="true" aria-labelledby="wn-title" aria-describedby="wn-body" tabindex="-1">` +
+      `<div class="card" dir="auto" role="dialog" aria-modal="true" aria-labelledby="wn-title" aria-describedby="wn-body" tabindex="-1">` +
         `<div class="top">${STAGE()}` +
           `<button class="close" type="button" aria-label="${escape(w.close)}" title="${escape(w.close)}">${CLOSE}</button>` +
         '</div>' +

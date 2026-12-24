@@ -165,7 +165,10 @@ const mkRow = spec => {
      then the message. Measured on the live chat list, where every community row
      carried one more than a plain chat does. */
   if (spec.community) row.append(el('span', { title: spec.community }));
-  row.append(el('span', { title: spec.name }), el('span', { title: spec.preview }));
+  /* The name in the box WhatsApp draws it in, for a check that turns on it. */
+  const name = el('span', { title: spec.name });
+  row.append(spec.boxed ? el('div', { 'data-testid': 'cell-frame-title' }).append(name) : name,
+             el('span', { title: spec.preview }));
   if (spec.badge) row.append(el('div', { 'aria-label': spec.badge + ' unread messages' }));
   if (spec.muted) row.append(el('div', { 'aria-label': 'muted' }));
   /* The @ badge as this build actually draws it: an <svg> whose only marking is
@@ -220,6 +223,7 @@ const handlers = new Map();                 // channel -> what the page listens 
 let inviteFallbacks = [];                   // invites it gave up on and handed back
 let linkFallbacks = [];                     // chat links it gave back to WhatsApp
 let shopFallbacks = [];                     // catalogue links it gave back too
+let linksTaken = 0;                         // links it said WhatsApp was up to be asked for
 let cardReports = [];                       // what it told the desktop's media card
 let openReports = [];                       // what the page said was on screen
 let unreadReports = [];                     // and which chats it said were unread
@@ -236,6 +240,7 @@ const send = (channel, payload) => {
   else if (channel === 'invite-unresolved') inviteFallbacks.push(payload);
   else if (channel === 'link-unresolved') linkFallbacks.push(payload);
   else if (channel === 'shop-unresolved') shopFallbacks.push(payload);
+  else if (channel === 'link-taken') linksTaken++;
   else if (channel === 'media') cardReports.push(payload);
 };
 const on = (channel, fn) => handlers.set(channel, fn);
@@ -372,8 +377,10 @@ const sandbox = {
     if (name === './pictures.js') return require('../src/page/pictures.js');
     if (name === './arabic-digits.js') return require('../src/page/arabic-digits.js');
     if (name === './phone-numbers.js') return require('../src/page/phone-numbers.js');
+    if (name === './reaction-marks.js') return require('../src/page/reaction-marks.js');
     if (name === './navigation.js') return require('../src/page/navigation.js');
     if (name === './motion.js') return require('../src/page/motion.js');
+    if (name === './covered.js') return require('../src/page/covered.js');
     if (name === './wallpaper.js') return require('../src/page/wallpaper.js');
     /* The warm-up too: with no Bootloader in this registry it never begins,
        which is the same day-WhatsApp-renames-it shape. */
@@ -739,6 +746,26 @@ const check = (label, got, want) => {
         await describe(), 'Graduation Project | Salah: رايح امتى نروح سوا؟');
   community.remove();
 
+  /* And with the group's own name, which has a box of its own on the row: by
+     the name in front of it, every group of a community was one chat. */
+  await describe();
+  const inside = ['Project', 'Lectures'].map(name =>
+    mkRow({ community: 'The College', name, boxed: true, preview: 'x', when: clock(), badge: 0, sender: 'Salah' }));
+  pane.append(...inside);
+  await scan();
+  update(inside[0], { badge: 1, preview: 'where is the file?', when: clock() });
+  await scan();
+  check('a group in a community goes by its own name', await describe(), 'Project | Salah: where is the file?');
+  update(inside[1], { badge: 1, preview: 'tomorrow at nine', when: clock() });
+  await scan();
+  await describe();
+  check('and two of them are two chats', [...unreadReports[unreadReports.length - 1]].filter(name => /^(Project|Lectures|The College)$/.test(name)).sort().join(', '),
+        'Lectures, Project');
+  dispatched = [];
+  push('open-chat-request', 'Lectures');
+  check('each opened by its own name', dispatched.length && inside[1].contains(dispatched[0].on), true);
+  inside.forEach(row => row.remove());
+
   /* ------------------------------------------------------- voice notes */
 
   /* A voice note has no words, so WhatsApp puts its LENGTH in the preview: the
@@ -1067,6 +1094,20 @@ const check = (label, got, want) => {
   check('a chat the list is not showing is left alone rather than guessed at',
         dispatched.length, 0);
 
+  /* The list draws only the rows near the screen, so a name that is not on one
+     can still be part of a name that is. Opening that chat instead reads
+     somebody else's messages, and tells them so. */
+  dispatched = [];
+  push('open-chat-request', 'Joo');
+  push('open-chat-request', { name: 'EL Joo Junior', preview: 'x' });
+  push('store-open', { chat: 'joo@c.us', name: 'Joo', preview: 'x' });
+  check('and a longer or a shorter name is not the same chat', dispatched.length, 0);
+  push('store-open', { chat: 'joo@c.us', name: 'EL Joo', preview: 'not what the row says' });
+  check('its own name is, where the store cannot place it', dispatched.length ? dispatched[0].on.getAttribute('title') : '', 'EL Joo');
+  dispatched = [];
+  push('store-open', { chat: 'joo@c.us', name: '' });
+  check('and no name at all is nobody\'s', dispatched.length, 0);
+
   /* ------------------------------------------------ two chats, one name */
 
   /* A community and a group inside it can carry the same name, and on the
@@ -1129,6 +1170,31 @@ const check = (label, got, want) => {
     },
   };
 
+  /* The global key that mutes a call. It runs WhatsApp's own shortcut, which
+     acts on the call there is, wherever its window; a button is never looked
+     for, because the first "Mute" on the page need not be a call's. */
+  {
+    const ran = [], calls = { activeCall: null };
+    let pressed = 0;
+    const channel = el('button', { 'aria-label': 'Mute' });
+    channel.click = () => { pressed++; };
+    pane.append(channel);
+    logs.length = 0;
+    push('toggle-call-mute', null);
+    waModules.WAWebCallCollection = { default: calls };
+    waModules.WAWebActions = { Action: { TOGGLE_CALL_MUTE: 'toggle-call-mute-action' } };
+    waModules.WAWebKeyboardRun = { default: action => ran.push(action) };
+    push('toggle-call-mute', null);
+    check('with no call, the key that mutes one does nothing at all, a channel\'s Mute button included',
+          [ran.length, pressed, logs.filter(line => line.includes('no call to mute')).length].join(), '0,0,2');
+    calls.activeCall = { id: 'a-call' };
+    push('toggle-call-mute', null);
+    check('in a call it runs WhatsApp\'s own shortcut for it', ran.join(), 'toggle-call-mute-action');
+    check('and presses nothing', pressed, 0);
+    channel.remove();
+    for (const name of ['WAWebCallCollection', 'WAWebActions', 'WAWebKeyboardRun']) delete waModules[name];
+  }
+
   push('open-link', { phone: '201234567890', wantsText: false });
   await sleep(10);
   check('a chat link opens WhatsApp\'s own open-chat flow', flowOpens.length ? flowOpens[0].element.type : null,
@@ -1150,6 +1216,7 @@ const check = (label, got, want) => {
   flowOpens.length = 0;
   stream.mode = 'QR';
   pane.remove();
+  linksTaken = 0;
   push('open-link', { phone: '201234567892', wantsText: false });
   await sleep(600);
   check('a chat link waits while WhatsApp is on its sign-in screen', flowOpens.length, 0);
@@ -1157,9 +1224,11 @@ const check = (label, got, want) => {
   modalListeners = 0;
   await sleep(600);
   check('and while its modal layer has nobody listening', flowOpens.length, 0);
+  check('and the app is not told to let go of the link', linksTaken, 0);
   modalListeners = 2;
   await sleep(600);
   check('and goes ahead once both are up, chat list drawn or not', flowOpens.length, 1);
+  check('and then the app is told', linksTaken, 1);
   root.append(pane);
 
   /* A WhatsApp Web update changed this action from a WID argument to an
@@ -1210,13 +1279,14 @@ const check = (label, got, want) => {
   check('neither costs a page reload', shopFallbacks.length, 0);
 
   shopCalls.length = 0;
+  linksTaken = 0;
   modalListeners = 0;
   push('open-shop', { catalog: '201225009593' });
   await sleep(600);
-  check('a catalogue waits for the modal layer as a chat does', shopCalls.length, 0);
+  check('a catalogue waits for the modal layer as a chat does', [shopCalls.length, linksTaken].join(), '0,0');
   modalListeners = 2;
   await sleep(600);
-  check('and opens once it is there', shopCalls.length, 1);
+  check('and opens once it is there', [shopCalls.length, linksTaken].join(), '1,1');
 
   delete waModules['WAWebExecApiCmdHelpers'];
   push('open-shop', { product: '7428310150546329', owner: '201225009593' });
@@ -1226,6 +1296,90 @@ const check = (label, got, want) => {
   push('open-shop', {});
   await sleep(10);
   check('a catalogue link with no number in it asks for nothing', shopFallbacks.length, 1);
+
+  /* --------------------------------------------------------- channel links */
+
+  /* Issue #27. WhatsApp's own command loads the channel and opens it, or says
+     "Couldn't load channel" over the chat that was open. The sidebar follows
+     the channel, and stays where it is for one that never came. */
+  const NEWS = '0029Va8mNkjElagtV8G9Lw1z';
+  const filed = { button: 'Chats', chat: 'joo@c.us', channel: null };
+  const channelCalls = [];
+  let channelOn = null;
+  let drawers = 0;
+  let channelsDrawer = null;
+  waModules['WAWebNewsletterApiParse'] = {
+    parseNewsletter: url => ({ type: 'view', identifier: url.split('/')[4], serverId: url.split('/')[5] }),
+  };
+  waModules['WAWebNewsletterExecApiCmd'] = {
+    execNewsletterApiCmd: parsed => { channelCalls.push(parsed); return Promise.resolve(); },
+  };
+  waModules['WAWebNewsletterCollection'] = { default: { getActive: () => channelOn || undefined } };
+  waModules['WAWebNavBarTypes'] = { NavBarItems: { Chats: 'Chats', Newsletters: 'Newsletters' } };
+  waModules['WAWebSideNavButtonsActivityModel'] = {
+    getLastActiveButton: () => filed.button, setLastActiveButton: item => { filed.button = item; },
+    getLastActiveChat: () => filed.chat, setLastActiveChat: id => { filed.chat = id; },
+    getLastActiveNewsletter: () => filed.channel, setLastActiveNewsletter: id => { filed.channel = id; },
+  };
+  waModules['WAWebOpenNewsletterTab'] = {
+    openNewsletterTab: () => {
+      drawers++;
+      channelsDrawer = el('div', { 'data-testid': 'newsletter-tab-drawer' });
+      root.append(channelsDrawer);
+    },
+  };
+  waModules['WAWebCmd'] = { Cmd: { setActiveNavBarItem() {}, closeStatusViewer() {} } };
+  /* Another conversation in the pane, filed the way WhatsApp files one. */
+  const converse = (id, code) => {
+    channelOn = code ? { id: { toString: () => id }, newsletterMetadata: { inviteCode: code } } : null;
+    if (filed.button === 'Chats') filed.chat = id;
+    else if (code) filed.channel = id;
+    main.remove();
+    main = el('div', { id: 'main' });
+    root.append(main);
+  };
+  const toChats = () => { channelsDrawer?.remove(); filed.button = 'Chats'; converse('joo@c.us'); drawers = 0; };
+
+  toChats();
+  linksTaken = 0;
+  push('open-channel', { channel: NEWS, post: '42' });
+  await sleep(150);
+  check('a channel link is handed to WhatsApp\'s own command, post and all',
+        JSON.stringify(channelCalls), JSON.stringify([{ type: 'view', identifier: NEWS, serverId: '42' }]));
+  check('and the app is told that WhatsApp has it', linksTaken, 1);
+  check('and the sidebar stays on the chats while the channel loads', drawers, 0);
+  converse('99@newsletter', NEWS);
+  await sleep(150);
+  check('it goes to Channels once the channel is on screen', drawers, 1);
+  check('which is filed there, and the chat before it under Chats',
+        JSON.stringify(filed), JSON.stringify({ button: 'Newsletters', chat: 'joo@c.us', channel: '99@newsletter' }));
+
+  toChats();
+  push('open-channel', { channel: NEWS });
+  await sleep(150);
+  check('a channel that is gone leaves Chats as the button used last', filed.button, 'Chats');
+  converse('mona@c.us');
+  await sleep(150);
+  advance(10000);
+  await sleep(150);
+  check('and the sidebar where it is, whatever chat is opened after it', drawers, 0);
+  check('which WhatsApp remembers as it does any', filed.chat, 'mona@c.us');
+
+  converse('98@newsletter', 'some_other_code');
+  filed.button = 'Chats';
+  drawers = 0;
+  push('open-channel', { channel: NEWS });
+  await sleep(150);
+  check('another channel that was open already is not taken for it', drawers, 0);
+  converse('99@newsletter', NEWS);
+  await sleep(150);
+  check('nor does it hide the one that comes', drawers, 1);
+  channelsDrawer.remove();
+  push('open-channel', { channel: NEWS });
+  await sleep(150);
+  check('a link to the channel on screen moves the sidebar as well', drawers, 2);
+  channelsDrawer.remove();
+  delete waModules['WAWebCmd'];
 
   /* ---------------------------------------------------------- group invites */
 
@@ -1263,13 +1417,14 @@ const check = (label, got, want) => {
      that needs no module name to answer. */
   stream.mode = 'SYNCING';
   pane.remove();
+  linksTaken = 0;
   push('open-invite', { code: 'IZ4FM0ZHJRN7hMFsxlQTcx' });
   await sleep(600);
-  check('an invite waits while WhatsApp has not drawn a chat list yet', asked.length, 0);
+  check('an invite waits while WhatsApp has not drawn a chat list yet', [asked.length, linksTaken].join(), '0,0');
 
   root.append(pane);
   await sleep(600);
-  check('and goes up as WhatsApp\'s own dialog once it has', asked.length, 1);
+  check('and goes up as WhatsApp\'s own dialog once it has', [asked.length, linksTaken].join(), '1,1');
   stream.mode = 'MAIN';
   check('carrying the code the link came with',
         asked.length ? asked[0].element.props.groupCode : null, 'IZ4FM0ZHJRN7hMFsxlQTcx');
@@ -1631,6 +1786,36 @@ const check = (label, got, want) => {
     check('a page taken out before the width goes slides itself',
           animations.length === 2 && sandbox.document.body.children.at(-1).children[0], again);
     await sleep(700);
+
+    /* On a covered screen. The blur goes by the marks a page drawn going is
+       stripped of, so for as long as it can be read off it, it has them all --
+       in a box the blur takes for a drawer. */
+    const styleOf = sandbox.getComputedStyle;
+    sandbox.document.body.classList = { contains: name => name === 'wa-privacy-active' };
+    sandbox.getComputedStyle = node => {
+      let over = node.parentNode;
+      while (over && !String(over.getAttribute('data-testid') || '').startsWith('drawer-')) over = over.parentNode;
+      return { ...styleOf(node), filter: over && node.getAttribute('data-testid') === 'photo' ? 'blur(10px)' : 'none' };
+    };
+    drawerWidth = 548;
+    const whose = el('div', { 'data-testid': 'contact-info-drawer' })
+      .append(el('img', { 'data-testid': 'photo' }), el('span', { 'data-testid': 'label' }));
+    for (const part of [whose, ...whose.children]) part.style = {};
+    whose.animate = page.animate;
+    whose.nodeType = 1;
+    span.append(whose);
+    resized();
+    whose.remove();
+    commit([{ type: 'childList', target: span, removedNodes: [whose], addedNodes: [] }]);
+    drawerWidth = 0;
+    resized();
+    const cover = sandbox.document.body.children.at(-1);
+    check('on a covered screen it is covered as the drawer was, and only what was',
+          [cover.children[0] === whose, ...whose.children.map(part => part.style.filter)].join(), 'true,blur(10px),');
+    check('and still nothing finds it by a mark',
+          [cover, whose, ...whose.children].some(part => part.getAttribute('data-testid') !== null), false);
+    await sleep(700);
+    delete sandbox.document.body.classList;
 
     drawer.remove();
     delete El.prototype.removeAttribute;

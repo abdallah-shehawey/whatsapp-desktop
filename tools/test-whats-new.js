@@ -26,4 +26,8 @@ try {
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
+/* The words are in the desktop's language and the page in WhatsApp's own, so the
+   card runs the way its words do and not the way the page does. */
+assert.match(fs.readFileSync(path.join(__dirname, '../src/page/whats-new.js'), 'utf8'), /class="card" dir="auto"/);
+
 console.log('what\'s new: all passed');

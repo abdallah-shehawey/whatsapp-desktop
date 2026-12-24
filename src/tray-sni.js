@@ -176,7 +176,7 @@ class SniTray {
       ['AttentionIconName', vs('')],
       ['AttentionIconPixmap', ['a(iiay)', this.pixmaps.attention]],
       ['AttentionMovieName', vs('')],
-      ['ToolTip', ['(sa(iiay)ss)', ['', [], marks ? this.t('{{title}} — unread messages', { title: this.title }) : this.title, '']]],
+      ['ToolTip', ['(sa(iiay)ss)', ['', [], marks ? this.t(this.unread === 'reactions' ? '{{title}} — unseen reactions' : '{{title}} — unread messages', { title: this.title }) : this.title, '']]],
       /* False, so that a host which delivers clicks calls Activate below. GNOME
          opens the menu instead and never asks. */
       ['ItemIsMenu', vb(false)],

@@ -1,6 +1,7 @@
 'use strict';
 
 const registry = require('./registry.js');
+const covered = require('./covered.js');
 
 /* The rail and the conversation have separate lifetimes. Closing a chat must
  * also clear the rail's restore target; hiding it behind another tab must not.
@@ -456,9 +457,10 @@ const start = ({ press, log, prepareChat = () => {}, window: view = window }) =>
    * The doodles keep theirs, which is what their bitmap is drawn by; the
    * scroller keeps its own, which nothing looks for outside #main. In place of
    * the id it carries a mark that the client's sheets read as #main (see
-   * alsoClosing in src/style.js), so it keeps the palette, the blur and every
-   * rule of the chat it was. Then it fades and sinks a little, the way the
-   * messages of a chat rise as it opens, and is taken down.
+   * alsoClosing in src/style.js), so it keeps the palette and every rule of the
+   * chat it was, and what the blur covered in it stays covered (covered.js).
+   * Then it fades and sinks a little, the way the messages of a chat rise as it
+   * opens, and is taken down.
    *
    * Where it stood and how far it was scrolled are read at the key or the
    * press that closes it, while it is still there to measure -- once it is out
@@ -488,10 +490,12 @@ const start = ({ press, log, prepareChat = () => {}, window: view = window }) =>
         ? Math.max(0, scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight) : 0;
       /* And how it lays out its header, conversation and composer, while it
          still has the id: the copy drawn going has none, and a rule that
-         reached the chat by #main would no longer reach it. */
+         reached the chat by #main would no longer reach it. The blur goes by
+         more than the id: see covered.js. */
       const shape = view.getComputedStyle?.(main);
       noted = { main, fromBottom, box: { left: box.left, top: box.top, width: box.width, height: box.height },
-        shape: shape ? { display: shape.display, flexDirection: shape.flexDirection } : null };
+        shape: shape ? { display: shape.display, flexDirection: shape.flexDirection } : null,
+        cover: covered.coverOf(view, main) };
     } catch (err) { noted = null; }
   };
   const dropFarewell = () => {
@@ -521,8 +525,9 @@ const start = ({ press, log, prepareChat = () => {}, window: view = window }) =>
         if (!FAREWELL_KEEP.test(el.getAttribute('data-testid') || '')) el.removeAttribute('data-testid');
         if (el.getAttribute('contenteditable') === 'true') el.setAttribute('contenteditable', 'false');
       }
+      covered.wear(note.cover);
       /* What every rule written against #main reaches it by now (alsoClosing
-         in src/style.js): the palette on it, the blur, the bubbles. */
+         in src/style.js): the palette on it, the bubbles. */
       main.setAttribute(FAREWELL_MAIN, '');
       host = doc.createElement('div');
       host.setAttribute(FAREWELL, '');
@@ -567,12 +572,21 @@ const start = ({ press, log, prepareChat = () => {}, window: view = window }) =>
     if (record.animation) { record.animation.cancel(); record.animation = null; }
     if (record.timer) { view.clearTimeout?.(record.timer); record.timer = null; }
   };
+  const drawerOf = panel =>
+    panel.closest?.('[data-testid="drawer-left"], [data-testid="drawer-middle"]') || panel.parentElement;
   const changeSection = (button, state) => {
     if (button === state.selected) return;
     requestedSection = button;
     leftSection = state.selected;
     pendingList = button === state.chats;
     if (listMotion) { listMotion.cancel(); listMotion = null; }
+    /* New chat, Archived and the other drawers of the Chats tab are in the
+       same place as a section's page and are not the page being asked for:
+       they are written down as the Chats tab's, and left to WhatsApp. */
+    if (state.selected === state.chats)
+      for (const panel of doc.querySelectorAll(PANELS))
+        if (!panels.has(panel))
+          panels.set(panel, { owner: state.chats, group: drawerOf(panel), active: false, page: '', animation: null, timer: null });
     /* Back to Chats, the list is the destination and is already underneath:
        a section left standing would only cover it. Anywhere else, the page on
        screen stays until the next one has something to show -- see wait() --
@@ -631,7 +645,15 @@ const start = ({ press, log, prepareChat = () => {}, window: view = window }) =>
     return false;
   };
   const animateSections = state => {
-    if (requestedSection === state.selected) requestedSection = null;
+    /* Answered, or not going to be. Media and Send feedback open a window of
+       their own and are never the selected button, and a page with something
+       unsaved in it can be kept when WhatsApp asks before leaving it. Waited
+       for like a section on its way, such a button took the section it was
+       pressed from down for good: Status, then Media, and with the Media
+       window closed again the list of updates was gone, and pressing Status
+       did not bring it back. */
+    if (requestedSection === state.selected ||
+        (requestedSection === headingTo && now() - sectionAskedAt >= HOLD_MS)) requestedSection = null;
     const destination = requestedSection || state.selected;
     if (destination !== headingTo) {
       headingTo = destination;
@@ -648,15 +670,17 @@ const start = ({ press, log, prepareChat = () => {}, window: view = window }) =>
       }
     }
     if (destination === state.chats) {
-      for (const [panel, record] of panels)
-        if (panel.getAttribute?.('data-wa-navigation-panel') !== 'inactive' || record.active) retire(panel, record);
+      for (const [panel, record] of panels) {
+        if (record.owner === state.chats) panels.delete(panel);
+        else if (panel.getAttribute?.('data-wa-navigation-panel') !== 'inactive' || record.active) retire(panel, record);
+      }
       if (!requestedSection) leftSection = state.chats;
       return;
     }
     const fronts = new Set();
     let arrived = false;
     for (const panel of doc.querySelectorAll(PANELS)) {
-      const group = panel.closest?.('[data-testid="drawer-left"], [data-testid="drawer-middle"]') || panel.parentElement;
+      const group = drawerOf(panel);
       let record = panels.get(panel);
       if (record && record.owner !== destination) continue;
       /* The newest wrapper comes first, including nested You > Profile pages.

@@ -252,5 +252,21 @@ const build = () => {
   check('a release being found renumbers nothing', ids(), before);
 }
 
+/* -------------------------------------------- what the mark is for (#31) */
+
+{
+  const t = build();
+  const tip = () => t.tray.itemProperties().find(p => p[0] === 'ToolTip')[1][1][2];
+  const status = () => t.tray.itemProperties().find(p => p[0] === 'Status')[1][1];
+  check('nothing waiting: the tooltip is the name', tip(), t.tray.title);
+  t.tray.setAttention('reactions');
+  check('a reaction not seen yet marks the icon', status(), 'NeedsAttention');
+  check('and the tooltip says it is a reaction, not a message', tip(), t.tray.title + ' — unseen reactions');
+  t.tray.setAttention(true);
+  check('an unread message is the stronger word', tip(), t.tray.title + ' — unread messages');
+  t.tray.setAttention(false);
+  check('all seen: the mark goes', status(), 'Active');
+}
+
 console.log(failures ? `\n${failures} failed` : '\ntray checks pass');
 process.exit(failures ? 1 : 0);

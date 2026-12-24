@@ -1,12 +1,22 @@
 # Configuration
 
-You can set every option in the Settings window (`Ctrl+,`) and the Fonts window
-(in the tray menu), and changes take effect right away. They're saved to an INI
-file, which you can also edit by hand:
+Most options have a switch in the Settings window (`Ctrl+,`) or the Fonts window
+(in the tray menu). A change there takes effect right away, unless the window
+asks for a restart. All of them are keys in an INI file, which you can also edit
+by hand:
 
 ```
 ~/.config/whatsapp-desktop/whatsapp-desktop.conf
 ```
+
+These are only in the file: `font`, `font-size` and `force-font` in `[view]`,
+`raise` in `[behaviour]`, `timeout` and `on-system-lock` in `[lock]`,
+`whatsapp-sound`, `banner-seconds` and `hide-preview` in `[notifications]`, and
+all of `[shortcuts]`, `[media]`, `[links]` and `[updates]`.
+
+The client reads the file when it starts, so restart it after an edit. You don't
+have to quit it first: the client writes the file too, but it keeps the values
+you changed. It doesn't keep comments you add.
 
 Every key is optional. Booleans accept `true`/`false`, `yes`/`no`, `on`/`off`
 or `1`/`0`. Comments start with `#` or `;`.
@@ -76,6 +86,12 @@ Global shortcuts work even when the window isn't focused. They use
 [Electron's accelerator syntax](https://www.electronjs.org/docs/latest/api/accelerator).
 Leave a value empty to turn that shortcut off.
 
+On Wayland the desktop owns the keys, and gives them out only after you confirm
+them. Turn on **Global Shortcuts** in Settings (`Ctrl+,`), and it asks you once,
+suggesting the keys below. The client never asks by itself, at startup or at
+login. After that the keys are changed in the desktop's settings and not here:
+**Change** in the same row opens them, where the desktop allows it.
+
 | Key | Default | Description |
 |---|---|---|
 | `global` | `true` | Set to `false` to turn off both global shortcuts. |
@@ -87,22 +103,23 @@ Leave a value empty to turn that shortcut off.
 | Key | Default | Description |
 |---|---|---|
 | `stealth` | `false` | Blur the conversation. This is what `Ctrl+Alt+P` toggles, and it stays on after a restart. |
-| `auto-blur` | `false` | Blur whenever the window isn't focused. |
+| `auto-blur` | `false` | Blur whenever the window isn't focused. A call moved to its own window stays readable, so it can be watched from another app; `Ctrl+Alt+P` covers it too. |
 | `hover-reveal` | `true` | While blurred, keep the line under the mouse pointer readable. |
-| `blur-contacts` | `true` | Blur the chat list and the chat header too, not only the messages. |
+| `blur-contacts` | `true` | Blur names and pictures too: the chat list, the chat header, contact and group info, calls and statuses. When it's off, only messages and media are blurred. |
 
 ## `[lock]`
 
 | Key | Default | Description |
 |---|---|---|
 | `enabled` | `false` | The client sets this when you add or remove a passcode. Don't edit it by hand. |
-| `timeout` | `15` | Minutes of inactivity before the window locks. Use `0` to turn off the timer. |
-| `on-system-lock` | `true` | Also lock when the desktop locks or the computer suspends. |
+| `timeout` | `15` | Minutes of inactivity before the window locks. Keys, the mouse, a call and anything playing count as activity. Use `0` to turn off the timer. |
+| `on-system-lock` | `true` | Also lock when the desktop locks (GNOME, KDE Plasma, Cinnamon, MATE, Xfce) or the computer suspends. |
 
 The passcode isn't stored in this file. A PBKDF2 hash of it is kept in
-`security.json` (mode 0600) next to the config file. The lock hides the window
-and keeps message text out of notifications, but it **doesn't** encrypt the
-session data in `~/.local/share/whatsapp-desktop`.
+`security.json` (mode 0600) next to the config file. The lock covers the window,
+blurs a call that has a window of its own, and keeps message text out of
+notifications, but it **doesn't** encrypt the session data in
+`~/.local/share/whatsapp-desktop`.
 
 ## `[notifications]`
 
@@ -114,6 +131,9 @@ session data in `~/.local/share/whatsapp-desktop`.
 | `whatsapp-sound` | `false` | Also play WhatsApp's own sound for incoming messages. |
 | `banner-seconds` | `12` | On GNOME, how long a notification stays on screen before it moves to the notification list. Plasma and other servers that time banners out themselves use their own setting. |
 | `hide-preview` | `false` | Show only the chat name and the type of message, never the text. |
+
+The switches in WhatsApp's own notification settings apply as well. What you turn
+off there, such as sounds for groups or message previews, stays off here.
 
 ## `[media]`
 

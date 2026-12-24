@@ -10,6 +10,63 @@ const spanish = {
   'About {{title}} — {{version}} is out': 'Acerca de {{title}} — disponible la versión {{version}}',
   'Quit': 'Salir',
   '{{title}} — unread messages': '{{title}} — mensajes sin leer',
+  '{{title}} — unseen reactions': '{{title}} — reacciones sin ver',
+  /* A reaction banner: the name in front of it is the person who reacted, and
+     the message reacted to follows the colon (issue #31). */
+  'reacted {{emoji}} to: {{about}}': 'reaccionó con {{emoji}} a tu mensaje: {{about}}',
+  'reacted {{emoji}} to your message': 'reaccionó con {{emoji}} a tu mensaje',
+  '{{emoji}} Reaction': 'Reacción {{emoji}}',
+  /* What a banner calls the kind of thing that came: the labels in
+     src/wording.js, without their glyphs. In the words WhatsApp's own
+     notifications use on a Spanish page, wherever it has one. */
+  'New message': 'Mensaje nuevo',
+  'Photo': 'Foto',
+  'Video': 'Video',
+  'Video note': 'Nota de video',
+  'GIF': 'GIF',
+  'Audio': 'Audio',
+  'Voice message': 'Mensaje de voz',
+  'Sticker': 'Sticker',
+  'Document': 'Documento',
+  'Album': 'Álbum',
+  'Location': 'Ubicación',
+  'Live location': 'Ubicación en tiempo real',
+  'Contact': 'Contacto',
+  'Contacts': 'Contactos',
+  'Poll': 'Encuesta',
+  'Group invite': 'Invitación a grupo',
+  'Payment': 'Pago',
+  'Order': 'Pedido',
+  'Product': 'Producto',
+  'List': 'Lista',
+  'Deleted message': 'Mensaje eliminado',
+  'Missed voice call': 'Llamada perdida',
+  'Missed video call': 'Videollamada perdida',
+  'Missed call': 'Llamada perdida',
+  'Incoming voice call': 'Llamada entrante',
+  'Incoming video call': 'Videollamada entrante',
+  'Incoming call': 'Llamada entrante',
+  'Mentioned you:': 'Te mencionaron:',
+  'Replied to you:': 'Te respondieron:',
+  'Mentioned you privately in their story': 'Te mencionó en privado en su estado',
+  /* The right-click menu over the message box, a link and a picture. */
+  'No spelling suggestions': 'Sin sugerencias de ortografía',
+  'Add to dictionary': 'Añadir al diccionario',
+  'Undo': 'Deshacer',
+  'Redo': 'Rehacer',
+  'Cut': 'Cortar',
+  'Copy': 'Copiar',
+  'Paste': 'Pegar',
+  'Paste and Match Style': 'Pegar sin formato',
+  'Delete': 'Eliminar',
+  'Select All': 'Seleccionar todo',
+  'Open link in browser': 'Abrir enlace en el navegador',
+  'Copy link': 'Copiar enlace',
+  'Copy image': 'Copiar imagen',
+  'Inspect': 'Inspeccionar',
+  /* The two keys, as the desktop's own dialog lists them. */
+  'Show {{title}}, or put it away': 'Mostrar u ocultar {{title}}',
+  'Mute or unmute the microphone in a call': 'Silenciar o activar el micrófono en una llamada',
   "WhatsApp Settings": "Ajustes de WhatsApp",
   "WhatsApp Fonts": "Fuentes de WhatsApp",
   "About WhatsApp": "Acerca de WhatsApp",
@@ -67,6 +124,12 @@ const spanish = {
   "Off draws in software, for a driver the GPU override hangs. Needs a restart.": "Desactívala para dibujar por software si el controlador gráfico bloquea la aplicación. Requiere reiniciar.",
   "Media Keys": "Teclas multimedia",
   "Put a card on the desktop while a voice note plays, so the headset button reaches it": "Muestra un control multimedia al reproducir notas de voz para que puedas usar el botón de los auriculares",
+  "Global Shortcuts": "Atajos globales",
+  "Show the window or mute a call from any program": "Muestra la ventana o silencia una llamada desde cualquier programa",
+  "Show the window or mute a call from any program: {{keys}}": "Muestra la ventana o silencia una llamada desde cualquier programa: {{keys}}",
+  "Show the window or mute a call from any program. Your desktop asks you to confirm the keys.": "Muestra la ventana o silencia una llamada desde cualquier programa. El escritorio te pedirá que confirmes las teclas.",
+  "Your desktop did not give the keys": "El escritorio no asignó las teclas",
+  "Your desktop does not offer global shortcuts, so these work in some windows only: {{keys}}": "El escritorio no ofrece atajos globales, así que estos solo funcionan en algunas ventanas: {{keys}}",
   "Spelling": "Ortografía",
   "Check Spelling": "Revisar ortografía",
   "Underline misspelt words in the message box. Right-click one for suggestions.": "Subraya las faltas al escribir. Haz clic derecho sobre una palabra para ver sugerencias.",
@@ -93,6 +156,11 @@ const spanish = {
   "That did not work": "No se pudo cambiar el código.",
   "Passcode must be at least 4 characters long": "El código debe tener al menos cuatro caracteres.",
   "Incorrect passcode": "Código incorrecto.",
+  /* The lock itself: src/lock.html. */
+  "WhatsApp Locked": "WhatsApp bloqueado",
+  "Enter passcode to unlock": "Escribe el código para desbloquear",
+  "Unlock": "Desbloquear",
+  "Unlock failed": "No se pudo desbloquear.",
   "Remove the current passcode first": "Quita primero el código actual.",
   "Too many failed attempts. Try again in {{seconds}}s.": "Demasiados intentos fallidos. Inténtalo de nuevo en {{seconds}} s.",
   "Fonts": "Fuentes",
@@ -145,6 +213,7 @@ const spanish = {
   "GitHub sent something this could not read": "No se pudo interpretar la respuesta de GitHub.",
   "the latest release has no version on it": "La última publicación no indica el número de versión.",
   "GitHub did not answer in time": "GitHub no respondió a tiempo.",
+  "the connection was lost before GitHub had answered": "Se perdió la conexión antes de que GitHub respondiera.",
   "no connection to the internet": "No hay conexión a Internet.",
   "Could not check for updates.": "No se pudo comprobar si hay actualizaciones.",
   "{{title}} Settings": "Ajustes de {{title}}",
@@ -202,4 +271,34 @@ const createTranslator = locale => {
   };
 };
 
-module.exports = { createTranslator, pickLocale, supportedLanguage, translations };
+/*
+ * The words of a reaction banner, in the desktop's language (issue #31). The
+ * page knows who reacted, with what, and to which message; this says it. The
+ * name goes in front of the line elsewhere (bidi.did), with a space and no
+ * colon, so every template starts with the verb: "Mega reacted 😂 to: hola",
+ * "Mega reaccionó con 😂 a tu mensaje: hola". `redacted` is the line used when
+ * banners hide message text, so it leaves the message out.
+ */
+const reactionWords = (locale, emoji, about = '') => {
+  const t = createTranslator(locale);
+  const what = String(emoji || '').trim();
+  const message = String(about || '').trim();
+  return {
+    text: message ? t('reacted {{emoji}} to: {{about}}', { emoji: what, about: message })
+                  : t('reacted {{emoji}} to your message', { emoji: what }),
+    redacted: t('{{emoji}} Reaction', { emoji: what }),
+  };
+};
+
+/*
+ * The kind of thing that arrived, as src/wording.js writes it, with its word in
+ * the desktop's language: a glyph, the word, and for a voice note its length
+ * -- "🎤 Voice message (0:41)" is "🎤 Mensaje de voz (0:41)". A word with no
+ * translation here is left as it is.
+ */
+const markWords = (locale, mark) => {
+  const [, glyph, word, length = ''] = /^([^\p{L}]*)(.*?)(\s*\([\d:]+\))?$/su.exec(String(mark || ''));
+  return glyph + createTranslator(locale)(word) + length;
+};
+
+module.exports = { createTranslator, pickLocale, supportedLanguage, translations, reactionWords, markWords };

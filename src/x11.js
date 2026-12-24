@@ -18,10 +18,14 @@
  * of the chat list in its corner for a frame and back. From a connection of
  * its own, the request goes past Chromium and nothing is drawn.
  *
- * Only what the resize and XSettings wait need is here: a local display, the
- * MIT-MAGIC-COOKIE-1 that every desktop's Xauthority carries. No extensions, no
- * events, no big-endian server -- the byte order is the client's to choose,
- * and this one chooses little-endian.
+ * Beside it are the wait for XSettings, whether a window has the keyboard, and
+ * what src/unmaximise.js asks for: a window's bounds, and whether the pointer is
+ * dragging it.
+ *
+ * Only what these need is here: a local display, the MIT-MAGIC-COOKIE-1 that
+ * every desktop's Xauthority carries. No extensions, no events, no big-endian
+ * server -- the byte order is the client's to choose, and this one chooses
+ * little-endian.
  */
 'use strict';
 
@@ -101,11 +105,23 @@ const setupRequest = cookie => {
   return out;
 };
 
-const OP = { GET_WINDOW_ATTRIBUTES: 3, CONFIGURE_WINDOW: 12, INTERN_ATOM: 16,
-             GET_PROPERTY: 20, GET_SELECTION_OWNER: 23, GET_INPUT_FOCUS: 43 };
+const OP = { CHANGE_WINDOW_ATTRIBUTES: 2, GET_WINDOW_ATTRIBUTES: 3, CONFIGURE_WINDOW: 12, GET_GEOMETRY: 14,
+             QUERY_TREE: 15, INTERN_ATOM: 16, CHANGE_PROPERTY: 18, GET_PROPERTY: 20, GET_SELECTION_OWNER: 23,
+             QUERY_POINTER: 38, GET_INPUT_FOCUS: 43 };
+/* The five mouse buttons, in the state a pointer is answered with. */
+const BUTTONS = 0x1f00;
 const VIEWABLE = 2;
+const CONFIGURE_X = 0x1;
+const CONFIGURE_Y = 0x2;
 const CONFIGURE_WIDTH = 0x4;
 const CONFIGURE_HEIGHT = 0x8;
+const BACKGROUND_PIXEL = 0x2;
+/* Atoms the protocol itself numbers, and the two bits of the first property that
+   say who chose the window's place: its owner, or the program. */
+const WM_NORMAL_HINTS = 40;
+const WM_SIZE_HINTS = 41;
+const OWNERS_PLACE = 0x1;
+const PROGRAMS_PLACE = 0x4;
 
 const request = (opcode, data, words) => {
   const out = Buffer.alloc(4 + words.length * 4);
@@ -279,6 +295,31 @@ const waitForXSettings = async ({ display, within = 5000, every = 40 } = {}) => 
   }
 };
 
+/* A request that nothing comes back for but an error, so a round trip follows
+   it: an error for it -- the window gone in between -- has arrived by the time it
+   is asked about. */
+const tell = async (connection, opcode, words) => {
+  const sent = connection.send(request(opcode, 0, words));
+  await connection.ask(request(OP.GET_INPUT_FOCUS, 0, []));
+  const error = connection.errors.get(sent);
+  if (error) throw error;
+};
+
+/* A ConfigureWindow, which goes to the window manager. */
+const configure = (connection, xid, mask, values) =>
+  tell(connection, OP.CONFIGURE_WINDOW, [xid, mask, ...values]);
+
+/* Whether the window says that its place was chosen for it. */
+const sayPlaced = async (connection, xid, placed) => {
+  const reply = await connection.ask(request(OP.GET_PROPERTY, 0, [xid, WM_NORMAL_HINTS, WM_SIZE_HINTS, 0, 18]));
+  const count = reply[1] === 32 ? reply.readUInt32LE(16) : 0;
+  if (!count) return;
+  const [flags, ...rest] = Array.from({ length: count }, (_, i) => reply.readUInt32LE(32 + i * 4));
+  const said = placed ? flags | PROGRAMS_PLACE : flags & ~(OWNERS_PLACE | PROGRAMS_PLACE);
+  if (said !== flags)
+    await tell(connection, OP.CHANGE_PROPERTY, [xid, WM_NORMAL_HINTS, WM_SIZE_HINTS, 32, count, said, ...rest]);
+};
+
 /*
  * The size `xid` goes back to when it is un-maximised, told to the window
  * manager once it has the window up maximised -- and only then.
@@ -293,10 +334,19 @@ const waitForXSettings = async ({ display, within = 5000, every = 40 } = {}) => 
  * came up maximised. One that did not is left alone: resizing it would be
  * resizing a window the owner is looking at.
  *
+ * `anywhere` is for GNOME. There a window that says its place was chosen is
+ * un-maximised to the corner of the screen, the first time, and moved to its own
+ * place after -- and the picture of the maximised window that GNOME fades out
+ * goes to the corner all the same, with the window coming up elsewhere. One that
+ * says nothing of its place goes to the middle, as a new window does, which is
+ * near enough to anybody's own for the picture to be over it. It is not for longer
+ * than the window is maximised: see saysPlaced.
+ *
  * Answers what became of it: 'sent', or 'not maximised' when the window was up
  * and not maximised, or 'not up' when it never got there in `within` ms.
  */
-const sizeToUnmaximiseTo = async (xid, width, height, { display, within = 3000, every = 40 } = {}) => {
+const sizeToUnmaximiseTo = async (xid, width, height,
+                                  { display, within = 3000, every = 40, anywhere = false } = {}) => {
   const connection = await connect(display);
   try {
     const atom = async name => (await connection.ask(internAtom(name))).readUInt32LE(8);
@@ -312,13 +362,8 @@ const sizeToUnmaximiseTo = async (xid, width, height, { display, within = 3000, 
         const count = reply[1] === 32 ? reply.readUInt32LE(16) : 0;
         const atoms = new Set(Array.from({ length: count }, (_, i) => reply.readUInt32LE(32 + i * 4)));
         if (!atoms.has(vert) || !atoms.has(horz)) return 'not maximised';
-        const sent = connection.send(request(OP.CONFIGURE_WINDOW, 0,
-          [xid, CONFIGURE_WIDTH | CONFIGURE_HEIGHT, width, height]));
-        /* A round trip, so that an error for the resize -- the window gone in
-           between -- has arrived by the time it is asked about. */
-        await connection.ask(request(OP.GET_INPUT_FOCUS, 0, []));
-        const error = connection.errors.get(sent);
-        if (error) throw error;
+        await configure(connection, xid, CONFIGURE_WIDTH | CONFIGURE_HEIGHT, [width, height]);
+        if (anywhere) await sayPlaced(connection, xid, false);
         return 'sent';
       }
       if (Date.now() >= until) return 'not up';
@@ -329,4 +374,106 @@ const sizeToUnmaximiseTo = async (xid, width, height, { display, within = 3000, 
   }
 };
 
-module.exports = { sizeToUnmaximiseTo, waitForXSettings, displayNumber, findCookie };
+/* Its place counts again, or the window manager would pick one the next time the
+   window goes up. */
+const saysPlaced = async (xid, { display } = {}) => {
+  const connection = await connect(display);
+  try {
+    await sayPlaced(connection, xid, true);
+  } finally {
+    connection.close();
+  }
+};
+
+/*
+ * What the server paints where a window has grown and nothing is drawn in it yet.
+ *
+ * Chromium asks for nothing, and that is black: maximised in the light theme, the
+ * window was black around a small page for as long as Chromium took over its first
+ * frame at the new size. The server does this at the moment the window grows,
+ * however busy the client is.
+ *
+ * The picture itself is in a window of the graphics process inside this one, black
+ * where it has nothing, and it grows a frame before it is drawn in as well. That
+ * process makes a new one at every size the window comes to, and Chromium takes the
+ * colour off its own when it first draws in it, so this is asked for again once the
+ * window stands still. One that has gone by the time it is asked for is no matter.
+ *
+ * A pixel of 24 bits, or of 32, is the colour as it is written. One of 30 is not,
+ * and is left black rather than some other colour.
+ */
+const paintBehind = async (xid, colour, { display } = {}) => {
+  const connection = await connect(display);
+  const pixel = 0xff000000 + parseInt(colour.slice(1), 16);
+  const paint = async window => {
+    const depth = (await connection.ask(request(OP.GET_GEOMETRY, 0, [window])))[1];
+    if (depth === 24 || depth === 32)
+      await tell(connection, OP.CHANGE_WINDOW_ATTRIBUTES, [window, BACKGROUND_PIXEL, pixel]);
+  };
+  try {
+    await paint(xid);
+    const tree = await connection.ask(request(OP.QUERY_TREE, 0, [xid]));
+    for (let i = 0; i < tree.readUInt16LE(16); i++) await paint(tree.readUInt32LE(32 + i * 4)).catch(() => {});
+  } finally {
+    connection.close();
+  }
+};
+
+/* Where a window goes, asked past Chromium for the same reason as above: a
+   window manager may turn this down without a word, or take half a second over
+   it, and Chromium would have the page at the new size all the while. */
+const moveResize = async (xid, { x, y, width, height }, { display } = {}) => {
+  const connection = await connect(display);
+  try {
+    await configure(connection, xid, CONFIGURE_X | CONFIGURE_Y | CONFIGURE_WIDTH | CONFIGURE_HEIGHT,
+                    [x, y, width, height]);
+  } finally {
+    connection.close();
+  }
+};
+
+/*
+ * Whether a mouse button is held, and how far the pointer went, in pixels,
+ * until none was.
+ *
+ * Asked as a window leaves maximised, to tell the ways apart. Pulled out by its
+ * title bar it is under a held button, which goes on moving, and where it ends
+ * up is the owner's choice. Un-maximised from its button, the keyboard or a
+ * double click, the pointer stands still and is let go at once, if it was held
+ * at all. The page cannot say: the title bar is the window manager's, and so is
+ * the pointer while it drags a window.
+ *
+ * The travel is null when a button is still held after `within` ms.
+ */
+const untilLetGo = async (xid, { display, within = 10000, every = 40 } = {}) => {
+  const connection = await connect(display);
+  try {
+    const until = Date.now() + within;
+    let first = null;
+    for (;;) {
+      const reply = await connection.ask(request(OP.QUERY_POINTER, 0, [xid]));
+      const now = { x: reply.readInt16LE(16), y: reply.readInt16LE(18),
+                    held: (reply.readUInt16LE(24) & BUTTONS) !== 0 };
+      first = first || now;
+      if (!now.held)
+        return { held: first.held, travel: Math.round(Math.hypot(now.x - first.x, now.y - first.y)) };
+      if (Date.now() >= until) return { held: true, travel: null };
+      await sleep(every);
+    }
+  } finally {
+    connection.close();
+  }
+};
+
+/* Whether what is typed goes to `xid`, as far as the server is concerned. */
+const hasKeyboard = async (xid, { display } = {}) => {
+  const connection = await connect(display);
+  try {
+    return (await connection.ask(request(OP.GET_INPUT_FOCUS, 0, []))).readUInt32LE(8) === xid;
+  } finally {
+    connection.close();
+  }
+};
+
+module.exports = { sizeToUnmaximiseTo, saysPlaced, paintBehind, moveResize, untilLetGo, hasKeyboard,
+                   waitForXSettings, displayNumber, findCookie };

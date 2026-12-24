@@ -220,6 +220,68 @@ assert.doesNotMatch(withDesktop, new RegExp('--WDS-accent:\\s*' + THEMES.nord.ac
 assert.ok(withDesktop.includes(THEMES.nord.bg), 'but the palette still provides the ground');
 ok('a desktop accent beats the palette\'s own, and only the accent');
 
+/* --------------------------------------------------- the desktop's own switch */
+
+/* The colour behind the pages does not ask nativeTheme, so it has to be told
+   each time: it used to stay the one the client started with when the desktop
+   went from dark to light, and showed as a page loaded and at the edge of a
+   window being made larger. Replayed from main.js. */
+{
+  const fs = require('fs'), path = require('path'), vm = require('vm');
+  const main = fs.readFileSync(path.join(__dirname, '../src/main.js'), 'utf8');
+  const slice = (from, to) => {
+    const start = main.indexOf(from), end = main.indexOf(to, start);
+    assert.ok(start >= 0 && end > start, 'main.js still has: ' + from);
+    return main.slice(start, end);
+  };
+  const values = { 'view.theme': 'system' };
+  const painted = { window: [], page: [], behind: [] };
+  let dark = true, follow = null;
+  const context = vm.createContext({
+    themes, console, settingsWin: null,
+    config: { get: key => values[key], set: (key, value) => { values[key] = value; }, save: () => {} },
+    desktop: { prefersDark: () => dark, watch: (keys, onChange) => { follow = onChange; } },
+    nativeTheme: { themeSource: 'system', get shouldUseDarkColors() { return this.themeSource === 'dark'; } },
+    applyStyle: () => {},
+    win: { isDestroyed: () => false, setBackgroundColor: colour => painted.window.push(colour),
+           getNativeWindowHandle: () => Buffer.from([4, 0, 64, 0, 0, 0, 0, 0]) },
+    /* And the X server's own, for where a larger window has nothing drawn yet. */
+    x11: { paintBehind: (xid, colour) => { painted.behind.push([xid.toString(16), colour]); return Promise.resolve(); } },
+    onWayland: false, lockView: null,
+    pages: new Map([['a', { view: { setBackgroundColor: colour => painted.page.push(colour) } }], ['b', {}]]),
+  });
+  vm.runInContext([
+    slice('const themeMode = ', '/* The desktop\'s own accent'),
+    slice('const pageBackground = ', '\n\n'),
+    slice('const pageGround = ', '\n\n/* What hides the page'),
+    slice('const wearMode = ', '\n  if (settingsWin'), '};',
+    slice('desktop.watch([', '\n});'), 'globalThis.setTheme = setTheme;',
+  ].join('\n'), context, { filename: 'main.js (the theme)' });
+
+  dark = false;
+  follow('color-scheme');
+  assert.strictEqual(painted.window.at(-1), '#ffffff');
+  assert.strictEqual(painted.page.at(-1), '#ffffff');
+  assert.deepStrictEqual(painted.behind.at(-1), ['400004', '#ffffff']);
+  dark = true;
+  follow('color-scheme');
+  assert.strictEqual(painted.window.at(-1), '#0b141a');
+  assert.strictEqual(painted.page.at(-1), '#0b141a');
+  assert.deepStrictEqual(painted.behind.at(-1), ['400004', '#161717']);
+  ok('the desktop going light, or dark, takes the colour behind the pages with it');
+
+  context.setTheme('nord');
+  assert.deepStrictEqual(painted.behind.at(-1), ['400004', THEMES.nord.bg]);
+  ok('and what a larger window is before it is drawn in is the ground of the palette that is on');
+
+  context.setTheme('light');
+  assert.strictEqual(painted.page.at(-1), '#ffffff');
+  const before = painted.page.length;
+  follow('color-scheme');
+  assert.strictEqual(painted.page.length, before, 'a theme that was chosen is not the desktop\'s to change');
+  ok('and a theme that was chosen stays the one behind them');
+}
+
 /* -------------------------------------------------------------- helpers */
 
 assert.strictEqual(themes.mix('#000000', '#ffffff', 0.5), '#808080');

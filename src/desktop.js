@@ -1,6 +1,7 @@
 /*
  * What the desktop says the client should look like: the interface font and the
- * dark/light preference, read from GNOME and watched for changes.
+ * dark/light preference, read from GNOME and watched for changes. And when it
+ * is locked, which is at the end.
  *
  * Chromium knows neither. It picks its default families from fontconfig, which
  * answers with the system default rather than with the font the user chose for
@@ -143,5 +144,21 @@ const watch = (keys, onChange) => {
   return () => { try { child.stdin.end(); } catch (e) {} };
 };
 
+/*
+ * The desktop being locked, as whatever locks it says so on the session bus:
+ * GNOME, KDE, Cinnamon, MATE and Xfce each under a name of their own, and all in
+ * the same words. Electron has an event for this, 'lock-screen', and it is
+ * macOS's and Windows's alone.
+ */
+const whenLocked = (onLock, connect = done => require('./dbus.js').Bus.connect(done)) => {
+  connect((err, bus) => {
+    if (err) { console.warn('lock: cannot follow the desktop\'s own lock (%s)', err.message); return; }
+    bus.onSignal(({ interface: from, member, body }) => {
+      if (member === 'ActiveChanged' && /\.ScreenSaver$/.test(from) && body && body[0] === true) onLock();
+    });
+    bus.addMatch("type='signal',member='ActiveChanged'");
+  });
+};
+
 module.exports = { interfaceFont, prefersDark, watch, familyOf,
-                   notificationsAllowed, eventSoundsEnabled };
+                   notificationsAllowed, eventSoundsEnabled, whenLocked };

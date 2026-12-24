@@ -447,7 +447,7 @@ const install = (getWindow, getBanners, actions = {}) => {
        server, and the click comes back over DBus from a pointer. */
     if (source.startsWith('#story ')) {
       win.webContents.send('wa:store-open',
-                           { chat: 'status@broadcast', story: true, msg: source.slice(7).trim() });
+                           { chat: 'status@broadcast', story: source.slice(7).trim() });
       console.log('debug: asked the page to open a story');
       return;
     }

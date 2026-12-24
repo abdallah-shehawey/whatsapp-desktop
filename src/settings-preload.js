@@ -39,6 +39,7 @@ contextBridge.exposeInMainWorld('api', {
      which is the only side that has the salt and the hash. */
   openCustomCss: () => ipcRenderer.invoke('custom-css:open'),
   lockNow: () => ipcRenderer.send('lock:now'),
+  changeKeys: () => ipcRenderer.send('settings:change-keys'),
   cacheSize: () => ipcRenderer.invoke('storage:size'),
   clearCache: () => ipcRenderer.invoke('storage:clear'),
   lockStatus: () => ipcRenderer.invoke('lock:status'),

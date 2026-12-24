@@ -95,5 +95,7 @@ if (process.argv.includes('--wa-popup')) {
        other account's. See src/page/accounts.js. */
     require('./page/accounts.js').start({ send, on, log: message => send('log', String(message)) });
     require('./page/whats-new.js').start({ send, on, log: message => send('log', String(message)) });
+    /* WhatsApp's socket after a wake: see src/page/reconnect.js (issue #32). */
+    require('./page/reconnect.js').start({ send, on, log: message => send('log', String(message)) });
   }
 }

@@ -221,18 +221,32 @@ ${BODY} > span[data-wa-arabic-numeric] {
 }
 /* A phone number on its own -- marked by src/page/phone-numbers.js, because
    CSS cannot ask what the text is. Digits and "+" have no direction, so in a
-   box that resolved right-to-left (the rows of a shared contact card) the
-   number came out group by group from the right: "5678 1234 10 20+". A
-   left-to-right isolate of its own puts it back in order, as a block on the
-   card or inline inside an Arabic line, and the line around it is untouched.
-   It sits at the start of the interface: left in English, right in Arabic. */
-span.selectable-text.copyable-text[data-wa-phone-number] {
+   box that resolved right-to-left (the rows of a shared contact card, and of
+   the list of a contact's numbers) the number came out group by group from the
+   right: "5678 1234 10 20+". A left-to-right isolate of its own puts it back in
+   order, as a block on the card or inline inside an Arabic line, and the line
+   around it is untouched. It sits at the start of the interface: left in
+   English, right in Arabic. */
+:is(span, div).selectable-text.copyable-text[data-wa-phone-number] {
   direction: ltr !important;
   unicode-bidi: isolate !important;
   text-align: left !important;
 }
-html[dir="rtl"] span.selectable-text.copyable-text[data-wa-phone-number] {
+html[dir="rtl"] :is(span, div).selectable-text.copyable-text[data-wa-phone-number] {
   text-align: right !important;
+}
+/* A reaction not seen yet in this chat -- marked by src/page/reaction-marks.js
+   with the emoji itself, because CSS cannot know which (issue #31). It stands
+   in front of the name, where a long name's ellipsis cannot cut it off, and
+   is gone once the reaction is seen. It is not the unread number and does not
+   look like it. */
+#pane-side span[title][data-wa-reaction]::before {
+  content: attr(data-wa-reaction);
+  display: inline-block;
+  margin-inline-end: 0.3em;
+  font-size: 0.9em;
+  line-height: 1;
+  vertical-align: baseline;
 }
 /*
  * FOUR, and it is the last line of every message: the piece WhatsApp leaves
@@ -362,20 +376,15 @@ ${BODY} li::before {
 ${BODY}.quoted-mention:not(:only-child) {
   display: inline !important;
 }
-/* A community thread -- the panel behind "6 replies" -- and why none of the
-   above reaches it. It is mounted OUTSIDE #main, in a [role="dialog"], and it
-   holds no div.copyable-text at all: measured on the live panel, 43 message
-   bodies inside #main and none outside it. So every rule so far missed it and
-   its Arabic sat flush left while the same message in the conversation behind
-   it sat flush right.
-
-   Its shape is not a bubble's:
+/* A community thread -- the panel behind "6 replies" -- and why its lines need
+   a rule of their own. It is mounted OUTSIDE #main, in a [role="dialog"], and
+   its shape is not a bubble's:
 
      div[data-testid="comment-row"]      -- one reply
        div[data-testid="group-chat-profile-picture"]
        div ... span  "Youssef"  "+20 …"  "11:44 AM"   -- the sender line
        div                               -- block, direction ltr, text-align start
-         span[data-testid=selectable-text][dir=auto]  -- INLINE, isolate,
+         span.selectable-text.copyable-text[dir=auto]  -- INLINE, isolate,
                                             white-space: PRE-LINE, and the whole
                                             message in it, newlines and all.
 
@@ -405,13 +414,26 @@ ${BODY}.quoted-mention:not(:only-child) {
    side. The timestamp needs nothing here -- it is drawn in the sender line
    above, not reserved at the end of the last one.
 
+   It is spelled out of BODY for its weight, like the quoted message above: a
+   reply is a BODY as well, both rules are important, and written short this one
+   lost its plaintext to the isolate meant for a bubble: the line of that table
+   that only plaintext gets right was back at the left. A reply that is nothing
+   but Arabic digits is left to the rule for those.
+
    The descender clip is not repeated for this panel and does not need to be:
    every box from the text up to the scroller is overflow: visible, so there is
    nothing here to shear a final ن against. */
-[data-testid="comment-row"] span[data-testid="selectable-text"] {
+[data-testid="comment-row"] ${BODY}:not([data-wa-arabic-numeric]) {
   display: block !important;
   unicode-bidi: plaintext !important;
   text-align: start !important;
+}
+/* The number after the name, in that sender line. A bubble has it in a span
+   with a direction of its own; here it has none and takes the interface's, so
+   in Arabic it came out group by group from the right. */
+[data-testid="comment-row"] span > div + span {
+  direction: ltr !important;
+  unicode-bidi: isolate !important;
 }
 /* Every list of names, which is a column and is drawn the way the interface is.
  *
@@ -568,48 +590,53 @@ ${BODY}.quoted-mention:not(:only-child) {
  * and none of them is a name. The title/label rules are the ones that widen;
  * the prefix rule stays exactly as narrow as it was.
  *
- * AND THE BIO IN THE INFO DRAWER, which is the same request one panel over --
- * "ما تظبط ال bio بالمره يعم يبقي تحت الاسم". The row rule fixed the About
- * that appears UNDER a name in a list; a contact's own panel draws that same
- * About with no row around it, and it was never reached. Measured with Contact
- * info open and the interface in English: the About "كَذَٰلِكَ كُنتُم مِّن
- * قَبْلُ" sat 213px off the left in a 465px box, under a name flush at 0.
- *
- * The drawer's furniture is all one shape -- span.selectable-text.copyable-
- * text -- and so is a real message, which is the difficulty: Message info
- * draws the message itself in this same panel, and starred messages do too. A
- * message must keep BODY's treatment, or an Arabic one goes flush left in the
- * one place it is being quoted back at the user. .copyable-area does NOT
- * separate them -- measured, all 4 of the drawer's furniture spans are inside
- * one. msg-container does: 14 of 14 message bodies in the conversation sit
- * in one, 0 of the drawer's name/About spans do, and Message info opened
- * through WhatsApp's own Cmd.msgInfoDrawer puts both of its bodies inside
- * one. Search results and Groups in common are rows, so cell-frame-* is
- * excluded with it and goes on being governed by the row rule above -- which
- * is what keeps a search MATCH (a secondary with no title) out of this.
- *
- * That leaves exactly the furniture: the contact's name, the push name under
- * it, the About, and in a group the subject and the description. Naming both
- * classes puts this at (0,4,1) against BODY's (0,3,2), the same lift the row
- * rule needed one paragraph up, so the bio settles on the same answer as the
- * name above it and the two can never disagree. */
+ * The info drawer has the same line with no row around it, and answers to a
+ * rule of its own: see DRAWER_TEXT below. */
 #pane-side span[title][dir],
 [data-testid^="cell-frame-"] span[title][dir],
 [data-testid^="cell-frame-"] span[title][dir].selectable-text,
 [data-testid="cell-frame-title"] span[dir],
-[data-testid="cell-frame-label"] span[dir],
-[data-testid="drawer-right"] span.selectable-text.copyable-text:not(
-  [data-testid="msg-container"] *, [data-testid^="cell-frame-"] *) {
+[data-testid="cell-frame-label"] span[dir] {
   text-align: left !important;
 }
 #pane-side:dir(rtl) span[title][dir],
 [data-testid^="cell-frame-"]:dir(rtl) span[title][dir],
 [data-testid^="cell-frame-"]:dir(rtl) span[title][dir].selectable-text,
 [data-testid="cell-frame-title"]:dir(rtl) span[dir],
-[data-testid="cell-frame-label"]:dir(rtl) span[dir],
-[data-testid="drawer-right"]:dir(rtl) span.selectable-text.copyable-text:not(
-  [data-testid="msg-container"] *, [data-testid^="cell-frame-"] *) {
+[data-testid="cell-frame-label"]:dir(rtl) span[dir] {
   text-align: right !important;
+}`;
+
+/*
+ * The names, the bio and the other single lines in a drawer, and the card a
+ * group opens with. Each is a span.selectable-text.copyable-text on a plain
+ * div, so BODY above takes it for a message and puts it at the start of its
+ * own words. That is a third side beside the two WhatsApp has: a bio in Arabic
+ * went to the right margin under a name at the left -- "ما تظبط ال bio بالمره
+ * يعم يبقي تحت الاسم" -- and the name of a group or a community, which WhatsApp
+ * centres under its picture, went to one side of it.
+ *
+ * So each stands where its own box puts it: in the middle where WhatsApp
+ * centres, and at the interface's side everywhere else. That is what
+ * match-parent means, and it is not inherit: an inherited `start` would ask the
+ * words for the side again. Chromium has it under the prefix only.
+ *
+ * A drawer draws real messages as well (Message info, starred messages), and
+ * rows with a name and a line under it. Those keep their own rules:
+ * msg-container and cell-frame-* are how the two are told apart. A description
+ * is a text and not a line, so its lines keep a side each. A selectable text
+ * has a second word in its data-testid, "pushname-input-read-only
+ * selectable-text", which is why neither name below is asked for whole.
+ */
+const IN_DRAWER = ':is([data-testid="drawer-left"], [data-testid="drawer-right"])';
+const GROUP_CARD = `${BODY}[data-testid~="group-notification-context-card-description"]`;
+const DRAWER_TEXT = `
+${IN_DRAWER} ${BODY}:not(
+  [data-testid="msg-container"] *, [data-testid^="cell-frame-"] *),
+${IN_DRAWER} ${BODY}[data-testid*="-read-only"]:not([data-testid*="description"]) > span,
+${GROUP_CARD},
+${GROUP_CARD} > span {
+  text-align: -webkit-match-parent !important;
 }`;
 
 /*
@@ -1203,7 +1230,8 @@ html {
  */
 const build = ({ fontSize, chatCards }, before) => {
   const rules = [CONVERSATION_SCROLL, DRAWER_MOTION, PANEL_MOUNT, SETTINGS_PANEL, TOOLTIP,
-    ARABIC_CLIP, STORY_REPLY, MESSAGE_BIDI, BUBBLE_MIN, ICON_FIT, RAIL_ANCHOR, SCREEN_CLIP];
+    ARABIC_CLIP, STORY_REPLY, MESSAGE_BIDI, DRAWER_TEXT, BUBBLE_MIN, ICON_FIT, RAIL_ANCHOR,
+    SCREEN_CLIP];
 
   /* Switched off is switched OUT, not overridden: see the note on CHAT_CARDS.
      This is also why the sheet still takes what the last one said -- turning

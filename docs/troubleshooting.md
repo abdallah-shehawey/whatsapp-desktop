@@ -42,12 +42,39 @@ Some Wayland compositors give a black screen share. Set
 Some graphics drivers hang with GPU acceleration. Set
 `[system] hardware-acceleration = false`, then restart the client.
 
+## "Connecting to WhatsApp…" stays up after waking from sleep
+
+When the network goes while WhatsApp is still connecting, WhatsApp keeps waiting
+for an answer that can no longer come, for up to four minutes. The client ends
+such an attempt as soon as the network goes, changes or comes back, and when the
+computer wakes, so WhatsApp makes a new one. **Retry now** in WhatsApp's banner
+does the same by hand.
+
+If it still takes long, quit the client, start it from a terminal with
+`whatsapp-desktop 2>&1 | grep reconnect:`, let the computer sleep and wake, and
+add the lines it prints to your issue.
+
 ## Global shortcuts don't work
 
-If the desktop has already assigned the same key combination to something else,
-the client logs a message at startup and runs without that shortcut. Set a
-different combination in `[shortcuts]`. On Wayland the desktop owns the
-binding, so you can also change it in your desktop's keyboard settings.
+On Wayland they are off until you turn on **Global Shortcuts** in Settings
+(`Ctrl+,`) and confirm the keys in your desktop's dialog. If you confirmed them
+in an earlier version, they stay on. To change a key, use **Change** in the same
+row, or your desktop's keyboard settings.
+
+This needs GNOME 48 or later, KDE Plasma 6 or Hyprland. Other Wayland desktops
+may not offer global shortcuts to programs, and there these work only while an
+X11 window is in front. Settings says so if that is the case.
+
+On X11, if another program already uses the same key combination, the client
+logs a message at startup and runs without that shortcut. Set a different
+combination in `[shortcuts]`.
+
+## A dialog about keyboard shortcuts opens every time the client starts
+
+Versions up to 1.10.33 asked the desktop for the global shortcuts at every
+start. GNOME opened its *Add Keyboard Shortcuts* dialog each time until you
+pressed **Add**, and KDE Plasma opened System Settings. Update the client: it
+now asks only when you turn on **Global Shortcuts** in Settings.
 
 ## Reporting a bug
 

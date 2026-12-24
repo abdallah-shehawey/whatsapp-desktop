@@ -9,16 +9,16 @@
  */
 'use strict';
 
-const { app, BrowserWindow, WebContentsView, Menu, dialog, clipboard, session, shell, nativeTheme, ipcMain, globalShortcut, powerMonitor, screen: electronScreen, desktopCapturer, Notification } = require('electron');
+const { app, BrowserWindow, View, WebContentsView, Menu, dialog, clipboard, session, shell, nativeTheme, systemPreferences, ipcMain, globalShortcut, powerMonitor, screen: electronScreen, desktopCapturer, Notification } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
 
-const { Config, CUSTOM_CSS_PATH, settable } = require('./config.js');
+const { Config, CUSTOM_CSS_PATH, DEFAULTS, settable } = require('./config.js');
 const desktop = require('./desktop.js');
 const style = require('./style.js');
 const { TrayIcon } = require('./tray.js');
-const { createTranslator, pickLocale, supportedLanguage } = require('./i18n');
+const { createTranslator, pickLocale, supportedLanguage, reactionWords, markWords } = require('./i18n');
 const { Banners, askServer: askNotificationServer, sweepAvatars } = require('./notify.js');
 const bidi = require('./bidi.js');
 const { kindOf, pushName, readBody, mediaFromWords } = require('./wording.js');
@@ -36,6 +36,8 @@ const connectionPage = require('./connection.js');
 const restart = require('./relaunch.js');
 const { LockManager } = require('./lock.js');
 const x11 = require('./x11.js');
+const unmaximise = require('./unmaximise.js');
+const curtains = require('./curtain.js');
 const { shortcutKey } = require('./keys.js');
 const portal = require('./portal-keys.js');
 const { Accounts, MAIN, partitionOf, words: accountWords, tagged: accountTag,
@@ -242,6 +244,7 @@ const explicitOzonePlatform = process.argv.some(arg => arg.startsWith('--ozone-p
 const forceX11 = explicitOzonePlatform ? ozonePlatform === 'x11' :
                  config.get('system.force-x11') === true;
 const onWayland = ozonePlatform === 'wayland';
+const onGnome = (process.env.XDG_CURRENT_DESKTOP || '').split(':').includes('GNOME');
 if (forceX11 && ozonePlatform !== 'x11') {
   /* Let go of at once rather than at the relaunch: the wait for XSettings
      below can take seconds at login, and a link followed in those seconds
@@ -259,8 +262,7 @@ if (forceX11 && ozonePlatform !== 'x11') {
   /* GNOME starts XSettings on demand alongside XWayland. Electron 44 reads
      GTK settings early and sticks with Adwaita if the cursor theme is still
      unset. Give GNOME a bounded wait before the replacement process starts. */
-  if (onWayland && process.env.DISPLAY &&
-      process.env.XDG_CURRENT_DESKTOP?.split(':').includes('GNOME')) {
+  if (onWayland && process.env.DISPLAY && onGnome) {
     x11.waitForXSettings().then(ready => {
       if (!ready) console.log('GNOME published no XSettings in time; the cursor theme may fall back to Adwaita');
       switchToX11();
@@ -344,7 +346,8 @@ const shield = new privacy.PrivacyManager(config);
    so `isLocked` can be asked at startup, which is when a client that was locked
    when it was last quit comes back locked. */
 const lock = new LockManager(config);
-let lockWin = null;
+/* What covers the window while it is locked -- see openLock. */
+let lockView = null;
 let quitting = false;
 let badgeShown = -1;
 /* The font stack the page says it wants, which is what gets aliased to the
@@ -418,6 +421,8 @@ const makePage = (account, contents, view) => ({
   /* Chats with something waiting, which is what the rail shows on an account's
      picture -- the same count WhatsApp puts on its own Chats button. */
   waitingChats: 0,
+  /* Chats holding a reaction not seen yet: see wa:store-reactions (issue #31). */
+  unseenReactions: 0,
   lastArrivalAt: 0,
   pageBanners: new Map(),               // page notification id -> the banner raised for it
   /* The conversation on screen and the chats that still have something waiting,
@@ -444,13 +449,10 @@ const makePage = (account, contents, view) => ({
   /* What the page is wearing for the shield -- see applyShield. */
   shieldClasses: null,
   shieldDrawn: false,
-  /* A chat, an invite or a catalogue asked for before the page could take it,
-     and the message a chat link came with -- see openLinkedChat. */
-  pendingChat: null,
+  /* A link WhatsApp does not have yet -- see followLink -- and the message a
+     chat link came with. */
+  pendingLink: null,
   pendingText: '',
-  pendingInvite: '',
-  pendingShop: null,
-  pendingChannel: null,
 });
 
 const pageFor = contents => {
@@ -551,13 +553,137 @@ let openMaximized = false;
    manager had done the maximising -- which is every time, from a double click
    on the title or Super+Up -- so un-maximising a window opened that way went
    back to the whole screen. Cache the window's bounds while it is visible
-   in its normal state. */
+   in its normal state, once it has settled there: some window managers give a
+   window the size of the screen first and say that it is maximised second. And
+   not while one that went up maximised is on its way back, see unmaximise.js. */
 let normalBounds = null;
+const isAtItsOwn = () => win && !win.isDestroyed() && win.isVisible() && !openMaximized && !wayBack.pending() &&
+                         !win.isMaximized() && !win.isMinimized() && !win.isFullScreen();
 const noteNormalBounds = () => {
-  if (!win || win.isDestroyed() || !win.isVisible() || openMaximized ||
-      win.isMaximized() || win.isMinimized() || win.isFullScreen()) return;
-  normalBounds = win.getBounds();
+  if (!isAtItsOwn() || putBack()) return;
+  const now = win.getBounds();
+  if (given && !given.got) given.got = now;
+  normalBounds = asGiven(now);
 };
+
+/* The bounds the window was given by this client, and what they came to once it
+   had settled. On a display scaled to 125, 150 or 175% they are not the same:
+   Chromium rounds a window out to where its pixels and the screen's meet, by up
+   to 6. Read back, written down and given to the next window, those were added
+   again at every start -- measured under KWin at 175%, 900x500 was 919x521 five
+   starts later, and there is no end to it. So a side that is still where the
+   given one came to is taken for the given one. */
+const ROUNDED_BY = 8;
+let given = null;
+const asGiven = now => {
+  if (!given) return now;
+  const { asked, got } = given;
+  if (!got) return { ...now, ...asked };
+  const own = { ...now };
+  for (const side of ['x', 'y', 'width', 'height']) {
+    /* Moved, a window that nobody resized may be one wider: it is rounded from
+       where it starts. */
+    if (Math.abs(asked[side] - got[side]) <= ROUNDED_BY && Math.abs(now[side] - got[side]) <= 1)
+      own[side] = asked[side];
+  }
+  return own;
+};
+
+/*
+ * Where a window was put away is not where mutter leaves it. Taking its frame
+ * off, it puts the window at the top of the frame and not back under the title
+ * bar, so one that was up at 300,220 was down at 300,183, came up there, and
+ * went higher by a title bar at every trip through the tray -- and its place was
+ * written down each time, so a restart did not bring it back. It is given its
+ * place before it goes up.
+ *
+ * And once more, soon after, if it is up a title bar off. Taken down and put up
+ * in one go, as a raise may do, it can be on its way up before mutter has let go
+ * of it: that was 8 of 22 raises on mutter 46. And the same mutter takes a title
+ * bar off the height of a window that was tiled to one half of the screen. Not
+ * for anything else that is different: that is the owner's doing, or the
+ * decision of a window manager that places its windows itself.
+ *
+ * Mutter 51 takes a window down the same way and maps it the other way about:
+ * the place the window has is the one its title bar gets. So there a window that
+ * is left alone comes back where it was, and one that was given its place came
+ * up a title bar lower -- at every trip, and at every start, where it is made at
+ * the place it was left at. Nothing tells the two apart but the first window to
+ * go up: it is put back, and from then on the window is asked for as much higher
+ * as it came up lower.
+ */
+const UP_AGAIN_MS = 100;
+let mapsLower = 0;
+const backToItsPlace = () => {
+  if (!normalBounds || normalBounds.x === undefined) return;
+  const to = { ...normalBounds, y: normalBounds.y - mapsLower };
+  const { x, y } = asGiven(win.getBounds());
+  given = { asked: normalBounds, got: null, askAgain: true };
+  if (x !== to.x || y !== to.y) win.setBounds(to);
+  setTimeout(() => { if (isAtItsOwn()) putBack(); }, UP_AGAIN_MS);
+};
+const putBack = () => {
+  if (!given || given.got || !given.askAgain) return false;
+  const { asked } = given;
+  const now = win.getBounds();
+  if (!isTitleBarOff(now, asked, electronScreen.getDisplayMatching(asked).workArea)) return false;
+  given.askAgain = false;
+  if (isNear(now.height, asked.height)) mapsLower = Math.max(0, mapsLower + now.y - asked.y);
+  debug.trace('window: up at %dx%d at %d,%d, a title bar off its place; put back', now.width, now.height,
+              now.x, now.y);
+  win.setBounds(asked);
+  keepSoon();
+  return true;
+};
+
+/* A title bar higher or lower than it was, or a title bar shorter at the top, and
+   the same in everything else. Lower only where there was room for the title bar
+   above it: with none, it was pushed down from under the top of the screen. */
+const TITLE_BAR_MAX = 80;
+const isNear = (a, b) => Math.abs(a - b) <= ROUNDED_BY;
+const isTitleBarOff = (now, asked, area) => {
+  if (!isNear(now.x, asked.x) || !isNear(now.width, asked.width)) return false;
+  const lower = now.y - asked.y;
+  const shorter = asked.height - now.height;
+  if (!isNear(shorter, 0)) return isNear(shorter, lower) && shorter > 0 && shorter <= TITLE_BAR_MAX;
+  return !isNear(lower, 0) && Math.abs(lower) <= TITLE_BAR_MAX && asked.y - lower >= area.y - ROUNDED_BY;
+};
+
+/* What a window left maximised goes back to, when what is written down for it is
+   the whole screen: the size a new one has, in the middle of the same display. Up
+   to 1.10.33 that is what was written, for any window that opened maximised, and
+   un-maximised it had nowhere smaller to go. Not with remember-size off, where
+   the size is the one the owner wrote. */
+const smallerThanScreen = own => {
+  if (!openMaximized || config.get('window.remember-size') === false) return own;
+  const placed = own.x !== undefined;
+  const { workArea } = placed ? electronScreen.getDisplayMatching(own) : electronScreen.getPrimaryDisplay();
+  if (own.width < workArea.width - ROUNDED_BY || own.height < workArea.height - TITLE_BAR_MAX) return own;
+  const width = DEFAULTS['window.width'];
+  const height = DEFAULTS['window.height'];
+  return placed ? fitMainWindow(centeredBounds(width, height, workArea), workArea) : clampToScreen(width, height);
+};
+
+/* What a window maximised on `display` goes back to: the size and the place it
+   had, or the same place on this display if it had it on another, and the
+   middle of it if it had none. */
+const ownBounds = display => {
+  const own = normalBounds || win.getNormalBounds();
+  const area = display.workArea;
+  if (own.x === undefined || own.y === undefined)
+    return fitMainWindow(centeredBounds(own.width, own.height, area), area);
+  const source = electronScreen.getDisplayMatching(own).workArea;
+  return fitMainWindow({ ...own, x: own.x + area.x - source.x, y: own.y + area.y - source.y }, area);
+};
+
+const wayBack = unmaximise.create({
+  screen: electronScreen,
+  x11,
+  ownBounds,
+  settleSoon: () => keepSoon(),
+  back: () => { noteNormalBounds(); keepWindowState(); },
+  trace: (...args) => debug.trace(...args),
+});
 
 /* Whether the window went down maximised, on X11 -- where the window manager
    forgets a window once it is taken down, and maps it next time as one it has
@@ -567,7 +693,10 @@ let downMaximized = false;
 /* Down, and how it went. Read only off a window that is up: a hidden one has
    nothing left to say about it. */
 const takeDown = () => {
-  if (win.isVisible()) downMaximized = !onWayland && win.isMaximized();
+  if (win.isVisible()) {
+    downMaximized = !onWayland && win.isMaximized();
+    noteNormalBounds();
+  }
   win.hide();
 };
 
@@ -588,8 +717,8 @@ const takeDown = () => {
  * So the window goes up at the size it will be, and once mutter has it up
  * maximised it is told the window's own size -- which it takes as the size to
  * un-maximise to, and draws nothing for. Not through Electron: see src/x11.js.
- * Failing costs only what it would have without it, an un-maximise to the
- * whole screen.
+ * Where that does not work -- KDE, for one -- the window is given its own size
+ * as it leaves maximised, and everywhere its place: see src/unmaximise.js.
  */
 const giveNormalSize = () => {
   if (!normalBounds) return;
@@ -597,7 +726,7 @@ const giveNormalSize = () => {
   const xid = win.getNativeWindowHandle().readUInt32LE(0);
   const width = Math.round(normalBounds.width * scaleFactor);
   const height = Math.round(normalBounds.height * scaleFactor);
-  x11.sizeToUnmaximiseTo(xid, width, height).then(
+  x11.sizeToUnmaximiseTo(xid, width, height, { anywhere: onGnome }).then(
     result => debug.trace('window: %dx%d to un-maximise to: %s', width, height, result),
     error => console.log('window: could not tell the window manager the size to un-maximise to (%s)',
                          error.message));
@@ -616,9 +745,14 @@ const putUpNow = () => {
     openMaximized = false;
     win.maximize();
   } else {
+    if (!maximized && !onWayland) backToItsPlace();
     win.show();
   }
-  if (maximized && !onWayland) giveNormalSize();
+  if (maximized && !onWayland) {
+    given = { asked: normalBounds, got: null };
+    wayBack.wentUp(win);
+    giveNormalSize();
+  }
 };
 
 /*
@@ -684,7 +818,8 @@ const putUp = () => {
    A maximised window is written down as maximised, with the size it had before
    -- not as a window the size of the screen. That is what used to happen: the
    owner's config read 2560x1373, so the client came back covering the screen
-   without being maximised, and un-maximising it had nowhere smaller to go.
+   without being maximised, and un-maximising it had nowhere smaller to go. One
+   on its way out of maximised has no size of its own to write yet.
 
    A window that is not up has no state to write: the one it had when it was
    last up stands. That is the tray, and the case that matters is a client
@@ -703,36 +838,20 @@ let zoomChosen = null;
 const keepWindowState = () => {
   if (!win || win.isDestroyed()) return;
   const state = zoomChosen === null ? {} : { 'view.zoom': zoomChosen };
-  const up = win.isVisible() && !win.isMinimized() && !win.isFullScreen();
+  const maximized = win.isMaximized();
+  const up = win.isVisible() && !win.isMinimized() && !win.isFullScreen() &&
+             (maximized || !wayBack.pending());
   if (config.get('window.remember-size') !== false && up) {
-    const maximized = win.isMaximized();
     const visibleBounds = win.getBounds();
-    const bounds = maximized ? normalBounds || win.getNormalBounds() : visibleBounds;
+    const bounds = maximized ? normalBounds || win.getNormalBounds() : asGiven(visibleBounds);
     state['window.maximized'] = maximized;
     state['window.width'] = bounds.width;
     state['window.height'] = bounds.height;
     if (!onWayland) {
       const display = electronScreen.getDisplayMatching(visibleBounds);
-      let position = bounds;
-      if (maximized) {
-        const area = display.workArea;
-        if (bounds.x === undefined || bounds.y === undefined) {
-          position = fitMainWindow({
-            ...bounds,
-            x: area.x + Math.floor((area.width - bounds.width) / 2),
-            y: area.y + Math.floor((area.height - bounds.height) / 2),
-          }, area);
-        } else {
-          const source = electronScreen.getDisplayMatching(bounds).workArea;
-          position = fitMainWindow({
-            ...bounds,
-            x: bounds.x + area.x - source.x,
-            y: bounds.y + area.y - source.y,
-          }, area);
-        }
-      }
-      state['window.x'] = String(position.x);
-      state['window.y'] = String(position.y);
+      const { x, y } = maximized ? ownBounds(display) : bounds;
+      state['window.x'] = String(x);
+      state['window.y'] = String(y);
       state['window.display-id'] = String(display.id);
     }
   }
@@ -756,7 +875,12 @@ const KEEP_SETTLE_MS = 500;
 let keepTimer = null;
 const keepSoon = () => {
   clearTimeout(keepTimer);
-  keepTimer = setTimeout(() => { keepTimer = null; keepWindowState(); }, KEEP_SETTLE_MS);
+  keepTimer = setTimeout(() => {
+    keepTimer = null;
+    wayBack.settle();
+    noteNormalBounds();
+    keepWindowState();
+  }, KEEP_SETTLE_MS);
 };
 
 /* Raising a window on Wayland is done by taking it down and putting it back up
@@ -771,7 +895,8 @@ let remapping = false;
 const pushFocus = () => {
   if (!win || win.isDestroyed()) return;
   const onScreen = remapping || (win.isVisible() && !win.isMinimized());
-  const active = onScreen && win.isFocused();
+  /* A locked window can have the keyboard, and nobody is reading it. */
+  const active = onScreen && win.isFocused() && !lock.isLocked;
   /* The focus, and whether the compositor is drawing this window at all, which
      is a different question from whether it has the focus and the one the page
      cannot answer for itself. See the visibility section of src/page/inject.js.
@@ -881,6 +1006,19 @@ const raising = { gen: 0, at: 0, took: false };
 let raiseStrategy = '';
 let raiseMeasured = true;
 
+/* Openbox, which is LXQt's window manager, gives the keyboard to a window that
+   comes back from the taskbar, and Chromium takes no notice there: the window
+   stands in front, still minimised as far as anything here knows, and what is
+   typed goes nowhere until it is clicked. So the X server is asked. If the
+   keyboard is with this window, giving it the focus takes it from nobody. */
+const TAKE_KEYBOARD_MS = 100;
+const takeKeyboard = async () => {
+  const unaware = () => win && !win.isDestroyed() && win.isVisible() && !win.isMinimized() && !win.isFocused();
+  if (!unaware()) return;
+  const has = await x11.hasKeyboard(win.getNativeWindowHandle().readUInt32LE(0)).catch(() => false);
+  if (has && unaware()) win.focus();
+};
+
 const traceWindowState = () => {
   /* The raw stream, before anything is made of it: which events the compositor
      actually sends and in what order is the whole question about this window,
@@ -918,7 +1056,10 @@ const traceWindowState = () => {
     cancelShellRaise();
     set({ minimized: true });
   });
-  win.on('restore', () => set(win.isFocused() ? { minimized: false } : {}));
+  win.on('restore', () => {
+    set(win.isFocused() ? { minimized: false } : {});
+    if (!onWayland) setTimeout(takeKeyboard, TAKE_KEYBOARD_MS);
+  });
   /* Having the focus settles the dock: a window in it does not hold the
      keyboard, whatever a `restore` that never arrived implies. */
   win.on('focus', () => {
@@ -1349,15 +1490,30 @@ const desktopAccent = () => {
   return accentFromDesktop;
 };
 
+/* Dark or light, for everything that asks nativeTheme -- and the colour behind
+   the pages, which does not ask: it is what shows while a page loads and along
+   the edge of a window that is being made larger. */
+const wearMode = theme => {
+  nativeTheme.themeSource = themeMode(theme);
+  if (!win || win.isDestroyed()) return;
+  win.setBackgroundColor(pageBackground());
+  for (const page of pages.values()) if (page.view) page.view.setBackgroundColor(pageBackground());
+  paintBehind();
+};
+
+/* And the colour of the window itself, which a larger one is before Chromium has
+   drawn anything in it: see paintBehind in src/x11.js. */
+const paintBehind = () => {
+  if (onWayland) return;
+  x11.paintBehind(win.getNativeWindowHandle().readUInt32LE(0), groundInFront()).catch(error =>
+    console.log('window: could not give it a colour of its own (%s)', error.message));
+};
+
 const setTheme = theme => {
   config.set('view.theme', theme);
   config.save();
-  nativeTheme.themeSource = themeMode(theme);
+  wearMode(theme);
   applyStyle();
-  if (win && !win.isDestroyed()) {
-    win.setBackgroundColor(pageBackground());
-    for (const page of pages.values()) if (page.view) page.view.setBackgroundColor(pageBackground());
-  }
   if (settingsWin && !settingsWin.isDestroyed()) {
     settingsWin.webContents.send('settings:changed', { theme });
   }
@@ -1373,8 +1529,10 @@ const setTheme = theme => {
 
 const setAutostart = enable => {
   autostart.setEnabled(enable);
+  /* What is true now, and not what was asked for: a switch over a file that
+     could not be written goes back. */
   if (settingsWin && !settingsWin.isDestroyed()) {
-    settingsWin.webContents.send('settings:changed', { autostart: enable });
+    settingsWin.webContents.send('settings:changed', { autostart: autostart.isEnabled() });
   }
 };
 
@@ -1410,7 +1568,7 @@ const changeSetting = (key, value) => {
     shield.blurContacts = config.get('privacy.blur-contacts') !== false;
     applyShield();
   }
-  if (key.startsWith('shortcuts.')) wireGlobalKeys();
+  if (key.startsWith('shortcuts.')) wireGlobalKeys({ ask: key === 'shortcuts.global' && value === true });
   if (key.startsWith('behaviour.spellcheck')) for (const ses of allSessions()) applySpellcheck(ses);
   /* The media card is registered on a bus name, and a name is taken or it is
      not -- there is no half of it to change in place, so this is the one switch
@@ -1482,6 +1640,8 @@ const redrawWhenShown = panel => {
 /* The first of the desktop's languages that the client has, not just the first
    -- see pickLocale in src/i18n.js. */
 const desktopLocale = () => pickLocale([...app.getPreferredSystemLanguages(), app.getLocale()]);
+/* What a banner calls the kind of thing that came, in the same language. */
+const inWords = mark => markWords(desktopLocale(), mark);
 const panelArguments = () => [
   `--panel-locale=${supportedLanguage(desktopLocale())}`,
   ...(onWayland ? ['--rounded-panel'] : []),
@@ -1754,8 +1914,9 @@ const fontFaceCss = () => forcingFont()
 /* What the page is drawn with. Lifted out of applyStyle because a call moved
    into a window of its own is a second page of WhatsApp's, and it is this
    client's font it should be drawn in too. `into` keeps what that page was
-   last drawn with: an account's page, or a popup's own record. */
-const styleSheet = into => {
+   last drawn with: an account's page, or a popup's own record. `blur` is what
+   covers it. */
+const styleSheet = (into, blur = shield.isBlurred() ? privacy.PRIVACY_CSS : '') => {
   const wanted = {
     fontSize: config.get('view.font-size'),
     chatCards: !!config.get('view.chat-cards'),
@@ -1774,13 +1935,13 @@ const styleSheet = into => {
      *
      * They used to live in the sheet permanently, with a class on <body>
      * switching them on, so that Ctrl+Alt+P took effect in the frame it was
-     * pressed. That is wrong, and measurably so: several of these selectors end
-     * in `div:has(> span[title])`, and Chromium matches right to left -- so the
-     * :has() is evaluated against every div on the page on every style recalc,
-     * whether or not the ancestor `body.wa-privacy-active` is there to make the
-     * rule apply. On a chat list that redraws constantly that is 3.5x the
-     * style cost of the same page without them, bought for a feature that is
-     * switched off. See tools/test-privacy.js.
+     * pressed. That is wrong, and measurably so: Chromium matches right to
+     * left, so each of them is tried on every name and picture on the page on
+     * every style recalc, whether or not `body.wa-privacy-active` is there at
+     * the far end to make the rule apply. With the :has() some of them had
+     * then, on a chat list that redraws constantly, that was 3.5x the style
+     * cost of the same page without them, bought for a feature that is
+     * switched off.
      *
      * Now the sheet is redrawn when the shield turns on or off. The class still
      * goes on first, so the page is never left half-covered.
@@ -1790,7 +1951,7 @@ const styleSheet = into => {
        its elements -- which is why this one can sit in the sheet permanently
        and the blur above cannot. */
     themes.getWebThemeCss(config.get('view.theme') || 'system', desktopAccent()),
-    shield.isBlurred() ? privacy.PRIVACY_CSS : '',
+    blur,
     /* Last, so an owner who has written a rule gets it -- including over the
        font and the blur above. Read from disk on every draw rather than cached,
        because the file changing is the one thing that has to be picked up, and
@@ -2013,6 +2174,12 @@ const pagePreferences = () => {
        and Chromium blocks audio from a page the user has not interacted with
        yet -- which a window sitting in the tray never has. */
     autoplayPolicy: 'no-user-gesture-required',
+    /* A page takes the keyboard by loading, on screen or not. With two
+       accounts, nothing typed after a start or an outage reached the one in
+       front until the window was clicked: the one behind it, loading last, had
+       the keyboard. It is given here instead, to the page that comes forward --
+       see focusFront. */
+    focusOnNavigation: false,
     /* Chromium picks its default families from fontconfig, which answers with
        the system default rather than the font chosen for the desktop. The user
        stylesheet is what actually draws the page, but these decide what
@@ -2030,6 +2197,29 @@ const pagePreferences = () => {
 
 const pageBackground = () => (nativeTheme.shouldUseDarkColors ? '#0b141a' : '#ffffff');
 
+/* And what most of a page is once WhatsApp is up in it: the palette's ground, or
+   WhatsApp's own. */
+const pageGround = () => {
+  const { theme } = themes.markFor(config.get('view.theme'));
+  if (theme) return themes.THEMES[theme].bg;
+  return nativeTheme.shouldUseDarkColors ? '#161717' : '#ffffff';
+};
+
+const groundInFront = () => (lockView ? lockGround() : pageGround());
+
+/* What hides the page while the window jumps to another size, as it does when it
+   is maximised: see src/curtain.js. */
+const curtain = curtains.create({
+  View,
+  front: () => {
+    const contents = inFront();
+    return contents && !contents.isDestroyed() ? { contents, ground: groundInFront() } : null;
+  },
+  wanted: () => curtains.fadesOn() && !systemPreferences.getAnimationSettings().prefersReducedMotion,
+  still: () => paintBehind(),
+  trace: (...args) => debug.trace(...args),
+});
+
 /* A page's way back from a failed or half-finished load. Each account has its
    own: the network is one network, but a WhatsApp that came up half-loaded
    came up half-loaded in one page and not in the others. */
@@ -2043,13 +2233,11 @@ const attachConnection = page => {
        start lost -- which any answer from it says. A 4xx is still WhatsApp
        answering: a HEAD without a browser's headers gets a 400. Only a server
        in trouble is worth waiting out. */
-    probe: async (signal, target = WHATSAPP_URL) => {
-      const response = await ses.fetch(target, {
-        method: 'HEAD', cache: 'no-store',
-        signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
-      });
-      return response.status < 500;
-    },
+    probe: async (signal, target = WHATSAPP_URL) =>
+      await connectionPage.ask(ses, target, signal, AbortSignal.timeout(10000)) < 500,
+    /* The request that goes along with WhatsApp's own attempt to connect. No
+       limit on this one: it is there to be dropped with the network. */
+    beside: () => connectionPage.ask(ses, WHATSAPP_URL),
   });
   /* What the boot watch in connection.js reads: requests of this page's own
      that never got an answer, and the ones that later did. Electron keeps one
@@ -2071,7 +2259,8 @@ const createWindow = () => {
   const height = config.get('window.height');
   const restored = restoredPlacement('window', width, height, fitMainWindow);
   openMaximized = config.get('window.maximized') === true;
-  normalBounds = restored || clampToScreen(width, height);
+  normalBounds = smallerThanScreen(restored || clampToScreen(width, height));
+  given = { asked: normalBounds, got: null };
   const made = madeBounds(openMaximized, normalBounds, restored);
 
   win = new BrowserWindow({
@@ -2097,6 +2286,11 @@ const createWindow = () => {
      account. */
   const retryAll = () => { for (const one of pages.values()) if (one.connection) one.connection.retryNow(); };
   powerMonitor.on('resume', retryAll);
+  /* And a WhatsApp that did load is told, so that it gives up a connection it was
+     still making when the machine slept -- see src/page/reconnect.js (issue #32). */
+  powerMonitor.on('resume', () => {
+    for (const one of pages.values()) if (alive(one)) one.contents.send('wa:woke');
+  });
   win.on('show', retryAll);
 
   /* ------------------------------------------------------ closing and hiding */
@@ -2112,10 +2306,10 @@ const createWindow = () => {
     }
   });
 
-  for (const event of ['move', 'resize', 'unmaximize']) {
-    win.on(event, () => { noteNormalBounds(); keepSoon(); });
+  for (const event of ['show', 'restore', 'move', 'resize', 'maximize', 'unmaximize']) {
+    win.on(event, keepSoon);
   }
-  win.on('maximize', keepSoon);
+  win.on('unmaximize', wayBack.left);
 
   win.on('minimize', event => {
     if (config.get('behaviour.minimize-to-tray')) {
@@ -2135,9 +2329,14 @@ const createWindow = () => {
   /* And when the client area changes without the window saying so -- the
      title bar a compositor adds after a maximise. See layoutViews. */
   win.contentView.on('bounds-changed', layoutViews);
-  /* And the keyboard goes back to the account on screen when the window comes
-     back, rather than to the window's own page underneath it. */
-  win.on('focus', () => { if (shown && shown.view && alive(shown)) shown.contents.focus(); });
+  /* After them, because what it waits for is a page at the size it was given. */
+  curtain.hangIn(win);
+  win.on('resize', curtain.resized);
+  win.contentView.on('bounds-changed', curtain.resized);
+  win.on('show', paintBehind);
+  /* And the keyboard goes back to the lock, or to the account on screen, when
+     the window comes back, rather than to the window's own page underneath. */
+  win.on('focus', () => { if (lockView || (shown && shown.view)) focusFront(); });
 
   traceWindowState();
 
@@ -2152,12 +2351,24 @@ const createWindow = () => {
 
 /* ------------------------------------------------------------- the page */
 
+/* The pointer crossing the window on its way to another is nobody using this
+   one. */
+const CROSSING = new Set(['mouseMove', 'mouseEnter', 'mouseLeave']);
+
 /* Everything a page of WhatsApp's needs from this process, whichever account it
    is signed in to. */
 const wirePage = page => {
   const contents = page.contents;
 
+  /* Reading is using it too, and may be nothing but the wheel. */
+  contents.on('input-event', (event, input) => {
+    if (!CROSSING.has(input.type) || (win && !win.isDestroyed() && win.isFocused())) lock.recordActivity();
+  });
+
   contents.on('before-input-event', (event, input) => {
+    /* Behind the lock no key is meant for WhatsApp, and least of all a passcode
+       that ends in Enter with a chat open. */
+    if (lock.isLocked) { event.preventDefault(); focusFront(); return; }
     if (input.type === 'keyDown') lock.recordActivity();
     /* Every key here is read through shortcutKey, so it is the same key on the
        Arabic layout -- where these type و, ح and م -- as on a Latin one. */
@@ -2166,46 +2377,19 @@ const wirePage = page => {
       openSettings();
       return;
     }
-    if (input.type === 'keyDown' && input.control && input.alt && !input.shift &&
-        shortcutKey(input) === 'p') {
-      event.preventDefault();
-      toggleShield();
-      return;
-    }
-    /* Lock now, rather than waiting out the idle timer -- which is the half of
-       a passcode that gets used, because the moment you want it is the moment
-       you are standing up. Does nothing without one set. */
-    if (input.type === 'keyDown' && input.control && input.alt && !input.shift &&
-        shortcutKey(input) === 'l') {
-      event.preventDefault();
-      if (!lockApp('Ctrl+Alt+L')) console.log('lock: no passcode set, so nothing to lock');
-    }
+    onPrivacyKey(event, input);
   });
 
   contents.on('did-finish-load', async () => {
     if (whatsNewPage === page) whatsNewPage = null;
     /* Not the local page, and not Chromium's error page either: that one finishes
-       loading too, under WhatsApp's address. Pending chats and invites wait for
-       WhatsApp, and so do the styles, the zoom and background throttling. */
+       loading too, under WhatsApp's address. A link waits for WhatsApp, and so
+       do the styles, the zoom and background throttling. */
     if (!page.connection || !page.connection.isWhatsApp()) return;
     contents.setBackgroundThrottling(false);
     page.loadedAt = Date.now();
-    if (page.pendingChat) {
-      contents.send('wa:open-link', { phone: page.pendingChat.phone, wantsText: !!page.pendingChat.text });
-      page.pendingChat = null;
-    }
-    if (page.pendingInvite) {
-      contents.send('wa:open-invite', { code: page.pendingInvite });
-      page.pendingInvite = '';
-    }
-    if (page.pendingShop) {
-      contents.send('wa:open-shop', page.pendingShop);
-      page.pendingShop = null;
-    }
-    if (page.pendingChannel) {
-      contents.send('wa:open-channel', page.pendingChannel);
-      page.pendingChannel = null;
-    }
+    if (page.pendingLink) page.pendingLink.told = false;
+    handLink(page);
     /* The rail first: it is the one thing on this page the owner may be about
        to reach for, and it costs nothing to draw. */
     sendAccounts(page);
@@ -2246,12 +2430,20 @@ const wirePage = page => {
   });
 
   contents.on('did-stop-loading', () => {
+    /* A link in the page is followed from inside the navigation it started, and
+       that navigation is refused rather than finished: this is where it ends. */
+    if (listening(page)) handLink(page);
     if (page === shown && win && !win.isDestroyed()) offerWhatsNew(windowOnScreen() && win.isFocused());
   });
 
   contents.on('page-title-updated', (event, title) => {
     event.preventDefault();
     onTitle(page, title);
+  });
+
+  /* WhatsApp loads its page again to sign out, and says so in the address. */
+  contents.on('did-navigate', (event, url) => {
+    if (/^https:\/\/web\.whatsapp\.com\/[^#]*[?&]post_logout=1(?:[&#]|$)/.test(url)) accountSignedOut(page);
   });
 
   /* Links open in the desktop's browser. Anything that is not WhatsApp itself is
@@ -2370,6 +2562,40 @@ const shopURL = shop => {
 };
 
 /*
+ * A link, followed: said to the page, or held until there is a page to say it to.
+ *
+ * A message sent to a window that is still loading, or that is showing the
+ * connection page, is sent to nobody. That used to be asked once, of the first
+ * page this client ever loaded, so a chat link or a group invite followed after
+ * a Ctrl+R or while the network was down raised the window and did nothing else.
+ *
+ * One link is held and not a list: whoever follows two while they wait is on
+ * their way to the second. The page waits from there for WhatsApp's own modules,
+ * which take a few seconds more.
+ *
+ * And it is held until the page says WhatsApp has it, because those are seconds
+ * in which the page can be loaded again: by src/connection.js when the network
+ * drops one of WhatsApp's own scripts, by WhatsApp for a new version of itself,
+ * by a Ctrl+R. The link went with the page that had been told. Each page that
+ * comes up is told once.
+ */
+const listening = page => !!page.loadedAt && !page.contents.isLoadingMainFrame() &&
+  page.connection.isWhatsApp();
+
+const handLink = page => {
+  const link = page.pendingLink;
+  if (!link || link.told) return;
+  link.told = true;
+  page.contents.send(link.channel, link.what);
+};
+
+const followLink = (page, channel, what) => {
+  page.pendingLink = { channel, what, told: false };
+  if (listening(page)) handLink(page);
+  else debug.trace('link: held until the page has loaded');
+};
+
+/*
  * A chat, opened by phone number rather than by clicking a row in the list --
  * which is the only way to reach somebody who is not in it yet.
  *
@@ -2385,13 +2611,8 @@ const openLinkedChat = (chat, why) => {
   console.log('opening a chat with +%s%s (%s)', chat.phone,
               chat.text ? ' with a message ready to send' : '', why);
   showWindow('a link to a chat');
-  /* A link that started this client arrives before there is a page to tell, and
-     a send into a window still loading is a send into nothing. It is held and
-     handed over by did-finish-load; the page waits from there for WhatsApp's own
-     modules, which take a few seconds more. */
   page.pendingText = chat.text || '';
-  if (page.loadedAt) page.contents.send('wa:open-link', { phone: chat.phone, wantsText: !!page.pendingText });
-  else page.pendingChat = chat;
+  followLink(page, 'wa:open-link', { phone: chat.phone, wantsText: !!page.pendingText });
 };
 
 /*
@@ -2413,11 +2634,7 @@ const openGroupInvite = (code, why) => {
   if (!code || !win || win.isDestroyed() || !alive(page)) return;
   console.log('opening a group invite (%s)', why);
   showWindow('a group invite');
-  /* An invite that started this client arrives before there is a page to tell;
-     did-finish-load hands it over, and the page waits from there for WhatsApp's
-     own modules. */
-  if (page.loadedAt) page.contents.send('wa:open-invite', { code });
-  else page.pendingInvite = code;
+  followLink(page, 'wa:open-invite', { code });
 };
 
 /*
@@ -2438,12 +2655,7 @@ const openShop = (shop, why) => {
   if (what.product) console.log('opening a product in +%s\'s catalogue (%s)', what.owner, why);
   else console.log('opening +%s\'s catalogue (%s)', what.catalog, why);
   showWindow('a link to a catalogue');
-  /* This also runs while intercepting and cancelling a navigation. Dispatch
-     to the existing document once it has loaded WhatsApp. */
-  if (page.loadedAt && page.connection.isWhatsApp()) {
-    page.pendingShop = null;
-    page.contents.send('wa:open-shop', what);
-  } else page.pendingShop = what;
+  followLink(page, 'wa:open-shop', what);
 };
 
 /*
@@ -2463,10 +2675,7 @@ const openChannel = (link, why) => {
   const what = link.post ? { channel: link.channel, post: link.post } : { channel: link.channel };
   console.log('opening a channel%s (%s)', what.post ? ' at one of its posts' : '', why);
   showWindow('a link to a channel');
-  if (page.loadedAt && !page.contents.isLoadingMainFrame() && page.connection.isWhatsApp()) {
-    page.pendingChannel = null;
-    page.contents.send('wa:open-channel', what);
-  } else page.pendingChannel = what;
+  followLink(page, 'wa:open-channel', what);
 };
 
 /* WhatsApp's own page for a channel link, built here from parts that are
@@ -2495,8 +2704,8 @@ const openLink = (link, why) => {
    "Move to new window". It comes through window.open on the client's own origin,
    so it is allowed -- and then it is this client's window to dress, because
    Chromium's default is an untitled box with Electron's icon and the wrong
-   font. */
-const popups = new Set();
+   font. Each with what it is drawn with and how it is covered. */
+const popups = new Map();
 
 const popupOptions = features => {
   const family = uiFont();
@@ -2552,6 +2761,7 @@ const popupOptions = features => {
  * was no way to see what it wanted instead.
  */
 const showContextMenu = (contents, params) => {
+  const t = createTranslator(desktopLocale());
   const flags = params.editFlags || {};
   const template = [];
   const rule = () => { if (template.length) template.push({ type: 'separator' }); };
@@ -2562,9 +2772,9 @@ const showContextMenu = (contents, params) => {
     for (const word of params.dictionarySuggestions || [])
       template.push({ label: word, click: () => contents.replaceMisspelling(word) });
     if (!(params.dictionarySuggestions || []).length)
-      template.push({ label: 'No spelling suggestions', enabled: false });
+      template.push({ label: t('No spelling suggestions'), enabled: false });
     template.push({
-      label: 'Add to dictionary',
+      label: t('Add to dictionary'),
       click: () => contents.session.addWordToSpellCheckerDictionary(params.misspelledWord),
     });
   }
@@ -2572,21 +2782,23 @@ const showContextMenu = (contents, params) => {
   if (params.isEditable) {
     rule();
     template.push(
-      { role: 'undo', enabled: !!flags.canUndo },
-      { role: 'redo', enabled: !!flags.canRedo },
+      /* Named here, because Electron's own names for its roles are English on
+         every desktop. */
+      { role: 'undo', label: t('Undo'), enabled: !!flags.canUndo },
+      { role: 'redo', label: t('Redo'), enabled: !!flags.canRedo },
       { type: 'separator' },
-      { role: 'cut', enabled: !!flags.canCut },
-      { role: 'copy', enabled: !!flags.canCopy },
-      { role: 'paste', enabled: !!flags.canPaste },
+      { role: 'cut', label: t('Cut'), enabled: !!flags.canCut },
+      { role: 'copy', label: t('Copy'), enabled: !!flags.canCopy },
+      { role: 'paste', label: t('Paste'), enabled: !!flags.canPaste },
       /* WhatsApp's composer is a rich-text editor and a paste carries the
          formatting of wherever it came from. */
-      { role: 'pasteAndMatchStyle', enabled: !!flags.canPaste },
-      { role: 'delete', enabled: !!flags.canDelete },
-      { role: 'selectAll' },
+      { role: 'pasteAndMatchStyle', label: t('Paste and Match Style'), enabled: !!flags.canPaste },
+      { role: 'delete', label: t('Delete'), enabled: !!flags.canDelete },
+      { role: 'selectAll', label: t('Select All') },
     );
   } else if (params.selectionText) {
     rule();
-    template.push({ role: 'copy' }, { role: 'selectAll' });
+    template.push({ role: 'copy', label: t('Copy') }, { role: 'selectAll', label: t('Select All') });
   }
 
   /* A link, and an image, on the pages a chat opens in a window of its own --
@@ -2597,20 +2809,20 @@ const showContextMenu = (contents, params) => {
     rule();
     template.push(
       /* Through the same gate as a click on the link: see browsable. */
-      { label: 'Open link in browser', enabled: browsable(params.linkURL),
+      { label: t('Open link in browser'), enabled: browsable(params.linkURL),
         click: () => shell.openExternal(params.linkURL).catch(() => {}) },
-      { label: 'Copy link', click: () => clipboard.writeText(params.linkURL) },
+      { label: t('Copy link'), click: () => clipboard.writeText(params.linkURL) },
     );
   }
   if (params.mediaType === 'image') {
     rule();
-    template.push({ label: 'Copy image', click: () => contents.copyImageAt(params.x, params.y) });
+    template.push({ label: t('Copy image'), click: () => contents.copyImageAt(params.x, params.y) });
   }
 
   /* Last, and always: the devtools are a documented Ctrl+Shift+I in this
      client, and a menu that can point at the element is the other half of it. */
   rule();
-  template.push({ label: 'Inspect', click: () => contents.inspectElement(params.x, params.y) });
+  template.push({ label: t('Inspect'), click: () => contents.inspectElement(params.x, params.y) });
 
   /* A native menu is drawn by the toolkit and never appears in a capturePage,
      so what it says is only ever readable from here. */
@@ -2621,26 +2833,33 @@ const showContextMenu = (contents, params) => {
 };
 
 const adoptPopup = popup => {
-  popups.add(popup);
+  /* A sheet of its own to keep track of: what the account's page was last drawn
+     with says nothing about this window. */
+  const drawn = { drawnWith: null, marks: '' };
+  popups.set(popup, drawn);
   popup.on('closed', () => {
     popups.delete(popup);
     debug.trace('popup: closed, %d left', popups.size);
   });
   popup.on('close', () => debug.trace('popup: asked to close'));
+  /* WhatsApp names the group in the title of a group's call. */
+  popup.on('page-title-updated', event => { if (coversNames(drawn)) event.preventDefault(); });
 
   const contents = popup.webContents;
 
   contents.on('context-menu', (event, params) => showContextMenu(contents, params));
 
-  /* A sheet of its own to keep track of: what the account's page was last drawn
-     with says nothing about this window. */
-  const drawn = { drawnWith: null };
   contents.on('did-finish-load', async () => {
     debug.trace('popup: loaded %s', contents.getURL());
     contents.setZoomFactor(Number(config.get('view.zoom')) || 1);
-    const css = styleSheet(drawn);
+    /* With the rules for the blur in it from the start: there is next to nothing
+       in this window to try them on. */
+    const css = styleSheet(drawn, privacy.CALL_CSS);
     if (css) await contents.insertCSS(css, { cssOrigin: 'user' }).catch(() => {});
     contents.send('wa:font-faces', fontFaceCss());
+    /* No mark is on a page that has just been loaded. */
+    drawn.marks = '';
+    coverPopup(popup);
   });
 
   /* Whatever this window opens in turn is a link, not a call. */
@@ -2669,7 +2888,7 @@ const adoptPopup = popup => {
  * `page` is the account's page the key was pressed in. Reload and the devtools
  * are that page's; the zoom is every account's, because it is one setting. */
 const onKey = (page, event, input) => {
-  if (input.type !== 'keyDown' || !win || !alive(page)) return;
+  if (input.type !== 'keyDown' || lock.isLocked || !win || !alive(page)) return;
   const ctrl = input.control || input.meta;
   const key = shortcutKey(input);
 
@@ -2694,20 +2913,42 @@ const onKey = (page, event, input) => {
   else if (ctrl && key === '0') choose(1);
 };
 
+/* The two for a screen that somebody else is about to see, from whichever window
+   has the keyboard. */
+const onPrivacyKey = (event, input) => {
+  if (input.type !== 'keyDown' || !input.control || !input.alt || input.shift) return;
+  const key = shortcutKey(input);
+  if (key === 'p') {
+    event.preventDefault();
+    toggleShield();
+  }
+  /* Lock now, rather than waiting out the idle timer -- which is the half of
+     a passcode that gets used, because the moment you want it is the moment
+     you are standing up. Does nothing without one set. */
+  if (key === 'l') {
+    event.preventDefault();
+    if (!lockApp('Ctrl+Alt+L')) console.log('lock: no passcode set, so nothing to lock');
+  }
+};
+
 /* A call window answers to fewer keys than the client does, and reload is not
    among them: the call itself lives in the window that opened this one, so a
    popped-out call reloaded is an empty window with no way back to it. */
 const onPopupKey = (popup, event, input) => {
-  if (input.type !== 'keyDown' || popup.isDestroyed()) return;
+  if (popup.isDestroyed()) return;
   const ctrl = input.control || input.meta;
-  const key = shortcutKey(input);
+  const key = input.type === 'keyDown' ? shortcutKey(input) : '';
 
   if (ctrl && key === 'q') { event.preventDefault(); quit(); return; }
   if (ctrl && key === 'w') { event.preventDefault(); popup.close(); return; }
+  /* WhatsApp can have the chat beside the call, with a field to write in. */
+  if (lock.isLocked) { event.preventDefault(); return; }
   if (ctrl && input.shift && key === 'i') {
     event.preventDefault();
     popup.webContents.toggleDevTools();
+    return;
   }
+  onPrivacyKey(event, input);
 };
 
 /* ---------------------------------------------------------- notifications */
@@ -2776,7 +3017,7 @@ const playTone = page => {
 /* Whether the owner is looking at this page: the window up and in front, and
    this the account in it. */
 const lookingAt = page => !!win && !win.isDestroyed() && page === shown &&
-  win.isVisible() && !win.isMinimized() && win.isFocused();
+  win.isVisible() && !win.isMinimized() && win.isFocused() && !lock.isLocked;
 
 /* The banners for the conversation on screen, taken down at once.
 
@@ -2798,11 +3039,11 @@ const withdrawOpen = (page = shown) => {
 /* The ringing, taken down because the owner is here. Deliberately not keyed on
    the chat: the call is being dealt with in the client whether or not its
    conversation is the one on screen. */
-const withdrawRinging = (page = shown) => {
+const withdrawRinging = (page = shown, why = 'the client is open') => {
   if (!banners || !page || !page.ringing.size) return;
   for (const id of [...page.ringing]) {
     page.ringing.delete(id);
-    if (banners.closeMessage(tagged(page, id))) console.log('withdrew the ringing: the client is open');
+    if (banners.closeMessage(tagged(page, id))) console.log('withdrew the ringing: %s', why);
   }
 };
 
@@ -2876,12 +3117,13 @@ const storeActive = (page, chatId) => {
    events above are the whole story while the client is listening; this is for
    the spell where it was not -- a laptop out of suspend, a socket that dropped
    and came back -- where the only thing that can be trusted is the answer now.
-   Only this page's banners: the other accounts answer for their own. */
+   A chat it does not name is one WhatsApp has not put up yet, and its banners
+   stay. Only this page's banners: the other accounts answer for their own. */
 const storeUnread = (page, map) => {
   if (!banners || !map || typeof map !== 'object') return;
   for (const key of banners.keys()) {
     const chat = chatOfKey(page, key);
-    if (chat !== null) storeRead(page, chat, Number(map[chat]) || 0);
+    if (chat !== null && Object.hasOwn(map, chat)) storeRead(page, chat, Number(map[chat]) || 0);
   }
 };
 
@@ -2969,7 +3211,7 @@ const describeThenNotify = page => setTimeout(async () => {
     key: tagged(page, chat),
     title: bannerTitle(page, chat),
     body: bidi.line(sender, message),
-    redacted: kindOf(message),
+    redacted: inWords(kindOf(message)),
     icon: avatar,
     /* A banner is a message, and clicking one is asking to read it. The banners
        WhatsApp Web raises have always done this -- the click goes back to the
@@ -3063,12 +3305,16 @@ const onTitle = (page, title) => {
 let railCounts = '';
 const refreshUnread = () => {
   let total = 0;
+  let reactions = 0;
   const counts = {};
   for (const page of pages.values()) {
     total += page.unreadMessages === null ? page.unreadChats : page.unreadMessages;
+    reactions += page.unseenReactions || 0;
     counts[page.id] = page.waitingChats;
   }
-  if (tray) tray.setAttention(total > 0);
+  /* A reaction not seen yet marks the tray too, but adds nothing to the count:
+     it is not an unread message (issue #31). */
+  if (tray) tray.setAttention(total > 0 ? true : reactions > 0 ? 'reactions' : false);
   setBadge(total);
   const said = JSON.stringify(counts);
   if (said === railCounts) return;
@@ -3101,85 +3347,92 @@ const setBadge = count => {
  * out -- see redacting() in src/notify.js, which is the half a lock over the
  * window alone would leave wide open.
  *
- * The window it puts up is modal and a child of the main one, so the desktop
- * keeps it on top and in front of its parent. It is drawn at the parent's size
- * and follows it, because a lock screen smaller than the window it is covering
- * is not covering it.
+ * The cover is a page of its own over every account's, in the client's one
+ * window. It was a window of its own in front of that one, which left the
+ * desktop with two to keep together. KDE and Openbox gave the keyboard to the
+ * one behind whenever the client was opened, so a passcode typed at the lock
+ * went nowhere until the lock was clicked; and a client that was in the tray, or
+ * was put there while it was locked, had its lock out on the desktop with
+ * nothing under it.
  */
+/* Every word src/lock.html has in it. */
+const LOCK_WORDS = [
+  'WhatsApp Locked', 'Enter passcode to unlock', 'Unlock', 'Incorrect passcode',
+  'Too many failed attempts. Try again in {{seconds}}s.', 'Unlock failed',
+];
+const lockGround = () => (nativeTheme.shouldUseDarkColors ? '#111b21' : '#f0f2f5');
 const openLock = () => {
   offerWhatsNew(false);
-  if (lockWin && !lockWin.isDestroyed()) { lockWin.focus(); return lockWin; }
-  if (!win || win.isDestroyed()) return null;
+  if (lockView || !win || win.isDestroyed()) return;
 
-  const bounds = win.getBounds();
-  lockWin = new BrowserWindow({
-    parent: win,
-    modal: true,
-    x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height,
-    frame: false,
-    /* Square, like the window it covers: Electron 43 began rounding frameless
-       windows on Linux, which would leave the conversation showing at the
-       corners of the lock. */
-    roundedCorners: false,
-    resizable: false,
-    movable: false,
-    alwaysOnTop: true,
-    backgroundColor: '#111b21',
+  const t = createTranslator(desktopLocale());
+  const dark = nativeTheme.shouldUseDarkColors;
+  lockView = new WebContentsView({
     webPreferences: {
       preload: path.join(__dirname, 'lock-preload.js'),
-      /* Sandboxed, unlike the other windows: see src/lock-preload.js, which
-         can therefore require nothing but 'electron' and is told the brand. */
-      additionalArguments: ['--brand-name=' + brand.name],
+      /* Sandboxed, unlike the client's other pages. Its preload can therefore
+         require nothing but 'electron', and what the page has to say is told to
+         it here instead of being looked up there. */
+      additionalArguments: ['--lock-page=' + encodeURIComponent(JSON.stringify({
+        language: supportedLanguage(desktopLocale()),
+        theme: dark ? 'dark' : 'light',
+        brand: brand.name,
+        words: Object.fromEntries(LOCK_WORDS.map(words => [words, t(words)])),
+      }))],
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
     },
   });
-  lockWin.loadFile(path.join(__dirname, 'lock.html'));
-  lockWin.on('closed', () => { lockWin = null; });
-
-  /* The parent can still be moved and resized by the compositor -- tiled by a
-     keybinding, moved to another output -- and the cover has to go with it, or
-     it stops being a cover. */
-  const follow = () => {
-    if (!lockWin || lockWin.isDestroyed() || !win || win.isDestroyed()) return;
-    lockWin.setBounds(win.getBounds());
-  };
-  win.on('move', follow);
-  win.on('resize', follow);
-  lockWin.on('closed', () => {
-    if (win && !win.isDestroyed()) {
-      win.removeListener('move', follow);
-      win.removeListener('resize', follow);
-    }
+  /* The page's own background, so that this covers from its first frame, before
+     the page has drawn one. */
+  lockView.setBackgroundColor(lockGround());
+  const { webContents: contents } = lockView;
+  contents.on('before-input-event', (event, input) => {
+    const key = input.type === 'keyDown' && (input.control || input.meta) ? shortcutKey(input) : '';
+    if (key === 'q') { event.preventDefault(); quit(); }
+    if (key === 'w') { event.preventDefault(); win.close(); }
   });
-
-  return lockWin;
+  contents.loadFile(path.join(__dirname, 'lock.html')).catch(() => {});
+  win.contentView.addChildView(lockView);
+  layoutViews();
+  if (win.isFocused()) focusFront();
+  pushFocus();
+  coverPopups();
 };
 
 const lockApp = why => {
-  if (!lock.hasPasscode()) return false;
   if (lock.isLocked) return true;
-  lock.lock();
+  if (!lock.lock()) return false;
   openLock();
   console.log('lock: covered (%s)', why);
   return true;
 };
 
 const unlockApp = () => {
-  if (lockWin && !lockWin.isDestroyed()) lockWin.destroy();
-  lockWin = null;
+  const view = lockView;
+  lockView = null;
+  if (win && !win.isDestroyed()) {
+    if (view) win.contentView.removeChildView(view);
+    if (win.isFocused()) focusFront();
+  }
+  if (view && !view.webContents.isDestroyed()) view.webContents.close();
   lock.recordActivity();
   pushFocus();
+  coverPopups();
   console.log('lock: open');
 };
 
 /* Every half minute, which is as often as a fifteen-minute timeout needs
    asking. The activity it measures is the window's own -- see recordActivity --
    and not the machine's: a client left alone while its owner works in another
-   window is exactly the case this is for. */
+   window is exactly the case this is for. A call, or anything else that plays,
+   is not a client left alone. */
 const startLockTimer = () => {
   setInterval(() => {
+    const playing = [...[...pages.values()].filter(alive).map(page => page.contents),
+                     ...[...popups.keys()].map(popup => popup.webContents)];
+    if (playing.some(contents => contents.isCurrentlyAudible())) lock.recordActivity();
     if (lock.checkIdleTimeout()) {
       openLock();
       console.log('lock: covered (nothing has happened for %d minutes)',
@@ -3191,12 +3444,8 @@ const startLockTimer = () => {
      away from the machine, which is the moment this is most worth doing and the
      one a timeout would get to minutes late. */
   if (config.get('lock.on-system-lock') !== false) {
-    try {
-      powerMonitor.on('lock-screen', () => lockApp('the desktop locked'));
-      powerMonitor.on('suspend', () => lockApp('the machine suspended'));
-    } catch (err) {
-      console.warn('lock: cannot follow the desktop\'s own lock (%s)', err.message);
-    }
+    desktop.whenLocked(() => lockApp('the desktop locked'));
+    powerMonitor.on('suspend', () => lockApp('the machine suspended'));
   }
 };
 
@@ -3274,81 +3523,127 @@ const applySpellcheck = ses => {
  *
  * On a Wayland session the keys are asked of the desktop's portal instead --
  * see src/portal-keys.js for why a grab cannot work there, through XWayland or
- * not. The desktop asks the user once which keys they go on, and from then on
- * owns them: a key changed in the config afterwards opens the desktop's own
- * dialog, because that is where the binding lives. No portal for it, and the
- * keys are grabbed from X as before.
+ * not. The desktop asks the user which keys they go on, and owns them from then
+ * on. It is only asked from the switch in Settings: opened by itself, that
+ * question came back at every start for whoever had not said yes to it. No portal
+ * for it, or Plasma 5's that takes none, and the keys are grabbed from X as
+ * before.
  */
-const portalKeys = portal.waylandSession()
-  ? portal.create({ appId: APP_ID, log: line => console.log('%s', line) })
+const portalKeys = portal.waylandSession() && portal.desktopOf() !== 'Plasma 5'
+  ? portal.create({ appId: APP_ID, file: path.join(app.getPath('userData'), 'global-keys.json'),
+                    parent: () => {
+                      const from = settingsWin && !settingsWin.isDestroyed() ? settingsWin : win;
+                      return !onWayland && from && !from.isDestroyed() && from.isVisible()
+                        ? `x11:${from.getNativeWindowHandle().readUInt32LE(0).toString(16)}` : '';
+                    },
+                    changed: bound => tellKeys(bound.length > 0),
+                    log: line => console.log('%s', line) })
   : null;
 let portalBroken = false;
-let portalAsked = '';
+let keysTurn = 0;
 
 const globalKeys = () => {
   if (config.get('shortcuts.global') === false) return [];
+  const t = createTranslator(desktopLocale());
   return [
     {
       id: 'toggle-window', what: 'showing the window',
-      description: `Show ${TITLE}, or put it away`,
+      description: t('Show {{title}}, or put it away', { title: TITLE }),
       accelerator: config.get('shortcuts.toggle'),
-      run: () => {
+      run: letGo => {
         if (!win || win.isDestroyed()) return;
         /* The same decision the tray's own item makes, so the key and the item
            never disagree about which of the two they are offering. */
-        if (windowInFront()) hideWindow();
-        else showWindow('a global key');
+        const act = windowInFront() ? hideWindow : () => showWindow('a global key');
+        /* GNOME tells a window it gives the keyboard to which keys are down, and
+           not that the letter of its own shortcut is let go afterwards. XWayland
+           then holds it down for good: W was typed into the message field thirty
+           times a second, the next press reached the page as Super+W as well and
+           closed the window just before the desktop's word for it fetched it back,
+           and putting the window away left the same W in the program behind it. So
+           there the window changes places once the key is up. */
+        if (letGo && onGnome) letGo.then(act);
+        else act();
       },
     },
     {
       id: 'mute-call', what: 'muting a call',
-      description: 'Mute or unmute the microphone in a call',
+      description: t('Mute or unmute the microphone in a call'),
       accelerator: config.get('shortcuts.mute-call'),
       run: () => {
-        if (!win || win.isDestroyed() || !alive(shown)) return;
-        /* The call is in the account on screen: a call is answered by bringing
-           its account forward, so that is where one in progress is. */
-        shown.contents.send('wa:toggle-call-mute');
+        /* Every account's page is asked, and the one with a call in it acts:
+           another account may have been brought forward since it was answered. */
+        for (const page of pages.values()) if (alive(page)) page.contents.send('wa:toggle-call-mute');
       },
     },
   ].filter(one => one.accelerator);
 };
 
-const grabGlobalKeys = wanted => {
-  for (const one of wanted) {
-    try {
-      if (!globalShortcut.register(one.accelerator, one.run)) {
-        console.warn('keys: %s is already taken, so %s has no global key', one.accelerator, one.what);
-      }
-    } catch (err) {
-      console.warn('keys: %s is not a key this desktop understands (%s)', one.accelerator, err.message);
-    }
+/* Answers with whether any of them was free. */
+const grabGlobalKeys = wanted => wanted.filter(one => {
+  try {
+    if (globalShortcut.register(one.accelerator, one.run)) return true;
+    console.warn('keys: %s is already taken, so %s has no global key', one.accelerator, one.what);
+  } catch (err) {
+    console.warn('keys: %s is not a key this desktop understands (%s)', one.accelerator, err.message);
+  }
+  return false;
+}).length > 0;
+
+/* What the row in Settings shows: whether the keys work, which wanting them does
+   not say. They are named where the config is what they are on, and not where the
+   desktop has the last word about that. */
+let keysOn = false;
+let keysRefused = false;
+const globalKeysState = () => {
+  const desktops = !!portalKeys && !portalBroken;
+  return {
+    on: keysOn,
+    refused: keysRefused,
+    asks: desktops && portalKeys.asks,
+    /* Grabbed from X on a Wayland session, they are heard only while a window of an
+       X11 program has the focus. */
+    partly: !desktops && portal.waylandSession(),
+    change: desktops && keysOn && portalKeys.version >= 2,
+    keys: desktops ? [] : ['shortcuts.toggle', 'shortcuts.mute-call'].map(key => config.get(key)).filter(Boolean),
+  };
+};
+const tellKeys = (on, refused = false) => {
+  keysOn = on;
+  keysRefused = refused;
+  if (settingsWin && !settingsWin.isDestroyed()) {
+    settingsWin.webContents.send('settings:changed', { globalKeys: globalKeysState() });
   }
 };
 
-const wireGlobalKeys = () => {
+/* `ask` is for the switch in Settings alone: with it the desktop may put up a
+   window of its own. A later call has the last word, whichever is done first. */
+const wireGlobalKeys = async ({ ask = false } = {}) => {
+  const turn = ++keysTurn;
   globalShortcut.unregisterAll();
   const wanted = globalKeys();
-  if (!portalKeys || portalBroken) { grabGlobalKeys(wanted); return; }
-
-  if (!wanted.length) { portalKeys.close(); portalAsked = ''; return; }
-  const asked = wanted.map(one => one.accelerator).join(', ');
-  const changed = portalAsked !== '' && portalAsked !== asked;
-  portalAsked = asked;
-  portalKeys.bind(wanted).then(result => {
-    if (result.declined) {
-      console.log('keys: the desktop was asked for %s and the request was turned down', asked);
+  if (!wanted.length) {
+    if (portalKeys) portalKeys.close();
+    tellKeys(false);
+    return;
+  }
+  if (portalKeys && !portalBroken) {
+    try {
+      const bound = await portalKeys.bind(wanted, { ask });
+      if (turn !== keysTurn) return;
+      console.log(bound.length ? `keys: the desktop has ${bound.join(', ')} on a key`
+        : ask ? 'keys: the desktop gave no global keys'
+          : 'keys: the desktop has given no global keys, and is only asked for them from Settings');
+      tellKeys(bound.length > 0, ask && !bound.length);
       return;
+    } catch (err) {
+      console.warn('keys: no desktop portal for global keys (%s), so they are grabbed from X', err.message);
+      portalBroken = true;
+      if (turn !== keysTurn) return;
     }
-    console.log('keys: the desktop holds %s for this client', result.bound.join(', ') || 'none of them');
-    /* The desktop answers with the key it already has for an id, not the one
-       just written in the config -- so the change is made in its own dialog. */
-    if (changed) portalKeys.configure();
-  }).catch(err => {
-    console.warn('keys: no desktop portal for global keys (%s), so they are grabbed from X', err.message);
-    portalBroken = true;
-    grabGlobalKeys(globalKeys());
-  });
+  }
+  const free = grabGlobalKeys(wanted);
+  tellKeys(free, !free);
 };
 
 /* -------------------------------------------------------------- the shield */
@@ -3364,7 +3659,11 @@ const wireGlobalKeys = () => {
    a reload has a fresh <body>, so what this last sent is no longer on it. With
    no page named, every account's page: the shield covers the window. */
 const applyShield = (force = false, page = null) => {
-  if (!page) { for (const one of pages.values()) applyShield(force, one); return; }
+  if (!page) {
+    for (const one of pages.values()) applyShield(force, one);
+    coverPopups();
+    return;
+  }
   if (!alive(page)) return;
   const wanted = shield.isBlurred();
   const classes = shield.getClasses().join(' ');
@@ -3375,6 +3674,18 @@ const applyShield = (force = false, page = null) => {
   page.shieldDrawn = wanted;
   applyStyle(page);
 };
+
+/* And a call in a window of its own, which goes by the key and the passcode. */
+const coversNames = drawn => drawn.marks.split(' ').includes('contacts');
+const coverPopup = popup => {
+  const drawn = popups.get(popup);
+  const marks = shield.getCallMarks(lock.isLocked);
+  if (!drawn || popup.isDestroyed() || marks === drawn.marks) return;
+  drawn.marks = marks;
+  popup.setTitle(coversNames(drawn) ? TITLE : popup.webContents.getTitle());
+  popup.webContents.executeJavaScript(`document.body.dataset.waShield = ${JSON.stringify(marks)};`).catch(() => {});
+};
+const coverPopups = () => { for (const popup of popups.keys()) coverPopup(popup); };
 
 /* Ctrl+Alt+P. Kept out of the page's own key handling, because the one moment
    this is pressed is the moment the page must not see it: a page that takes it
@@ -3486,6 +3797,16 @@ const layoutViews = () => {
        openAccountPage. */
     page.view.setBounds({ x: page.sizing ? -width - SIZING_GAP : 0, y: 0, width, height });
   }
+  if (lockView) lockView.setBounds({ x: 0, y: 0, width, height });
+};
+
+/* What is in front: the lock, or the account on screen. */
+const inFront = () => (lockView ? lockView.webContents : shown && shown.contents);
+
+/* The keyboard, to it. */
+const focusFront = () => {
+  const front = inFront();
+  if (front && !front.isDestroyed()) front.focus();
 };
 
 /* What the rail in one page is drawn from. */
@@ -3559,6 +3880,8 @@ const openAccountPage = id => {
   layoutViews();
   view.setVisible(true);
   win.contentView.addChildView(view);
+  /* The newest view is the one on top, and that is the lock's place. */
+  if (lockView) win.contentView.addChildView(lockView);
   setTimeout(() => {
     if (!page.sizing) return;
     page.sizing = false;
@@ -3602,7 +3925,7 @@ const showAccount = (id, why, { opening = false } = {}) => {
      looking at and WhatsApp still had open -- the owner's own words: so it
      does not count a message as read. They come back to their chat list. */
   if (was && alive(was)) was.contents.send('wa:account-leave', null);
-  if (win.isFocused()) page.contents.focus();
+  if (win.isFocused()) focusFront();
   win.setTitle(windowTitle(page.title));
   console.log('accounts: showing %s (%s)', id === MAIN ? 'the first account' : 'another account', why);
   pushFocus();
@@ -3646,6 +3969,34 @@ const signOut = page => new Promise(resolve => {
   page.contents.send('wa:account-logout', null);
 });
 
+/* Everything a page has up in the notification centre, taken down: the account
+   is not here any more, and there is no chat behind a click on any of it. */
+const closeBannersOf = page => {
+  if (!banners || !page) return;
+  for (const timer of page.withdrawing.values()) clearTimeout(timer);
+  page.withdrawing.clear();
+  withdrawRinging(page, 'the account is gone');
+  for (const key of banners.keys()) if (chatOfKey(page, key) !== null) banners.closeKey(key);
+};
+
+/* An account signed out while its page stays, which is what Log out in WhatsApp
+   does, and what taking this computer off the phone's linked devices does. Its
+   page stands on the login code from then on, where nothing counts anything, so
+   what was waiting has to be put away here: the tray and the launcher went on
+   marking it, two minutes at the least and until the client was quit at most. */
+const accountSignedOut = page => {
+  closeBannersOf(page);
+  page.storeLive = false;
+  page.activeChatId = '';
+  page.openChat = '';
+  page.unreadChatNames = new Set();
+  page.chatTitles.clear();
+  page.unreadMessages = null;
+  page.unreadChats = page.waitingChats = page.unseenReactions = 0;
+  refreshUnread();
+  console.log('accounts: %s has signed out', page.id === MAIN ? 'the first account' : 'another account');
+};
+
 /* Take an account out: signed out on the phone, its banners down, its page
    closed and its session emptied. The folder the session lived in goes at the
    next start, once nothing in this process has it open (see sweepPartitions). */
@@ -3684,12 +4035,9 @@ const removeAccount = async (id, { confirmed = false, quiet = false, signedIn = 
 
     pages.delete(id);
     if (mediaPage === page) mediaPage = null;
-    if (banners) {
-      for (const key of banners.keys()) if (page && chatOfKey(page, key) !== null) banners.closeKey(key);
-    }
+    closeBannersOf(page);
     const ses = page ? page.contents.session : session.fromPartition(partitionOf(id));
     if (page) {
-      for (const timer of page.withdrawing.values()) clearTimeout(timer);
       if (page.view && win && !win.isDestroyed()) win.contentView.removeChildView(page.view);
       if (alive(page)) page.contents.close();
     }
@@ -3770,23 +4118,40 @@ const openAccounts = () => {
    own, rather than the IPC handler's body, so the debug rig can rehearse the
    one path in this client that needs another account to send a message. */
 const announceStoreMessage = (page, note) => {
-  if (!page || !note || !note.chat || !note.title) return;
+  if (!page || !note || !note.chat || !(note.title || note.locked)) return;
   if (!storeBannersAreOurs(page)) return;
 
-  page.chatTitles.set(note.chat, note.title);
+  /* A chat behind WhatsApp's own lock: the client's name for a title, its icon
+     for a face, and that something came. Not from whom, and not what. The log
+     does not name it either. */
+  if (note.locked) {
+    note = { msg: note.msg, chat: note.chat, why: note.why, silent: note.silent,
+             title: TITLE, mark: note.mark || 'New message', from: 'a locked chat' };
+  }
+
+  /* A reaction is described, not quoted, so it is described in the desktop's
+     language: the page hands over who, with what and to which message, and the
+     words come from src/i18n.js (issue #31). */
+  if (note.why === 'reaction' && typeof note.emoji === 'string' && note.emoji.trim()) {
+    const words = reactionWords(desktopLocale(), note.emoji, typeof note.about === 'string' ? note.about : '');
+    note = { ...note, text: words.text, redacted: words.redacted };
+  }
+
+  const from = note.from || note.title;
+  page.chatTitles.set(note.chat, from);
   if (page.chatTitles.size > 512) page.chatTitles.delete(page.chatTitles.keys().next().value);
 
-  const mark = note.mark ? note.mark.trim() : '';
+  const mark = note.mark ? inWords(note.mark.trim()) : '';
   /* The mark and the words, in that order, and either of them may be missing:
      a photo with no caption is its mark alone, and a message of words has none
      at all. */
-  const said = [mark, note.text].filter(Boolean).join(' ');
+  const said = [mark, note.text].filter(Boolean).join(' ') || inWords('New message');
   /* And a message aimed at the user says so in front of the sender, in
      WhatsApp's own words: "Replied to you: Mega: تيست". It opens the line
      rather than standing above it, and the line is all there is -- a banner
      broken into two paragraphs loses everything under the first one in the
      notification centre, which is the note on BREAKS in bidi.js. */
-  const aimed = note.aimed ? String(note.aimed).trim() : '';
+  const aimed = note.aimed ? inWords(String(note.aimed).trim()) : '';
 
   /* Two ways to put a name in front of a line, and the difference is not
      cosmetic. A message is "Mega: نتقابل بكرة" -- the colon says Mega SAID
@@ -3797,6 +4162,10 @@ const announceStoreMessage = (page, note) => {
      inside an isolate of its own. */
   const body = note.join === 'space' ? bidi.did(note.sender, said, aimed)
                                      : bidi.line(note.sender, said, aimed);
+  /* What the banner may say with previews turned off. The page names it when
+     the mark alone would not -- a reaction has no mark, and "New message" is
+     the wrong thing to call one. */
+  const redacted = bidi.words(aimed, note.redacted || mark || inWords('New message'));
   const banner = banners.show({
     /* The message and no other. This used to be the chat, the sender and the
        text hashed together, which is as close to a message's identity as
@@ -3810,33 +4179,32 @@ const announceStoreMessage = (page, note) => {
        name could not promise, with two chats sharing one. */
     key: tagged(page, note.chat),
     title: bannerTitle(page, note.title),
-    body,
-    /* What the banner may say with previews turned off. The page names it when
-       the mark alone would not -- a reaction has no mark, and "New message" is
-       the wrong thing to call one. */
-    redacted: bidi.words(aimed, note.redacted || mark || 'New message'),
+    /* `hidden` is "Show previews" turned off in WhatsApp's own settings. */
+    body: note.hidden ? redacted : body,
+    redacted,
     icon: note.avatar,
     onClick: () => {
       /* The account the message reached comes forward first, so the chat opens
          in the page that is on screen by the time the window is. */
       showAccount(page.id, 'a banner was clicked', { opening: true });
       showWindowForClick('a banner was clicked');
-      /* The message travels with the click, and a story travels with a flag
-         saying so: a story mention landed in `status@broadcast` along with
-         everybody else's updates, and opening that chat is not what the user
-         asked for by clicking it. The page opens the story itself. */
+      /* The message travels with the click, and a story travels as the message
+         it was posted in: a story mention landed in `status@broadcast` along
+         with everybody else's updates, and opening that chat is not what the
+         user asked for by clicking it. The page opens the story itself. */
       if (alive(page))
-        page.contents.send('wa:store-open', { chat: note.chat, name: note.title,
-                                              preview: note.text, msg: note.msg,
-                                              story: !!note.story });
+        page.contents.send('wa:store-open', { chat: note.chat, name: note.from ? '' : note.title,
+                                              preview: note.text, story: note.story });
     },
   });
   if (!banner) return;
   console.log('raised: %s in %s%s%s', note.why === 'reaction' ? 'a reaction'
-              : mark || 'a message of words', note.title,
+              : note.mark || 'a message of words', from,
               note.mention ? ' (addressed to you)' : '',
               page.id === MAIN ? '' : ', for another account');
-  playTone(page);
+  /* WhatsApp has a sound switch of its own for direct chats, for groups and
+     for statuses. */
+  if (!note.silent) playTone(page);
 };
 
 /* --------------------------------------------------------------- the app */
@@ -3901,6 +4269,25 @@ const fromPanel = event => sentBy(event, settingsWin, fontsWin);
 const wireIpc = () => {
   ipcMain.on('wa:log', (event, message) => console.log('page: %s', message));
 
+  /* Issue #32, and src/page/reconnect.js for both. WhatsApp in this page has
+     started on its connection: a request goes along with it, to say if the
+     network changes under the two of them. */
+  ipcMain.on('wa:connecting', event => {
+    const page = pageFor(event.sender);
+    if (page && page.connection) page.connection.dialling();
+  });
+
+  /* And a WhatsApp whose connection the page cannot reach, because it is made in
+     a worker, has it ended from here. That takes the rest of the session's
+     connections with it, so only WhatsApp's own pages ask, for their own
+     session, and only while WhatsApp is not connected anyway. */
+  ipcMain.on('wa:drop-connections', event => {
+    const page = pageFor(event.sender);
+    if (!alive(page)) return;
+    page.contents.session.closeAllConnections()
+      .catch(err => console.warn('could not close connections: %s', err.message));
+  });
+
   /* One small response at document-start, before either loading screen paints.
      The preload installs the current palette; waiting for did-finish-load lets
      the startup shimmer show through first. Read it again on every navigation
@@ -3942,9 +4329,9 @@ const wireIpc = () => {
     mpris.withdraw();
   });
 
-  /* The lock screen's own window, which is the only thing that can ask. */
+  /* The lock's own page, which is the only thing that can ask. */
   ipcMain.handle('lock:unlock', (event, passcode) => {
-    if (!sentBy(event, lockWin)) return { ok: false };
+    if (!lockView || event.sender !== lockView.webContents) return { ok: false };
     try {
       if (!lock.verify(passcode)) return { ok: false };
       unlockApp();
@@ -3954,12 +4341,6 @@ const wireIpc = () => {
          that is the one thing worth putting in front of whoever is typing. */
       return { ok: false, wait: err.message };
     }
-  });
-
-  ipcMain.handle('lock:get-theme', () => {
-    const asked = config.get('view.theme') || 'system';
-    if (asked === 'system') return nativeTheme.shouldUseDarkColors ? 'dark' : 'light';
-    return asked === 'light' ? 'light' : 'dark';
   });
 
   ipcMain.handle('lock:status', () => ({
@@ -3976,13 +4357,18 @@ const wireIpc = () => {
 
   ipcMain.handle('lock:remove-passcode', (event, passcode) => {
     if (!fromPanel(event)) return { ok: false, why: 'That did not work' };
-    try { lock.removePasscode(passcode); return { ok: true }; }
+    try { lock.removePasscode(passcode); }
     catch (err) { return { ok: false, why: err.message }; }
+    /* Taken off from Settings while the window was covered. */
+    if (lockView) unlockApp();
+    return { ok: true };
   });
 
   ipcMain.on('lock:now', event => {
     if (!fromPanel(event)) return;
     if (!lockApp('the settings window')) console.log('lock: no passcode set, so nothing to lock');
+    /* Settings keeps the keyboard otherwise, and the lock is not in it. */
+    else if (windowOnScreen()) win.focus();
   });
 
   ipcMain.handle('custom-css:open', async event => {
@@ -3997,6 +4383,7 @@ const wireIpc = () => {
       autostart: autostart.isEnabled(),
       closeToTray: !!config.get('behaviour.close-to-tray'),
       minimizeToTray: !!config.get('behaviour.minimize-to-tray'),
+      globalKeys: globalKeysState(),
       rememberSize: config.get('window.remember-size') !== false,
       notifyEnabled: !!config.get('notifications.enabled'),
       notifySound: !!config.get('notifications.sound'),
@@ -4076,6 +4463,11 @@ const wireIpc = () => {
     if (!fromPanel(event)) return false;
     setAutostart(!!enable);
     return true;
+  });
+
+  /* The desktop's own dialog for the keys it holds. */
+  ipcMain.on('settings:change-keys', event => {
+    if (fromPanel(event) && portalKeys) portalKeys.configure();
   });
 
   /* Only a setting the client knows, with a value of its type -- see settable
@@ -4216,6 +4608,19 @@ const wireIpc = () => {
     showWindowForClick('the page asked for the focus');
   });
 
+  /* WhatsApp is up in the page and is being asked for the link. */
+  ipcMain.on('wa:link-taken', event => {
+    const page = pageFor(event.sender);
+    if (page) page.pendingLink = null;
+  });
+
+  /* WhatsApp's own page for a link the page could not open in place. The link
+     is in its address, so there is nothing left to tell the page that comes. */
+  const loadForLink = (page, url) => {
+    page.pendingLink = null;
+    page.host.loadURL(url).catch(() => {});
+  };
+
   /* The page could not find WhatsApp's own modules for opening a chat, so it is
      asked for the page WhatsApp serves for the purpose. A reload, and the last
      resort: it is what still works on the morning those module names change. */
@@ -4227,7 +4632,7 @@ const wireIpc = () => {
                   (page.pendingText ? '&text=' + encodeURIComponent(page.pendingText) : '');
     page.pendingText = '';
     console.log('loading WhatsApp\'s own send page for +%s', phone);
-    page.host.loadURL('https://web.whatsapp.com/send?' + query).catch(() => {});
+    loadForLink(page, 'https://web.whatsapp.com/send?' + query);
   });
 
   /* The dialog the page could not draw, on the page WhatsApp draws it on. This
@@ -4238,7 +4643,7 @@ const wireIpc = () => {
     const code = links.inviteOf(invite && invite.code);
     if (!code || !alive(page)) return;
     console.log('loading WhatsApp\'s own invite page for %s', code);
-    page.host.loadURL('https://web.whatsapp.com/accept?code=' + encodeURIComponent(code)).catch(() => {});
+    loadForLink(page, 'https://web.whatsapp.com/accept?code=' + encodeURIComponent(code));
   });
 
   /* The catalogue the page could not open in place, on the page WhatsApp
@@ -4252,7 +4657,7 @@ const wireIpc = () => {
     const url = shopURL(shop);
     if (!url) return;
     console.log('loading WhatsApp\'s own %s page', shop.product ? 'product' : 'catalogue');
-    page.host.loadURL(url).catch(() => {});
+    loadForLink(page, url);
   });
 
   /* The channel the page could not open in place, on WhatsApp's own page for
@@ -4263,7 +4668,7 @@ const wireIpc = () => {
     const url = channelURL(what);
     if (!url) return;
     console.log('loading WhatsApp\'s own page for a channel');
-    page.host.loadURL(url).catch(() => {});
+    loadForLink(page, url);
   });
 
   /* The composer is up and empty, so the message the link carried can go in.
@@ -4277,6 +4682,7 @@ const wireIpc = () => {
     if (!alive(page) || !page.pendingText) return;
     page.contents.focus();
     page.contents.insertText(page.pendingText);
+    if (lockView) focusFront();
     console.log('put the link\'s message in the composer (%d characters)', page.pendingText.length);
     page.pendingText = '';
   });
@@ -4337,8 +4743,8 @@ const wireIpc = () => {
          down. */
       key: tagged(page, note.chat || note.title),
       title: bannerTitle(page, pushName(note.title)),
-      body: bidi.line(sender, message, mark),
-      redacted: bidi.words(mark, kindOf(message)),
+      body: bidi.line(sender, message, inWords(mark)),
+      redacted: bidi.words(inWords(mark), inWords(kindOf(message))),
       icon: note.avatar,
       onClick: () => {
         /* The account first, so the page WhatsApp opens the chat in is the one
@@ -4416,10 +4822,17 @@ const wireIpc = () => {
     /* Before the early return: storeLive outlives a reload, and the boot watch
        needs to hear from every WhatsApp that comes up. */
     if (ready && page.connection) page.connection.ready();
+    /* A store that has just come up has not reported any reactions yet; what
+       the last one said went with it. */
+    if (page.unseenReactions) { page.unseenReactions = 0; refreshUnread(); }
     if (ready === page.storeLive) return;
     page.storeLive = ready;
     if (!ready) {
       console.log('WhatsApp\'s store is not answering; the chat list watcher is in charge');
+      /* And so is the title, which was not listened to while the store was: a
+         page left with nothing waiting has said so already, and does not say
+         it again. */
+      onTitle(page, page.title);
       return;
     }
     /* What the chat list had been reporting is not carried over: it speaks in
@@ -4479,8 +4892,8 @@ const wireIpc = () => {
       /* Not a message, so nothing about the chat being read takes it down. */
       ongoing: true,
       title: bannerTitle(page, note.title),
-      body: bidi.line(note.sender, note.mark),
-      redacted: note.mark,
+      body: bidi.line(note.sender, inWords(note.mark)),
+      redacted: inWords(note.mark),
       icon: note.avatar,
       onClick: () => {
         showAccount(page.id, 'a ringing banner was clicked', { opening: true });
@@ -4549,6 +4962,17 @@ const wireIpc = () => {
                 page.chatTitles.get(state.chat) || state.chat || 'a chat',
                 String(state.msg).startsWith('reaction') ? 'the reaction is gone'
                                                          : 'the message was deleted');
+  });
+
+  /* How many chats hold a reaction the user has not seen (issue #31). Not
+     unread messages, so the number on the launcher stays as it is; the tray
+     is marked for them, and says why. See src/page/reaction-marks.js for the
+     mark on the chat's row. */
+  ipcMain.on('wa:store-reactions', (event, state) => {
+    const page = pageFor(event.sender);
+    if (!page || !state) return;
+    page.unseenReactions = Number(state.chats) || 0;
+    refreshUnread();
   });
 
   ipcMain.on('wa:store-count', (event, count) => {
@@ -4701,6 +5125,12 @@ const rememberDownloadDir = dir => {
  * With the switch off it goes back to what it did: ~/Downloads, no dialog, and
  * a number on the end of a name that is already taken rather than a file
  * quietly written over. */
+/* The names given to downloads that are still coming. Pictures sent together
+   have one name between them and are saved together, and a file is not on the
+   disk before its first bytes are: two of them got the same name, and one was
+   written over the other. */
+const savingTo = new Set();
+
 const wireDownloads = ses => {
   ses.on('will-download', (event, item) => {
     const name = item.getFilename();
@@ -4723,10 +5153,14 @@ const wireDownloads = ses => {
     const ext = path.extname(name);
     const stem = path.basename(name, ext);
     let target = path.join(downloads, name);
-    for (let n = 1; fs.existsSync(target); n++) target = path.join(downloads, `${stem} (${n})${ext}`);
+    for (let n = 1; savingTo.has(target) || fs.existsSync(target); n++)
+      target = path.join(downloads, `${stem} (${n})${ext}`);
+    savingTo.add(target);
     item.setSavePath(target);
     item.once('done', (e, state) => {
-      if (state === 'completed') console.log('downloaded %s', target);
+      savingTo.delete(target);
+      if (state !== 'completed') { console.log('download %s: %s', state, name); return; }
+      console.log('downloaded %s', target);
     });
   });
 };
@@ -4971,6 +5405,7 @@ app.whenReady().then(() => {
      the window was created with, every time the network comes back, and that
      put the catalogue up again hours later after any dropped connection. */
   handleLinkArgv(process.argv, 'the link this client was started for');
+  if (autostart.refresh()) console.log('autostart: the login entry led nowhere; it starts this AppImage now');
 
   tray = new TrayIcon({
     locale: desktopLocale(),
@@ -5061,9 +5496,7 @@ app.whenReady().then(() => {
      changed in Settings, should not need the client restarted. */
   desktop.watch(['color-scheme', 'font-name'], key => {
     if (key === 'color-scheme') {
-      if ((config.get('view.theme') || 'system') === 'system') {
-        nativeTheme.themeSource = desktop.prefersDark() ? 'dark' : 'light';
-      }
+      if ((config.get('view.theme') || 'system') === 'system') wearMode('system');
     } else {
       applyStyle();
     }

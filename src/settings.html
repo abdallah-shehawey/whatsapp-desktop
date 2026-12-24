@@ -254,6 +254,20 @@
             <span class="slider"></span>
           </label>
         </div>
+
+        <div class="row">
+          <div class="row-info">
+            <div class="row-title" data-i18n>Global Shortcuts</div>
+            <div class="row-desc" id="globalKeysDesc" data-i18n>Show the window or mute a call from any program</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:10px">
+            <div class="stepper" id="changeKeys" hidden><button class="stepper-btn" style="width:auto;padding:0 12px" data-i18n>Change</button></div>
+            <label class="switch">
+              <input type="checkbox" id="globalKeysToggle">
+              <span class="slider"></span>
+            </label>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -407,6 +421,9 @@
     const customCssToggle = document.getElementById('customCssToggle');
     const chatCardsToggle = document.getElementById('chatCardsToggle');
     const mprisToggle = document.getElementById('mprisToggle');
+    const globalKeysToggle = document.getElementById('globalKeysToggle');
+    const globalKeysDesc = document.getElementById('globalKeysDesc');
+    const changeKeys = document.getElementById('changeKeys');
     const lockBtn = document.getElementById('lockBtn');
     const accentToggle = document.getElementById('accentToggle');
     const cacheDesc = document.getElementById('cacheDesc');
@@ -484,6 +501,7 @@
         hwAccelToggle.checked = !!data.hardwareAcceleration;
         showCacheSize();
         mprisToggle.checked = !!data.mpris;
+        showGlobalKeys(data.globalKeys);
         spellcheckToggle.checked = !!data.spellcheck;
         drawSpellLanguages(data.spellcheckAvailable || [], data.spellcheckLanguages || '');
         currentZoom = data.zoom || 1.0;
@@ -835,6 +853,34 @@
       if (window.api && window.api.lockNow) window.api.lockNow();
     });
 
+    /* The switch is on while the keys work, and not while they are only wanted:
+       on Wayland the desktop has to be asked for them, and turning this on is
+       what asks it. So the client says how that went, and the switch goes back
+       if it was no. */
+    let globalKeys = null;
+    function showGlobalKeys(keys) {
+      if (!keys) return;
+      globalKeys = keys;
+      globalKeysToggle.checked = !!keys.on;
+      changeKeys.hidden = !keys.change;
+      globalKeysDesc.textContent =
+        keys.refused ? t('Your desktop did not give the keys')
+          : keys.partly ? t('Your desktop does not offer global shortcuts, so these work in some windows only: {{keys}}', { keys: keys.keys.join(', ') })
+            : keys.keys.length ? t('Show the window or mute a call from any program: {{keys}}', { keys: keys.keys.join(', ') })
+              : keys.asks && !keys.on ? t('Show the window or mute a call from any program. Your desktop asks you to confirm the keys.')
+                : t('Show the window or mute a call from any program');
+    }
+
+    globalKeysToggle.addEventListener('change', async () => {
+      const on = globalKeysToggle.checked;
+      showGlobalKeys({ ...globalKeys, on, refused: false });
+      if (window.api) await window.api.setSetting('shortcuts.global', on);
+    });
+
+    changeKeys.addEventListener('click', () => {
+      if (window.api && window.api.changeKeys) window.api.changeKeys();
+    });
+
     accentToggle.addEventListener('change', async () => {
       if (window.api) await window.api.setSetting('view.follow-desktop-accent', accentToggle.checked);
     });
@@ -968,6 +1014,7 @@
         if (data) {
           if (data.theme !== undefined) applyThemeToUI(data.theme);
           if (data.autostart !== undefined) autostartToggle.checked = !!data.autostart;
+          showGlobalKeys(data.globalKeys);
         }
       });
     }

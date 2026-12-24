@@ -57,7 +57,23 @@ const NETWORK_ERROR = /^net::ERR_(INTERNET_DISCONNECTED|NETWORK_|NAME_|CONNECTIO
 const BOOT_HOSTS = new Set(['web.whatsapp.com', 'static.whatsapp.net']);
 const BOOT_TYPES = new Set(['script', 'stylesheet']);
 
-const attach = (win, { url, file, ipcMain, probe, retryMs = 2000, bootMs = 30000,
+/* What one of WhatsApp's own addresses answers: the status and nothing more, and
+ * the request is closed as soon as that is there. WhatsApp ends its answer to a
+ * HEAD a third of a second after it begins it, and nobody listens to the request
+ * by then. A network that changes in between is an error nothing catches, which
+ * Electron puts up in a dialog, and the client stands still until somebody
+ * presses OK. Ten changes made in that third of a second did it every time, and
+ * with the request closed by then ten more did nothing. */
+const ask = async (session, target, ...signals) => {
+  const answered = new AbortController();
+  const { status } = await session.fetch(target, {
+    method: 'HEAD', cache: 'no-store', signal: AbortSignal.any([...signals, answered.signal]),
+  });
+  answered.abort();
+  return status;
+};
+
+const attach = (win, { url, file, ipcMain, probe, beside, retryMs = 2000, bootMs = 30000,
                        gapMs = 2000, maxGapMs = 60000, stallMs = 8000, now = Date.now }) => {
   const contents = win.webContents;
   const localURL = pathToFileURL(file).href;
@@ -90,6 +106,8 @@ const attach = (win, { url, file, ipcMain, probe, retryMs = 2000, bootMs = 30000
   let stallTimer = null;
   let stallCheck = null;
   let stalls = 0;
+  /* Whether a request is out along with WhatsApp's own attempt to connect. */
+  let accompanied = false;
 
   const alive = () => !win.isDestroyed() && !contents.isDestroyed();
   const showLocal = () => win.loadFile(file).catch(() => {}); // settles with the error page's load too
@@ -298,7 +316,24 @@ const attach = (win, { url, file, ipcMain, probe, retryMs = 2000, bootMs = 30000
       forget();
       rescues = 0;
     },
+    /* WhatsApp has started on its own connection (src/page/reconnect.js, issue
+     * #32). When the network changes under that with the page still online, the
+     * page is told nothing and the websocket goes on waiting, where Chromium
+     * drops an ordinary request there and then. So one is sent along, and if
+     * that is how it ends the page hears of it. Answered, it says nothing about
+     * the websocket. Failed in any other way it leaves the websocket on its
+     * own, and the page hears of that as well -- but for want of any network at
+     * all the websocket has failed with it. */
+    dialling: () => {
+      if (accompanied || !alive()) return;
+      accompanied = true;
+      beside().catch(err => {
+        const why = String(err && err.message);
+        if (!alive() || /ERR_INTERNET_DISCONNECTED/.test(why)) return;
+        contents.send(/ERR_NETWORK_CHANGED/.test(why) ? 'wa:network-changed' : 'wa:alone');
+      }).finally(() => { accompanied = false; });
+    },
   };
 };
 
-module.exports = { attach, NETWORK_ERROR };
+module.exports = { attach, ask, NETWORK_ERROR };

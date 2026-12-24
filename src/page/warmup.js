@@ -72,6 +72,9 @@ const SEED = [
   ['WAWebChatThemeDefinitions.stylex', ''],
   ['WAWebInfoFlow.react', 'WAWebInfoFlowLoadable'],
   ['WAWebMediaViewerFlow.react', 'WAWebMediaViewerFlowLoadable'],
+  /* And its search, which Ctrl+F opens (src/page/find.js): what is typed
+     before its box is there is typed into the composer. */
+  ['WAWebChatSearchDrawer.react', 'WAWebChatSearchDrawerLoadable'],
   /* Lists. "Add to list" on a business account picks chats and then opens
      "Choose list", a modal behind a react-loadable whose first render was
      WhatsApp's loading modal: its entrance began, and 32ms later the real
@@ -182,6 +185,17 @@ const start = ({ log = () => {}, window: view = window } = {}) => {
       }
       return found;
     };
+    /* Whether the loader has been told of a component at all. A component is
+       made known by the code that opens it, so a section learned in one session
+       can be one this session has not met yet -- and the loader does not refuse
+       such a name: it files the request until the name turns up, and says
+       nothing. Taken for a line that is down, one of those ended the queue at
+       every start, with whatever was behind it still to load. */
+    const known = name => {
+      const map = loader.__debug && loader.__debug.componentMap;
+      if (!map || typeof map.has !== 'function' || map.has(name)) return true;
+      try { return ifRequireable(name, () => true, () => false) === true; } catch (err) { return false; }
+    };
     const learned = Object.entries(read()).sort((a, b) => b[1] - a[1]).map(([name]) => name)
       .filter(name => !SEEDED.has(name))
       .map(name => [name, [name.replace(/\.react$/, '') + 'Loadable', name.replace(/\.react$/, '') + 'Loadable.react']]);
@@ -190,6 +204,7 @@ const start = ({ log = () => {}, window: view = window } = {}) => {
     const began = now();
     let made = 0;
     const gone = [];
+    const unmet = new Set();
     for (const [name, wrappers] of queue) {
       let classes, done;
       try {
@@ -198,6 +213,11 @@ const start = ({ log = () => {}, window: view = window } = {}) => {
       } catch (err) { return; }
       /* Loaded already and nothing to prime: WhatsApp did this one itself. */
       if (done && !classes.length) continue;
+      if (!known(name)) {
+        /* Once more behind the rest: one of them may be what makes it known. */
+        if (!unmet.has(name)) { unmet.add(name); queue.push([name, wrappers]); }
+        continue;
+      }
       await idle();
       ours.add(name);
       let timer = 0;
