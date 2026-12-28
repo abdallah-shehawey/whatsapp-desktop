@@ -116,7 +116,7 @@ const PLACEHOLDER = 'INVISIBLE_PLACEHOLDER';
    `case "call_log"` among the message types it writes a body for. */
 const CALL = 'call_log';
 
-const start = ({ send, log, fetchAvatar, faceFor, onReactions = () => {}, readCheckMs = 12000 }) => {
+const start = ({ send, log, fetchAvatar, faceFor, readCheckMs = 12000, lookMs = 2000 }) => {
   /* `window` itself is checked, not just the registry on it. This module is a
      plain CommonJS file and the test rig loads it as one, outside the sandbox it
      builds for the page -- so the first thing it meets is a world with no window
@@ -182,6 +182,8 @@ const start = ({ send, log, fetchAvatar, faceFor, onReactions = () => {}, readCh
          see checkRead. */
       unread: unreadMod,
       stream: streamMod && streamMod.Stream,
+      /* A person's other address -- see openUpTo. */
+      addresses: grab('WAWebApiContact'),
     };
   };
 
@@ -1285,9 +1287,9 @@ const start = ({ send, log, fetchAvatar, faceFor, onReactions = () => {}, readCh
   /* The user's messages that hold a reaction WhatsApp still counts as unread:
      message key -> { chat, wid, rang, by: person -> { emoji, at, seen, banner } }.
      `banner` is the id it was announced under, if it was. `seen` is this
-     client's own answer on top of WhatsApp's: the chat has been in front of the
-     user, and that is seeing it whether or not WhatsApp drew the bubble and
-     recorded a read. */
+     client's own answer on top of WhatsApp's, for what WhatsApp does not record
+     as a read: its chat has been open in front of the user, here or on another
+     device, or they have been at the window since it came. */
   const held = new Map();
   const HELD_MAX = 256;
 
@@ -1332,11 +1334,14 @@ const start = ({ send, log, fetchAvatar, faceFor, onReactions = () => {}, readCh
     const before = held.get(key) || { rang: 0, by: new Map() };
     const entry = { chat: chatId, wid: row.id.remote, rang: before.rang, by: new Map() };
     const fresh = [];
+    let upTo = null;
     for (const [who, { emoji, at, wid }] of waiting) {
       const was = before.by.get(who);
       if (was && was.emoji === emoji) { entry.by.set(who, was); continue; }
-      /* One landing in the chat the user is reading is seen as it lands. */
-      const one = { who, wid, emoji, at, seen: here, banner: '' };
+      /* One landing in the chat the user is reading is seen as it lands, and
+         one that reaches here late may have been seen elsewhere by then. */
+      if (upTo === null) upTo = openUpTo(row.id.remote);
+      const one = { who, wid, emoji, at, seen: here || (at > 0 && at <= upTo), banner: '' };
       entry.by.set(who, one);
       fresh.push(one);
     }
@@ -1351,10 +1356,11 @@ const start = ({ send, log, fetchAvatar, faceFor, onReactions = () => {}, readCh
        screen -- does not ring later because somebody else reacted to the same
        message. And one that is old is not news: opening a chat loads the
        reactions its messages already had, last week's among them. */
-    if (!enabled || !chat || here || Date.now() - liveAt < SETTLE_MS) return;
-    if (!reactionsShown(chat)) return;
-    const news = fresh.filter(one => !one.at || Date.now() / 1000 - one.at < FRESH_S)
-      .sort((a, b) => b.at - a.at);
+    const settled = Date.now() - liveAt >= SETTLE_MS;
+    const isNews = one => settled && (!one.at || Date.now() / 1000 - one.at < FRESH_S);
+    look(fresh.filter(one => !isNews(one)));
+    if (!enabled || !chat || here || !reactionsShown(chat)) return;
+    const news = fresh.filter(isNews).sort((a, b) => b.at - a.at);
     if (!news.length) return;
 
     /* What was reacted TO, which is the half the phone shows and this did not.
@@ -1427,13 +1433,17 @@ const start = ({ send, log, fetchAvatar, faceFor, onReactions = () => {}, readCh
   /* ------------------------------------------------ reactions not seen yet */
 
   /*
-   * Issue #31: once a reaction's banner has gone, nothing in the window said it
-   * had come. A chat holding one not seen yet has its emoji on its row
-   * (reaction-marks.js) and marks the tray, and that lasts until it is seen:
-   * read on the phone, taken back, or its chat opened here.
+   * Issue #31: once a reaction's banner has gone, nothing says it had come. A
+   * chat holding one not seen yet marks the tray, and that lasts until the
+   * reaction is seen:
    *
-   * It is shown for the chats a banner would be raised for, and of those only
-   * for one the user can open to clear it. A reaction to a status belongs to no
+   *   - WhatsApp says it was, or it is taken back      reaction()
+   *   - its chat is in front of the user here          sawChat()
+   *   - its chat was open on another device            seenElsewhere()
+   *   - the user has come to the window since          look()
+   *
+   * It is marked for the chats a banner would be raised for, and of those only
+   * for one the user can open. A reaction to a status belongs to no
    * conversation, and a locked chat is out of sight on purpose -- WhatsApp
    * leaves it out of its own count as well.
    *
@@ -1449,7 +1459,7 @@ const start = ({ send, log, fetchAvatar, faceFor, onReactions = () => {}, readCh
   let since = Date.now();             // what is no newer was met on an earlier run
   let newest = since;
   let unseenTimer = 0;
-  let unseenSaid = '';
+  let unseenSaid = -1;
   let unseenKept = '';
 
   const kept = () => {
@@ -1480,9 +1490,13 @@ const start = ({ send, log, fetchAvatar, faceFor, onReactions = () => {}, readCh
   const previewed = chat => {
     try {
       const line = chat.chatlistPreview;
-      if (!line || line.type !== 'reaction' || !(line.timestamp > since) || isMe(line.sender)) return;
+      if (!line || line.type !== 'reaction') return;
       /* A sender whose clock runs ahead does not get to hide what comes after. */
-      newest = Math.max(newest, Math.min(line.timestamp, Date.now()));
+      const at = Math.min(line.timestamp, Date.now());
+      /* "You reacted 👍 to ...", on whichever device they did. */
+      if (isMe(line.sender)) { wasOpen(widOf(chat.id), at / 1000); return; }
+      if (!(line.timestamp > since)) return;
+      newest = Math.max(newest, at);
       if (reactionsShown(chat)) load(line.parentMsgKey);
       else sayUnseen();
     } catch (e) {}
@@ -1493,29 +1507,19 @@ const start = ({ send, log, fetchAvatar, faceFor, onReactions = () => {}, readCh
     unseenTimer = setTimeout(() => {
       unseenTimer = 0;
       if (!S) return;
+      seenElsewhere();
       const keys = new Set(loading);
-      const latest = new Map();       // chat -> the newest reaction in it not seen
+      const waiting = new Set();      // the chats to mark
       for (const [key, { chat: chatId, wid, by }] of held) {
-        const unseen = [...by.values()].filter(one => !one.seen);
-        if (!unseen.length || isStatus({ id: wid })) continue;
+        if (isStatus({ id: wid }) || ![...by.values()].some(one => !one.seen)) continue;
         keys.add(key);
         const chat = chatOf(wid);
-        if (!chat || isLocked(chat) || !reactionsShown(chat)) continue;
-        /* The name as the chat list draws it, which is what the row is found
-           by: formattedTitle, not the address-book ladder a banner uses. */
-        const title = String(chat.formattedTitle || '').trim() || titleOf(chat);
-        for (const { emoji, at } of unseen) {
-          if (latest.has(chatId) && latest.get(chatId).at > at) continue;
-          latest.set(chatId, { at, one: { chat: chatId, title, emoji } });
-        }
+        if (chat && !isLocked(chat) && reactionsShown(chat)) waiting.add(chatId);
       }
       keep([...keys]);
-      const list = [...latest.values()].sort((a, b) => a.at - b.at).map(({ one }) => one);
-      const said = JSON.stringify(list);
-      if (said === unseenSaid) return;
-      unseenSaid = said;
-      onReactions(list);
-      send('store-reactions', { chats: list.length });
+      if (waiting.size === unseenSaid) return;
+      unseenSaid = waiting.size;
+      send('store-reactions', { chats: waiting.size });
     }, 250);
   };
 
@@ -1526,6 +1530,136 @@ const start = ({ send, log, fetchAvatar, faceFor, onReactions = () => {}, readCh
       if (entry.chat === chatId) for (const one of entry.by.values()) one.seen = true;
     }
     sayUnseen();
+  };
+
+  /*
+   * The user has come to the window. What was waiting when they did is seen once
+   * they have stayed a moment, whether or not they open its chat: WhatsApp's own
+   * line under the name says "Reacted 👍 to ...", and the mark on the tray has
+   * nobody left to call. A moment, because a window that has the focus on the
+   * way to another is not one anybody came to.
+   *
+   * One that lands with the window already in front keeps its mark until they
+   * come back to it or open the chat. There may be nobody in front of that
+   * window, which is what the mark is for.
+   */
+  let visit = 0;                      // a new one each time the focus comes or goes
+  const look = ones => {
+    if (!focused || !ones.length) return;
+    const now = visit;
+    setTimeout(() => {
+      if (visit !== now) return;
+      for (const one of ones) one.seen = true;
+      sayUnseen();
+    }, lookMs);
+  };
+
+  /* ------------------------------------------------- open on another device */
+
+  /*
+   * What the phone says about a reaction, which is nothing.
+   *
+   * WhatsApp Web sends a receipt when a reaction is seen, and WhatsApp for
+   * Android does not. Measured on 2.26.49, the personal app and the Business one:
+   * the chat opened, the reaction tapped, its notification marked as read, and
+   * not a stanza of any kind came here. So a reaction seen on the phone kept its
+   * mark for good (issue #31).
+   *
+   * What the phone does say is everything else that is done in a chat, and none
+   * of it can be done without having the chat open:
+   *
+   *   a message read       its receipt, with the second it was read in
+   *   a message written    filed here like any other of the user's
+   *   a reaction made      the chat's preview line, see previewed()
+   *
+   * Whatever was in the chat by then has been in front of the user, so a reaction
+   * that was there is seen, and one that came later is not. That comparison is
+   * what matters after a sleep, when all of it arrives at once and in any order.
+   */
+  const caughtUp = new Map();         // chat id -> the newest such time, in seconds
+
+  const wasOpen = (chatId, at) => {
+    if (!chatId || !(at > (caughtUp.get(chatId) || 0))) return;
+    caughtUp.set(chatId, at);
+    sayUnseen();
+  };
+
+  /* A thing somebody said, and not WhatsApp's own notes in the chat, which
+     nobody need have seen. One sent to a broadcast list is filed in the chat of
+     everybody on it, with none of them open. */
+  const isSaid = msg => !!msg && KINDS[msg.type] !== undefined && !msg.broadcast;
+
+  /*
+   * How far a chat has been read, by its messages. With nothing waiting in it
+   * that is to the newest of them, whoever wrote it, and this is the answer
+   * for what was read or written while the client was closed.
+   *
+   * With something waiting it is no answer at all, and a message of the user's
+   * own is none either: a business greets a customer by itself, and says it is
+   * away, with nobody there. To the second before the message, because the
+   * reaction may be to that very one.
+   *
+   * Nor is it one while the count is still to move. WhatsApp files a message
+   * first and counts it after -- 25ms after, measured, and at the end of all of
+   * it when it is catching up on a sleep -- and in between, a message nobody has
+   * read looks like one that was.
+   */
+  const uncounted = new Map();        // chat id -> when a message came that is not
+  const COUNTED_MS = 10000;           // past this the count was never going to move
+  const counting = chatId => (S.cmd && S.cmd.isOfflineDeliveryEnd === false)
+    || Date.now() - (uncounted.get(chatId) || 0) < COUNTED_MS;
+
+  const readUpTo = chat => {
+    try {
+      if (Number(chat.unreadCount) !== 0 || counting(widOf(chat.id))) return 0;
+      const newest = modelsIn(chat.msgs).findLast(isSaid);
+      return newest ? Number(newest.t) - 1 : 0;
+    } catch (e) { return 0; }
+  };
+
+  /* A person has two addresses, a number and a lid, and the one a receipt names
+     need not be the one their chat is filed under. */
+  const openUpTo = wid => {
+    let other = '';
+    try { other = widOf(S.addresses.getAlternateUserWid(wid)); } catch (e) { /* a group has one */ }
+    return Math.max(caughtUp.get(widOf(wid)) || 0, caughtUp.get(other) || 0, readUpTo(chatOf(wid)));
+  };
+
+  const seenElsewhere = () => {
+    for (const { chat, wid, by } of held.values()) {
+      const waiting = [...by.values()].filter(one => !one.seen && one.at);
+      if (!waiting.length) continue;
+      const upTo = openUpTo(wid);
+      for (const one of waiting) {
+        if (one.at > upTo) continue;
+        one.seen = true;
+        withdraw(one, chat);
+      }
+    }
+  };
+
+  /*
+   * WhatsApp has no event for a receipt, so this stands in front of the one
+   * function they all pass through, whether the connection is up or catching up
+   * after a sleep. What it is given goes on as it came.
+   *
+   * It is put there before the store is up: what was read while the client was
+   * closed is delivered first and the chat list after it -- 2.6 and 3.3 seconds
+   * into a start, measured.
+   */
+  const READ = 3;                     // WAWebAck.ACK.READ; 4 is a voice note played
+  let hearing = false;
+  const hearReceipts = () => {
+    if (hearing) return;
+    const module = grab('WAWebMessageReceiptBatcher');
+    const batcher = module && module.receiptBatcher;
+    if (!batcher || typeof batcher.acceptPeerReceipt !== 'function') return;
+    hearing = true;
+    const accept = batcher.acceptPeerReceipt;
+    batcher.acceptPeerReceipt = function (receipt) {
+      try { if (receipt.ack >= READ) wasOpen(widOf(receipt.remote), Number(receipt.ts)); } catch (e) {}
+      return accept.apply(this, arguments);
+    };
   };
 
   /* ------------------------------------------------------------ the counter */
@@ -1758,7 +1892,21 @@ const start = ({ send, log, fetchAvatar, faceFor, onReactions = () => {}, readCh
   const wire = () => {
     const { chats, msgs, reactions } = S;
 
-    msgs.on('add', msg => { arrived(msg, 'add'); calling(msg); });
+    msgs.on('add', msg => {
+      arrived(msg, 'add');
+      calling(msg);
+      const id = msg && msg.id;
+      if (!id) return;
+      if (id.fromMe) sayUnseen();
+      else if (msg.isNewMsg) uncounted.set(widOf(id.remote), Date.now());
+    });
+    /* Everything missed while the connection was down is here, and counted. A
+       message read on the phone meanwhile comes already read, so no count moves
+       to say so. */
+    if (S.cmd && typeof S.cmd.on === 'function') S.cmd.on('offline_delivery_end_from_bridge', sayUnseen);
+    if (!hearing) {
+      log('WhatsApp\'s receipts are not where they were; a chat read on the phone may leave a reaction marked');
+    }
 
     /* The last reaction on a message going away, in the message's own words. */
     msgs.on('change:hasReaction', (msg, has) => { if (!has) reactionsGone(msg); });
@@ -1815,6 +1963,8 @@ const start = ({ send, log, fetchAvatar, faceFor, onReactions = () => {}, readCh
       if (!id) return;
       send('store-read', { chat: id, unread: Number(unread) || 0 });
       recount();
+      uncounted.delete(id);
+      sayUnseen();
       /* Something new in the chat being read, which WhatsApp marks read as it
          lands -- and which can be lost the same way an open's read can. */
       try { if (focused && chat.active === true && Number(unread) > 0) scheduleRead(); } catch (e) {}
@@ -1847,10 +1997,9 @@ const start = ({ send, log, fetchAvatar, faceFor, onReactions = () => {}, readCh
          seen when the window comes back, which is setFocus below. */
       if (focused) { scheduleRead(); sawChat(widOf(chat && chat.id)); }
     });
-    /* What decides whether a chat wears a mark, and the name its row is found
-       by. */
+    /* What decides whether a reaction in a chat marks the tray. */
     for (const event of ['change:mute.expiration', 'change:archive', 'change:isLocked',
-                         'change:formattedTitle', 'remove']) chats.on(event, sayUnseen);
+                         'remove']) chats.on(event, sayUnseen);
 
     if (reactions && typeof reactions.on === 'function') {
       reactions.on('add', row => follow(row));
@@ -1988,6 +2137,7 @@ const start = ({ send, log, fetchAvatar, faceFor, onReactions = () => {}, readCh
   let waited = 0;
   let late = false;
   const attempt = () => {
+    hearReceipts();
     S = resolve();
     if (!S) {
       waited += POLL_MS;
@@ -2026,9 +2176,17 @@ const start = ({ send, log, fetchAvatar, faceFor, onReactions = () => {}, readCh
     setFocus: value => {
       const was = focused;
       focused = !!value;
+      if (focused !== was) {
+        visit++;
+        /* Asked again on the way in and on the way out: the switch for reactions
+           in WhatsApp's settings says nothing when it is turned, and a mark must
+           not outlive it. */
+        if (S) sayUnseen();
+      }
       if (S && focused && !was) {
         sayActive(); scheduleRead();
         sawChat(activeChat());
+        look([...held.values()].flatMap(entry => [...entry.by.values()]));
       }
     },
     setEnabled: value => { enabled = !!value; },

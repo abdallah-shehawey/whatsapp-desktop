@@ -26,6 +26,8 @@ const collection = models => {
     get: id => models.find(m => m.id._serialized === ((id && id._serialized) || id)) || null,
     on: (event, fn) => { (handlers[event] = handlers[event] || []).push(fn); },
     trigger: (event, ...args) => { for (const fn of handlers[event] || []) fn(...args); },
+    /* A reload takes whoever was listening with it. */
+    reload: () => { for (const event of Object.keys(handlers)) delete handlers[event]; },
   };
 };
 
@@ -414,15 +416,15 @@ const reactionRow = (chatId, id) => {
 };
 
 /*
- * Issue #31: a reaction not seen yet keeps a mark on its chat after its banner
- * has gone, kept apart from the unread count, and the banner hands over the
- * parts the app needs to say it in the desktop's language.
+ * Issue #31: a reaction not seen yet marks the tray after its banner has gone,
+ * kept apart from the unread count, and the banner hands over the parts the app
+ * needs to say it in the desktop's language.
  */
 const runUnseenReactions = async () => {
   const [FRIEND, OTHER, QUIET, LOCKED, FILED, TEAM] =
     ['friend@c.us', 'other@c.us', 'quiet@c.us', 'locked@c.us', 'filed@c.us', 'team@g.us'];
-  const friend = chat(FRIEND, { formattedTitle: 'Friend' });
-  const other = chat(OTHER, { formattedTitle: 'Other' });
+  const friend = chat(FRIEND, { formattedTitle: 'Friend', msgs: collection([]) });
+  const other = chat(OTHER, { formattedTitle: 'Other', msgs: collection([]) });
   const quiet = chat(QUIET, { formattedTitle: 'Quiet', mute: { expiration: -1 } });
   const team = chat(TEAM, { formattedTitle: 'Team', groupMetadata: { participants: { length: 3 } } });
   /* The line under a chat's name in the list, for a reaction in it. */
@@ -443,12 +445,15 @@ const runUnseenReactions = async () => {
     WAWebReactionsCollection: { ReactionsCollection: reactions },
     WAWebUserPrefsMeUser: { isSerializedWidMe: wid => wid === 'me@c.us' },
     WAWebUserPrefsNotifications: {
-      getGlobalNotificationReactionsEnabled: () => true,
-      getGlobalGroupNotificationReactionsEnabled: () => true,
+      getGlobalNotificationReactionsEnabled: () => wantsReactions,
+      getGlobalGroupNotificationReactionsEnabled: () => wantsReactions,
     },
     WAWebReactionNotificationUtils: { isArchivedChat: one => one.archive === true },
     WAWebParticipantListUtils: { calculateUnnamedGroupFullParticipantsList: () => 'Bob, Carol' },
+    WAWebApiContact: { getAlternateUserWid: wid => (wid._serialized === FRIEND ? 'friend@lid' : undefined) },
+    WAWebCmd: { Cmd: Object.assign(collection([]), { isOfflineDeliveryEnd: true }) },
   };
+  let wantsReactions = true;          // WhatsApp's own switch for them
   const storage = new Map();
   global.window = {
     require: name => {
@@ -462,48 +467,67 @@ const runUnseenReactions = async () => {
   };
 
   /* One page, from its load to its reload: what it said, and nothing after. A
-     new one has no rows loaded. */
+     new one has no rows loaded. `marked` is how many chats it last said mark
+     the tray. */
   let page = 0;
-  let sent, marks, face = '';
-  const load = async () => {
+  let sent, marked, receipts, face = '';
+  const load = async ({ inFront = false, early = null } = {}) => {
+    await wait(260);                  // what the last page had still to write down
     const mine = ++page;
-    for (const row of reactions.models.splice(0)) reactions.file(row);
+    for (const one of [chats, msgs, reactions, modules.WAWebCmd.Cmd]) one.reload();
+    for (const row of reactions.models.splice(0)) { row.reactions.reload(); reactions.file(row); }
     reactions.asked.length = 0;
     sent = [];
-    marks = [];
+    marked = null;
+    receipts = { taken: [], acceptPeerReceipt(receipt) { this.taken.push(receipt); return 'accepted'; } };
+    modules.WAWebMessageReceiptBatcher = { receiptBatcher: receipts };
     const store = require('../src/page/store.js').start({
-      send: (channel, payload) => { if (mine === page) sent.push([channel, payload]); },
-      log: () => {}, fetchAvatar: async () => '', faceFor: () => face,
-      onReactions: list => { if (mine === page) marks.push(list); },
+      send: (channel, payload) => {
+        if (mine !== page) return;
+        sent.push([channel, payload]);
+        if (channel === 'store-reactions') marked = payload.chats;
+      },
+      log: () => {}, fetchAvatar: async () => '', faceFor: () => face, lookMs: LOOK,
     });
+    if (inFront) store.setFocus(true);
+    /* What is delivered before there is a chat list to put it on. */
+    if (early) {
+      const list = modules.WAWebChatCollection;
+      delete modules.WAWebChatCollection;
+      await wait(500);
+      early();
+      modules.WAWebChatCollection = list;
+    }
     await wait(700);
     return store;
   };
+  const LOOK = 400;
   let store = await load();
   check('the store comes up for reactions', store.ready, true);
   const realNow = Date.now;
   let ahead = 10000;                  // past the settle window
   Date.now = () => realNow() + ahead;
+  const now = () => Date.now() / 1000;
 
   const settle = () => wait(300);
-  const marked = () => (marks[marks.length - 1] || []).map(({ title, emoji }) => title + ' ' + emoji);
+  const looked = () => wait(LOOK + 300);
   const said = (channel, pick) => sent.filter(([name]) => name === channel).map(([, payload]) => pick(payload));
-  const raised = () => said('store-message', note => note.chat + ' ' + note.emoji);
-  const withdrawn = () => said('store-gone', note => note.chat + ' ' + note.msg.split('\u001f').pop());
+  const raised = () => said('store-message', note => note).filter(note => note.why === 'reaction')
+    .map(note => note.chat + ' ' + note.emoji);
+  const withdrawn = () => said('store-gone', note => note).filter(note => note.msg.startsWith('reaction'))
+    .map(note => note.chat + ' ' + note.msg.split('\u001f').pop());
   const forget = () => { sent.length = 0; };
+  const land = (chatId, id, who, emoji, t) => reactions.load(reactions.react(reactionRow(chatId, id), who, emoji, t));
   check('a preview line from before this was installed is not news', reactions.asked, []);
 
   msgs.models.push({ id: { fromMe: true, remote: friend.id, id: 'P1', _serialized: 'true_friend@c.us_P1' },
                      type: 'chat', body: 'see you at five' });
   forget();
-  const five = reactions.load(reactions.react(reactionRow(FRIEND, 'P1'), FRIEND, '👍'));
-  for (const id of [QUIET, LOCKED, FILED, 'status@broadcast'])
-    reactions.load(reactions.react(reactionRow(id, 'P1'), id, '👍'));
+  const five = land(FRIEND, 'P1', FRIEND, '👍');
+  for (const id of [QUIET, LOCKED, FILED, 'status@broadcast']) land(id, 'P1', id, '👍');
   await settle();
-  check('an unseen reaction marks its chat, with the emoji',
-        marks[marks.length - 1], [{ chat: FRIEND, title: 'Friend', emoji: '👍' }]);
-  check('a muted, an archived and a locked chat get no mark, and nor does a status', marked(), ['Friend 👍']);
-  check('and the app hears how many chats hold one', said('store-reactions', ({ chats: n }) => n), [1]);
+  check('an unseen reaction marks its chat; a muted, an archived or a locked one gets no mark, nor does a status',
+        said('store-reactions', ({ chats: n }) => n), [1]);
   check('it is not an unread message', said('store-count', n => n), []);
   const banner = said('store-message', note => note).find(note => note.chat === FRIEND);
   check('the banner carries the emoji for the app to word, and the message it landed on',
@@ -513,75 +537,71 @@ const runUnseenReactions = async () => {
   /* What happens to a row already loaded, which the collection does not say. */
   reactions.react(five, FRIEND, '❤️');
   await settle();
-  check('changed for another: the row follows, and one banner takes the place of the other',
-        [marked(), withdrawn(), raised()], [['Friend ❤️'], ['friend@c.us 👍'], ['friend@c.us ❤️']]);
+  check('changed for another: still marked, and one banner takes the place of the other',
+        [marked, withdrawn(), raised()], [1, ['friend@c.us 👍'], ['friend@c.us ❤️']]);
   forget();
   reactions.read(five, FRIEND);
   await settle();
-  check('seen on the phone: the mark goes, and the banner with it',
-        [marked(), withdrawn(), said('store-reactions', ({ chats: n }) => n)], [[], ['friend@c.us ❤️'], [0]]);
+  check('seen on another device, by WhatsApp\'s own record: the mark goes, and the banner with it',
+        [marked, withdrawn()], [0, ['friend@c.us ❤️']]);
   forget();
 
   /* Forty people reacting to one message in a group is one piece of news. */
-  const poll = reactions.load(reactions.react(reactionRow(TEAM, 'T1'), 'bob@c.us', '👍'));
+  const poll = land(TEAM, 'T1', 'bob@c.us', '👍');
   await settle();
-  reactions.react(poll, 'carol@c.us', '😂', Date.now() / 1000 + 1);
+  reactions.react(poll, 'carol@c.us', '😂', now() + 1);
   await settle();
-  check('a second person on the same message is on the row, and does not ring again at once',
-        [marked(), raised()], [['Team 😂'], ['team@g.us 👍']]);
+  check('a second person on the same message does not ring again at once', [marked, raised()], [1, ['team@g.us 👍']]);
   ahead += 46000;                     // three people: 30 seconds and 5 for each
-  reactions.react(poll, 'dan@c.us', '👍', Date.now() / 1000 + 2);
+  reactions.react(poll, 'dan@c.us', '👍', now() + 2);
   await settle();
   check('the next one after the quiet spell does, with the same emoji as the first',
-        [marked(), raised()], [['Team 👍'], ['team@g.us 👍', 'team@g.us 👍']]);
+        raised(), ['team@g.us 👍', 'team@g.us 👍']);
   reactions.takeBack(poll, 'dan@c.us');
-  await settle();
-  check('one of several taken back: the newest still there is shown',
-        [marked(), withdrawn()], [['Team 😂'], ['team@g.us 👍']]);
   reactions.takeBack(poll, 'carol@c.us');
   await settle();
-  check('and the one before it, when that goes too', [marked(), withdrawn().length], [['Team 👍'], 1]);
+  check('two of three taken back: the one still there keeps the mark', [marked, withdrawn()], [1, ['team@g.us 👍']]);
   msgs.trigger('change:type', { id: poll.id }, 'revoked');
   await settle();
-  check('the message itself deleted: nothing is left of any of them', marked(), []);
+  check('the message itself deleted: nothing is left of any of them', [marked, withdrawn().length], [0, 2]);
   forget();
 
   /* Seen by opening the chat here, whatever WhatsApp records -- and a chat open
      behind another window is in front of nobody. */
-  const heart = reactions.load(reactions.react(reactionRow(FRIEND, 'P2'), FRIEND, '❤️'));
+  const heart = land(FRIEND, 'P2', FRIEND, '❤️');
   friend.active = true;
   chats.trigger('change:active', friend, true);
   await settle();
-  check('a chat open with the window away keeps its mark', marked(), ['Friend ❤️']);
+  check('a chat open with the window away keeps its mark', marked, 1);
   store.setFocus(true);
   await settle();
-  check('and loses it once the window is back', marked(), []);
+  check('and loses it once the window is back', marked, 0);
   friend.active = false;
   chats.trigger('change:active', friend, false);
   heart.reactions.trigger('change:senders', heart.reactions.models[0]);
   await settle();
-  check('the same reaction does not put it back', marked(), []);
+  check('the same reaction does not put it back', marked, 0);
   store.setFocus(false);
   forget();
 
   /* The last reaction taken back, as the message says it; and one that is old,
      which is what opening a chat loads. */
-  const laugh = reactions.load(reactions.react(reactionRow(FRIEND, 'P4'), FRIEND, '😂'));
-  reactions.load(reactions.react(reactionRow(OTHER, 'P5'), OTHER, '🎉', Date.now() / 1000 - 6e5));
+  const laugh = land(FRIEND, 'P4', FRIEND, '😂');
+  land(OTHER, 'P5', OTHER, '🎉', now() - 6e5);
   await settle();
-  check('last week\'s is marked and not announced', [marked(), raised()], [['Other 🎉', 'Friend 😂'], ['friend@c.us 😂']]);
+  check('last week\'s is marked and not announced', [marked, raised()], [2, ['friend@c.us 😂']]);
   msgs.trigger('change:hasReaction', { id: laugh.id }, false);
   await settle();
-  check('taken back: the mark goes', [marked(), withdrawn()], [['Other 🎉'], ['friend@c.us 😂']]);
+  check('taken back: the mark goes', [marked, withdrawn()], [1, ['friend@c.us 😂']]);
   forget();
 
   /* The picture for a banner is fetched first, and meanwhile one is read on the
      phone, one is changed for another, and the chat of the third is opened. */
   let arrive;
   face = new Promise(resolve => { arrive = resolve; });
-  const quick = reactions.load(reactions.react(reactionRow(FRIEND, 'P6'), FRIEND, '👏'));
-  const swift = reactions.load(reactions.react(reactionRow(OTHER, 'P9'), OTHER, '🎈'));
-  reactions.load(reactions.react(reactionRow(TEAM, 'T3'), 'bob@c.us', '👀'));
+  const quick = land(FRIEND, 'P6', FRIEND, '👏');
+  const swift = land(OTHER, 'P9', OTHER, '🎈');
+  land(TEAM, 'T3', 'bob@c.us', '👀');
   reactions.read(quick, FRIEND);
   reactions.react(swift, OTHER, '🎊');
   store.setFocus(true);
@@ -592,7 +612,7 @@ const runUnseenReactions = async () => {
   arrive('');
   face = '';
   await settle();
-  check('what is over before its banner is ready gets none', [marked(), raised()], [['Other 🎊'], ['other@c.us 🎊']]);
+  check('what is over before its banner is ready gets none', [marked, raised()], [1, ['other@c.us 🎊']]);
   forget();
 
   /* What decides on a mark, changing while there is one; and the name a group
@@ -600,19 +620,18 @@ const runUnseenReactions = async () => {
   other.mute = { expiration: -1 };
   chats.trigger('change:mute.expiration', other.mute, -1);
   await settle();
-  check('muted: the mark goes', marked(), []);
+  check('muted: the mark goes', marked, 0);
   team.formattedTitle = '';
-  reactions.load(reactions.react(reactionRow(TEAM, 'T2'), 'bob@c.us', '🔥'));
+  land(TEAM, 'T2', 'bob@c.us', '🔥');
   await settle();
-  check('a group with no name is called by its people',
-        [marked(), said('store-message', note => note.title)], [['Bob, Carol 🔥'], ['Bob, Carol']]);
+  check('a group with no name is called by its people', [marked, said('store-message', note => note.title)], [1, ['Bob, Carol']]);
 
   /* One that came while the machine slept: filed, and only the line says so. */
   const asleep = reactions.file(reactions.react(reactionRow(FRIEND, 'P7'), FRIEND, '🌙'));
   friend.chatlistPreview = line(asleep, '🌙', Date.now());
   chats.trigger('change:chatlistPreview', friend, friend.chatlistPreview);
   await settle();
-  check('one that came while asleep is found from the chat\'s preview line', marked(), ['Bob, Carol 🔥', 'Friend 🌙']);
+  check('one that came while asleep is found from the chat\'s preview line', marked, 2);
 
   /* A reload: the page comes back with no rows at all. One came meanwhile, and
      one of those that were waiting has been read. */
@@ -624,10 +643,8 @@ const runUnseenReactions = async () => {
   await settle();
   check('after a reload it asks for the ones it kept and the one that came since',
         reactions.asked.map(key => key.replace(/^true_/, '')).sort(),
-        ['filed@c.us_P1', 'friend@c.us_P7', 'locked@c.us_P1', 'other@c.us_P5', 'other@c.us_P8',
-         'other@c.us_P9', 'quiet@c.us_P1', 'team@g.us_T2']);
-  check('and what is still unseen is marked, and not announced again',
-        [marked(), raised()], [['Bob, Carol 🔥', 'Other ☕'], []]);
+        ['friend@c.us_P7', 'other@c.us_P5', 'other@c.us_P8', 'other@c.us_P9', 'team@g.us_T2']);
+  check('and what is still unseen is marked, and not announced again', [marked, raised()], [2, []]);
 
   /* And one where the list goes up in pieces, with the chats that matter in the
      last: those of the kept ones, and that of one that came while it was away.
@@ -641,16 +658,15 @@ const runUnseenReactions = async () => {
   store = await load();
   await settle();
   check('a chat that is not up yet has no mark, and its reaction is not forgotten',
-        [marked(), kept().keys.includes('true_team@g.us_T2')], [[], true]);
+        [marked, kept().keys.includes('true_team@g.us_T2')], [0, true]);
   chats.models.push(...rest);
   for (const one of rest) chats.trigger('add', one);
   await wait(900);
-  check('and it is marked once the chat is up, kept or new',
-        [marked(), raised()], [['Bob, Carol 🔥', 'Other ☕', 'Friend 🍀'], []]);
+  check('and it is marked once the chat is up, kept or new', [marked, raised()], [3, []]);
   ahead += 10000;
   await wait(900);
   check('while one whose message has gone is let go',
-        [kept().keys.includes('true_friend@c.us_GONE'), marked().length], [false, 3]);
+        [kept().keys.includes('true_friend@c.us_GONE'), marked], [false, 3]);
 
   /* Seen by opening their chats: the next start has nothing to ask about. */
   store.setFocus(true);
@@ -660,10 +676,195 @@ const runUnseenReactions = async () => {
     one.active = false;
   }
   await settle();
-  check('opened: the marks go', marked(), []);
-  await load();
+  check('opened: the marks go', marked, 0);
+  store = await load();
   await settle();
-  check('and do not come back with the next start', [reactions.asked, marked()], [[], []]);
+  check('and do not come back with the next start', [reactions.asked, marked], [[], 0]);
+
+  /*
+   * Open on the phone, which says nothing about a reaction being looked at, and
+   * says when it read a message: the receipt is the evidence, and its time is
+   * what tells a reaction from before it from one after. As measured, 28
+   * December 2026.
+   */
+  ahead += 10000;
+  const receipt = (remote, ts, ack = 3) => ({ ack, ts, remote, isOffline: false, msgKeys: ['false_' + remote + '_M'] });
+  forget();
+  land(FRIEND, 'R1', FRIEND, '👍', now() - 20);
+  land(OTHER, 'R1', OTHER, '👍', now() - 20);
+  await settle();
+  receipts.acceptPeerReceipt(receipt(friend.id, now() - 30));
+  receipts.acceptPeerReceipt(receipt(friend.id, now(), 2));
+  await settle();
+  check('a message read on the phone before the reaction, or only delivered to it, says nothing about it',
+        [marked, withdrawn()], [2, []]);
+  check('WhatsApp gets the receipt as it came, and its own answer back',
+        [receipts.acceptPeerReceipt(receipt('friend@lid', now() - 10)), receipts.taken.map(one => [one.remote._serialized || one.remote, one.ack])],
+        ['accepted', [[FRIEND, 3], [FRIEND, 2], ['friend@lid', 3]]]);
+  await settle();
+  check('one read there after it does, under either address: the mark goes, and the banner with it',
+        [marked, withdrawn()], [1, ['friend@c.us 👍']]);
+  forget();
+  receipts.acceptPeerReceipt(receipt(FRIEND, now() - 5));
+  reactions.file(reactions.react(reactionRow(FRIEND, 'R2'), FRIEND, '🌙', now() - 6));
+  await reactions.find('true_friend@c.us_R2');
+  await settle();
+  check('the order they come in after a sleep makes no difference', [marked, raised()], [1, []]);
+
+  /* What the user wrote there, and what was not written by them. */
+  const message = (one, fields) => ({ type: 'chat', t: now(), ...fields,
+    id: { fromMe: true, id: 'W', remote: one.id, _serialized: 'true_' + one.id._serialized + '_W', ...(fields || {}).id } });
+  const lands = one => { other.msgs.models.push(one); msgs.trigger('add', one); };
+  lands(message(other, { t: now() - 60 }));
+  lands(message(other, { broadcast: true }));
+  lands(message(other, { type: 'e2e_notification' }));
+  other.unreadCount = 1;
+  lands(message(other, { id: { fromMe: false } }));
+  lands(message(other));
+  other.unreadCount = 0;
+  other.msgs.models.splice(-2);
+  await settle();
+  check('a business\'s own away message, a broadcast, WhatsApp\'s notes, an older message or somebody else\'s: still marked',
+        marked, 1);
+  lands(message(other));
+  await settle();
+  check('answered on the phone: the mark goes', [marked, withdrawn()], [0, ['other@c.us 👍']]);
+  const mine = Math.floor(now()) + 5;
+  lands(message(other, { t: mine }));
+  land(OTHER, 'R3', OTHER, '👏', mine);
+  await settle();
+  check('a reaction in the very second of the message it is to is still news', [marked, raised()], [1, ['other@c.us 👏']]);
+  ahead += 20000;
+  other.chatlistPreview = { ...line(lastYear, '❤️', Date.now()), sender: 'me@c.us' };
+  chats.trigger('change:chatlistPreview', other, other.chatlistPreview);
+  await settle();
+  check('the user reacting there clears it too', marked, 0);
+  forget();
+
+  /* Read while the client was closed or asleep. Its receipt comes before there
+     is a chat list, and a message that comes already read moves no count: that
+     everything is here is what says it. */
+  const cmd = modules.WAWebCmd.Cmd;
+  const caughtUp = () => { cmd.isOfflineDeliveryEnd = true; cmd.trigger('offline_delivery_end_from_bridge'); };
+  const late = Math.floor(now());
+  const theirs = (t, fields) => message(friend, { t, ...fields, id: { fromMe: false } });
+  friend.msgs.models.push(theirs(late - 5), theirs(late + 5, { type: 'gp2' }));
+  land(FRIEND, 'R4', FRIEND, '🎉', late - 1);
+  caughtUp();
+  await settle();
+  check('nothing newer said in the chat, whatever WhatsApp noted in it: still marked', marked, 1);
+  friend.msgs.models.push(theirs(late + 9));
+  friend.unreadCount = 1;
+  caughtUp();
+  await settle();
+  check('a newer message still waiting says nothing', marked, 1);
+  store = await load();
+  await settle();
+  check('nor over a restart', marked, 1);
+  friend.unreadCount = 0;
+  caughtUp();
+  await settle();
+  check('one that comes already read does: the reaction before it was seen', marked, 0);
+
+  /* Filed first and counted after, by a moment or by a whole catch-up. */
+  ahead += 20000;
+  cmd.isOfflineDeliveryEnd = false;
+  land(FRIEND, 'C1', FRIEND, '🎉', now() - 5);
+  friend.msgs.models.push(theirs(now()));
+  await settle();
+  check('a message met while WhatsApp is still catching up is not taken for a read one', marked, 1);
+  friend.unreadCount = 1;
+  caughtUp();
+  await settle();
+  check('and it was not', marked, 1);
+  friend.unreadCount = 0;
+  chats.trigger('change:unreadCount', friend, 0);
+  await settle();
+  check('marked as read from the phone\'s list, which sends no receipt: the mark goes with the count', marked, 0);
+  ahead += 20000;
+  const both = theirs(now(), { isNewMsg: true });
+  friend.msgs.models.push(both);
+  msgs.trigger('add', both);
+  land(FRIEND, 'C2', FRIEND, '🎉', now() - 5);
+  await settle();
+  check('a message and a reaction together, and the count behind them: still marked', marked, 1);
+  friend.unreadCount = 1;
+  chats.trigger('change:unreadCount', friend, 1);
+  await settle();
+  check('with the count moved as well', marked, 1);
+  friend.unreadCount = 0;
+  chats.trigger('change:unreadCount', friend, 0);
+  await settle();
+  check('until it is read', marked, 0);
+  ahead += 20000;
+  land(FRIEND, 'R5', FRIEND, '🎉');
+  await settle();
+  friend.msgs.models.push(message(friend, { t: now() + 5 }));
+  check('one more, and an answer from the phone while the client is closed', [marked, kept().keys], [1, ['true_friend@c.us_R5']]);
+  store = await load();
+  await settle();
+  check('the next start finds it was seen', [reactions.asked, marked], [['true_friend@c.us_R5'], 0]);
+  ahead += 20000;
+  land(FRIEND, 'R6', FRIEND, '🎉');
+  await settle();
+  const closedAt = now();
+  check('and one more, newer than every message in the chat', marked, 1);
+  store = await load({ early: () => receipts.acceptPeerReceipt(receipt('friend@lid', closedAt - 5)) });
+  await settle();
+  check('the phone in that chat before it came: still marked', marked, 1);
+  store = await load({ early: () => receipts.acceptPeerReceipt(receipt('friend@lid', closedAt + 5)) });
+  await settle();
+  check('and after it came: seen, though that is heard before the chats are up', marked, 0);
+
+  /* The user coming to the window, with none of the chats opened. */
+  ahead += 10000;
+  forget();
+  land(TEAM, 'V1', 'bob@c.us', '👍');
+  await settle();
+  store.setFocus(true);
+  await wait(LOOK / 4);
+  store.setFocus(false);
+  await looked();
+  check('a window the focus only passes through leaves the mark', marked, 1);
+  store.setFocus(true);
+  await looked();
+  check('the user staying at the window takes it, and not the banner', [marked, withdrawn()], [0, []]);
+  land(OTHER, 'V2', OTHER, '🎈');
+  await looked();
+  check('one landing with the window in front is marked: there may be nobody at it', marked, 1);
+  friend.active = true;
+  chats.trigger('change:active', friend, true);
+  land(FRIEND, 'V5', FRIEND, '🎈');
+  await settle();
+  check('one landing in the chat open there is seen as it lands', [marked, raised()], [1, ['team@g.us 👍', 'other@c.us 🎈']]);
+  friend.active = false;
+  chats.trigger('change:active', friend, false);
+  store.setFocus(false);
+  store = await load();
+  await looked();
+  check('it outlives a restart into the tray', marked, 1);
+
+  /* The switch in WhatsApp's settings is the user's, and off is off. */
+  ahead += 10000;
+  forget();
+  wantsReactions = false;
+  land(FRIEND, 'V3', FRIEND, '👍');
+  land(TEAM, 'V3', 'bob@c.us', '👍');
+  await settle();
+  check('with reactions turned off in WhatsApp, nothing is announced and nothing is marked', [marked, raised()], [0, []]);
+  wantsReactions = true;
+  reactions.react(land(FRIEND, 'V4', FRIEND, '👍'), 'carol@c.us', '👍');
+  await settle();
+  const before = marked;
+  wantsReactions = false;
+  store.setFocus(true);
+  store.setFocus(false);
+  await settle();
+  check('turned off with a mark up: it goes without waiting for the reaction to be seen', [before > 0, marked], [true, 0]);
+  wantsReactions = true;
+  store = await load({ inFront: true });
+  await looked();
+  check('and goes with one that opens in front of the user', [marked, kept().keys.includes('true_other@c.us_V2')], [0, false]);
 
   Date.now = realNow;
   page++;

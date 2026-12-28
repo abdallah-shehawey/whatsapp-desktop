@@ -4966,8 +4966,7 @@ const wireIpc = () => {
 
   /* How many chats hold a reaction the user has not seen (issue #31). Not
      unread messages, so the number on the launcher stays as it is; the tray
-     is marked for them, and says why. See src/page/reaction-marks.js for the
-     mark on the chat's row. */
+     is marked for them, and says why. */
   ipcMain.on('wa:store-reactions', (event, state) => {
     const page = pageFor(event.sender);
     if (!page || !state) return;

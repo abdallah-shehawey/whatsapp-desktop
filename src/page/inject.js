@@ -28,7 +28,6 @@ const media = require('./media.js');
 const pictures = require('./pictures.js');
 const arabicDigits = require('./arabic-digits.js');
 const phoneNumbers = require('./phone-numbers.js');
-const reactionMarks = require('./reaction-marks.js');
 const navigation = require('./navigation.js');
 const motion = require('./motion.js');
 const covered = require('./covered.js');
@@ -5728,14 +5727,10 @@ const start = ({ send, on }) => {
        collections hold anything -- so everything above stays in charge until
        store-ready arrives with ready: true. */
     if (!waStore) {
-      const marks = reactionMarks.start();
       waStore = store.start({
         send, log,
         fetchAvatar: url => withTimeout(fetchAvatar(url)),
         faceFor: name => avatarFor(name, true),
-        /* The chats holding a reaction not seen yet, marked on their rows: see
-           reaction-marks.js (issue #31). */
-        onReactions: list => marks.set(list),
       });
       waStore.setFocus(focused);
     }
