@@ -30,21 +30,21 @@ const check = (label, got, want) => {
 {
   const rules = [];
   let hear = null;
-  let locked = 0;
-  whenLocked(() => { locked++; }, done => done(null, {
+  let told = [];
+  whenLocked(locked => { told.push(locked); }, done => done(null, {
     addMatch: rule => rules.push(rule), onSignal: handler => { hear = handler; },
   }));
   const says = (from, active) => {
-    locked = 0;
+    told = [];
     hear({ interface: from, member: 'ActiveChanged', body: [active] });
-    return locked;
+    return told;
   };
   check('the desktop\'s lock is listened for', rules, ["type='signal',member='ActiveChanged'"]);
   check('and heard from GNOME, KDE, Cinnamon, MATE and Xfce',
         ['gnome', 'freedesktop', 'cinnamon', 'mate', 'xfce'].map(name => says(`org.${name}.ScreenSaver`, true)),
-        [1, 1, 1, 1, 1]);
-  check('a desktop being unlocked is not one being locked', says('org.gnome.ScreenSaver', false), 0);
-  check('nor is anything else that becomes active', says('org.freedesktop.ConsoleKit.Session', true), 0);
+        [[true], [true], [true], [true], [true]]);
+  check('a desktop being unlocked is not one being locked', says('org.gnome.ScreenSaver', false), [false]);
+  check('nor is anything else that becomes active', says('org.freedesktop.ConsoleKit.Session', true), []);
   const { warn } = console;
   let said = '';
   console.warn = (...words) => { said = words.join(' '); };

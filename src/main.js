@@ -3423,6 +3423,35 @@ const unlockApp = () => {
   console.log('lock: open');
 };
 
+/*
+ * Nobody is reading behind a locked screen. Where the desktop takes the focus
+ * off the window as it locks, that is the end of it. KDE Plasma's locker on X11
+ * takes hold of the keyboard instead and leaves the focus where it was, and to
+ * Chromium the window is still in front: WhatsApp marked what arrived in the
+ * open chat as read, with nobody there, and no banner was raised for it. So the
+ * window gives the focus up itself.
+ *
+ * It comes back by itself as the keyboard is let go. Where nothing took hold of
+ * the keyboard, a screen only blanked, it has to be asked for.
+ */
+let steppedBack = false;
+const stepBack = locked => {
+  if (!win || win.isDestroyed()) return;
+  if (locked) {
+    if (!win.isFocused()) return;
+    win.blur();
+    /* Wayland has no such request, and no need of one: there the desktop does
+       it, and gives the focus back as well. */
+    steppedBack = !win.isFocused();
+    return;
+  }
+  if (!steppedBack) return;
+  steppedBack = false;
+  setTimeout(() => {
+    if (win && !win.isDestroyed() && !win.isFocused() && windowOnScreen()) win.focus();
+  }, 1000);
+};
+
 /* Every half minute, which is as often as a fifteen-minute timeout needs
    asking. The activity it measures is the window's own -- see recordActivity --
    and not the machine's: a client left alone while its owner works in another
@@ -3443,10 +3472,12 @@ const startLockTimer = () => {
   /* The desktop's own lock, and the lid coming down. Both are somebody walking
      away from the machine, which is the moment this is most worth doing and the
      one a timeout would get to minutes late. */
-  if (config.get('lock.on-system-lock') !== false) {
-    desktop.whenLocked(() => lockApp('the desktop locked'));
-    powerMonitor.on('suspend', () => lockApp('the machine suspended'));
-  }
+  const follow = config.get('lock.on-system-lock') !== false;
+  desktop.whenLocked(locked => {
+    if (locked && follow) lockApp('the desktop locked');
+    stepBack(locked);
+  });
+  if (follow) powerMonitor.on('suspend', () => lockApp('the machine suspended'));
 };
 
 /* ------------------------------------------------------------- spellcheck */

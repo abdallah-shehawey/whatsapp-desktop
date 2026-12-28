@@ -145,16 +145,17 @@ const watch = (keys, onChange) => {
 };
 
 /*
- * The desktop being locked, as whatever locks it says so on the session bus:
- * GNOME, KDE, Cinnamon, MATE and Xfce each under a name of their own, and all in
- * the same words. Electron has an event for this, 'lock-screen', and it is
+ * The desktop being locked, and unlocked, as whatever locks it says so on the
+ * session bus: GNOME, KDE, Cinnamon, MATE and Xfce each under a name of their
+ * own, and all in the same words. `onChange` is told true and then false.
+ * Electron has events for this, 'lock-screen' and 'unlock-screen', and they are
  * macOS's and Windows's alone.
  */
-const whenLocked = (onLock, connect = done => require('./dbus.js').Bus.connect(done)) => {
+const whenLocked = (onChange, connect = done => require('./dbus.js').Bus.connect(done)) => {
   connect((err, bus) => {
     if (err) { console.warn('lock: cannot follow the desktop\'s own lock (%s)', err.message); return; }
     bus.onSignal(({ interface: from, member, body }) => {
-      if (member === 'ActiveChanged' && /\.ScreenSaver$/.test(from) && body && body[0] === true) onLock();
+      if (member === 'ActiveChanged' && /\.ScreenSaver$/.test(from) && body) onChange(body[0] === true);
     });
     bus.addMatch("type='signal',member='ActiveChanged'");
   });

@@ -238,6 +238,7 @@ const cover = ({ focused = true, language = 'en', dark = true, config: values = 
     getContentBounds: () => ({ x: 0, y: 0, ...size }), getContentSize: () => [size.width, size.height],
     isDestroyed: () => false, isVisible: () => true, isMinimized: () => false, isFocused: () => win.focused,
     focus: () => did.push('window up'), show: () => did.push('window up'), close: () => did.push('close'),
+    blur: () => { win.focused = false; did.push('window back'); },
     setTitle() {},
   });
   removeSecurityFile();
@@ -248,19 +249,20 @@ const cover = ({ focused = true, language = 'en', dark = true, config: values = 
   const handlers = {};
   const power = new EventEmitter();
   const timers = [];
+  const later = [];
   const pages = new Map();
   const first = { id: 'main', contents: win.webContents, view: null, loadedAt: 1, title: '' };
   pages.set('main', first);
   const context = vm.createContext({
     console: { log() {}, warn() {} }, path, Date, JSON, Number, Object, encodeURIComponent,
-    __dirname: path.join(__dirname, '../src'), setTimeout: () => 0,
+    __dirname: path.join(__dirname, '../src'), setTimeout: fn => { later.push(fn); return 0; },
     setInterval: fn => timers.push(fn),
     win, lock, config, pages, shown: first, lockView: null, MAIN: 'main', remapping: false,
     WebContentsView: View, nativeTheme: { shouldUseDarkColors: dark }, brand: { name: 'WhatsApp' },
     /* A call in a window of its own is covered by tools/test-privacy.js: here
        only that it is asked for, and with the client locked or not. */
     popups: new Map(), callsCovered: [], coverPopups: () => context.callsCovered.push(lock.isLocked),
-    desktop: { whenLocked: onLock => { context.desktopLocks = onLock; } }, powerMonitor: power,
+    desktop: { whenLocked: onChange => { context.desktopLocks = onChange; } }, powerMonitor: power,
     createTranslator, supportedLanguage, desktopLocale: () => language,
     alive: page => !!page && !page.contents.isDestroyed(),
     tellPages: (active, onScreen) => first.contents.send('told', { active, onScreen }),
@@ -301,6 +303,7 @@ const cover = ({ focused = true, language = 'en', dark = true, config: values = 
     unlock: passcode => handlers['lock:unlock']({ sender: context.cover() && context.cover().webContents }, passcode),
     ask: (name, ...args) => handlers[name]({}, ...args),
     halfMinute: () => timers.forEach(fn => fn()),
+    soon: () => { for (const fn of later.splice(0)) fn(); },
     /* A key pressed in one page, and whether that page got to hear it. */
     press(contents, key, more = {}) {
       let heard = true;
@@ -425,7 +428,7 @@ const cover = ({ focused = true, language = 'en', dark = true, config: values = 
 {
   const t = cover();
   t.context.startLockTimer();
-  t.context.desktopLocks();
+  t.context.desktopLocks(true);
   check('the desktop locks and so does the client', t.views.length, 1);
   t.unlock('2580');
   t.power.emit('suspend');
@@ -433,7 +436,29 @@ const cover = ({ focused = true, language = 'en', dark = true, config: values = 
   const apart = cover({ config: { 'lock.on-system-lock': false } });
   apart.context.startLockTimer();
   apart.power.emit('suspend');
-  check('unless it was told not to follow', [apart.context.desktopLocks, apart.views.length], [undefined, 0]);
+  apart.context.desktopLocks(true);
+  check('unless it was told not to follow', apart.views.length, 0);
+}
+/* A locker on X11 leaves the focus on the window behind it, and a chat open
+   there would go on being read. */
+{
+  const t = cover({ config: { 'lock.on-system-lock': false } });
+  t.context.startLockTimer();
+  const says = locked => { t.did.length = 0; t.context.desktopLocks(locked); t.soon(); return t.did.slice(); };
+  check('the desktop locks with the window in front: it gives the focus up, passcode or not', says(true), ['window back']);
+  check('said twice, once is enough', says(true), []);
+  check('and it is asked back where nothing else brings it back', says(false), ['window up']);
+  check('once', says(false), []);
+  t.win.focused = true;
+  says(true);
+  t.win.focused = true;               // the keyboard let go, which is that already
+  check('where something does, it is left alone', says(false), []);
+  t.win.focused = false;
+  check('a window that was behind another stays there', [says(true), says(false)], [[], []]);
+  t.win.focused = true;
+  t.win.blur = () => {};
+  check('and one on Wayland, where the desktop does all this, is not raised after',
+        [says(true), (t.win.focused = false, says(false))], [[], []]);
 }
 
 /*
