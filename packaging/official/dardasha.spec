@@ -26,7 +26,7 @@
 %global upstream whatsapp-desktop
 %global app_id io.github.abdallah_shehawey.dardasha
 Name:           dardasha
-Version:        1.10.34
+Version:        1.10.35
 Release:        1%{?dist}
 Summary:        Independent desktop client for WhatsApp Web
 # The Dardasha artwork is GPL-3.0-or-later and the AppStream metadata CC0-1.0.
@@ -101,6 +101,12 @@ grep -q '"id": "%{app_id}"' %{buildroot}%{_datadir}/%{name}/data/brand.json
 %{_mandir}/man1/%{name}.1*
 
 %changelog
+* Mon Dec 28 2026 Abdallah Shehawey <shehawey9@gmail.com> - 1.10.35-1
+- Take the mark for a reaction off the tray once its chat was read or answered
+  on the phone, or the user is back at the window
+- Mark a reaction on the tray alone, with no emoji in front of a chat's name
+- Read nothing in the open chat while the desktop is locked
+
 * Thu Dec 24 2026 Abdallah Shehawey <shehawey9@gmail.com> - 1.10.34-1
 - Never open the desktop's shortcut dialog by itself: on Wayland the global
   shortcuts are turned on in Settings, and keys given before stay on
